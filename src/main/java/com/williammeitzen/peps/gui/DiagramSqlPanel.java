@@ -176,12 +176,12 @@ public class DiagramSqlPanel extends JPanel {
 
 		if (sql.isBlank()) {
 			updateLegendLabels();
-			footer.setText("No SQL in Plan Source");
+			footer.setText(" ");
 			return;
 		}
 		if (graphPanel == null || graphPanel.getIdExplainPlan() == null) {
 			updateLegendLabels();
-			footer.setText("No conservative match for this operator");
+			footer.setText(" ");
 			return;
 		}
 
@@ -210,21 +210,16 @@ public class DiagramSqlPanel extends JPanel {
 		primarySpans = List.copyOf(directs);
 		secondaryCount = result.secondaryCount;
 
+		footer.setText(" ");
 		if (result.spans.isEmpty()) {
 			updateLegendLabels();
-			footer.setText(operatorId == null
-					? " "
-					: "No conservative match for this operator");
+		} else if (!primarySpans.isEmpty()) {
+			primaryIndex = 0;
+			updateLegendLabels();
+			scrollToSpan(primarySpans.get(0), false);
 		} else {
-			footer.setText(" ");
-			if (!primarySpans.isEmpty()) {
-				primaryIndex = 0;
-				updateLegendLabels();
-				scrollToSpan(primarySpans.get(0), false);
-			} else {
-				updateLegendLabels();
-				scrollToSpan(result.spans.get(0), false);
-			}
+			updateLegendLabels();
+			scrollToSpan(result.spans.get(0), false);
 		}
 	}
 

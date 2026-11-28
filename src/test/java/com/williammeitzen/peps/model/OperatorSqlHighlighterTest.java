@@ -108,6 +108,202 @@ class OperatorSqlHighlighterTest {
 		assertFalse(result.spans.isEmpty(), "anonymized join should still highlight table spans");
 	}
 
+	@Test
+	void sortKeyHighlightsOrderByExpression() {
+		String sql = "SELECT * FROM wallet_transaction_line ORDER BY wallet_transaction_line.create_date DESC, wallet_transaction_line.id DESC";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Sort",
+				  "Sort Key": ["wallet_transaction_line.create_date DESC", "wallet_transaction_line.id DESC"],
+				  "Plans": [{
+				    "Node Type": "Seq Scan",
+				    "Parent Relationship": "Outer",
+				    "Relation Name": "wallet_transaction_line",
+				    "Alias": "wallet_transaction_line"
+				  }]
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode sort = walkFind(tree, n -> "Sort".equalsIgnoreCase(n.nodeType));
+		assertTrue(sort != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, sort.id);
+		assertTrue(hasAnyCovering(result, sql, "wallet_transaction_line.create_date")
+				|| hasAnyCovering(result, sql, "wallet_transaction_line.create_date DESC"),
+				"Sort Key should highlight ORDER BY expression");
+		assertTrue(hasAnyCovering(result, sql, "wallet_transaction_line.id")
+				|| hasAnyCovering(result, sql, "wallet_transaction_line.id DESC"),
+				"Sort Key should highlight second ORDER BY expression");
+	}
+
+	@Test
+	void sampleScanHighlightsTablesampleAndRepeatable() {
+		String sql = "SELECT * FROM acc_accession aa TABLESAMPLE SYSTEM (10) REPEATABLE (42)";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Sample Scan",
+				  "Relation Name": "acc_accession",
+				  "Alias": "aa",
+				  "Sampling Method": "system",
+				  "Sampling Parameters": ["'10'::real"],
+				  "Repeatable Seed": "'42'::double precision"
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode sample = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.toLowerCase(Locale.ROOT).contains("sample"));
+		assertTrue(sample != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, sample.id);
+		assertTrue(hasAnyCovering(result, sql, "acc_accession aa")
+				|| hasAnyCovering(result, sql, "acc_accession"),
+				"relation should highlight");
+		assertTrue(hasAnyCovering(result, sql, "SYSTEM (10)") || hasAnyCovering(result, sql, "system (10)"),
+				"Sampling Method+Parameters should highlight TABLESAMPLE clause");
+		assertTrue(hasAnyCovering(result, sql, "REPEATABLE (42)"),
+				"Repeatable Seed should highlight REPEATABLE clause");
+	}
+
+	@Test
+	void sortKeyVariantsStripDesc() {
+		List<String> variants = OperatorSqlHighlighter.sortKeyVariants(
+				"wallet_transaction_line.create_date DESC");
+		assertTrue(variants.stream().anyMatch(v -> v.equalsIgnoreCase(
+				"wallet_transaction_line.create_date")));
+	}
+
+	@Test
+	void filterQuotedOidMatchesBareIntegerInSql() {
+		String sql = ""
+				+ "select c.relname, c.relkind\n"
+				+ "from pg_class c\n"
+				+ "tablesample system (10) repeatable (42)\n"
+				+ "where c.relnamespace = 11";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Sample Scan",
+				  "Relation Name": "pg_class",
+				  "Alias": "c",
+				  "Sampling Method": "system",
+				  "Sampling Parameters": ["'10'::real"],
+				  "Repeatable Seed": "'42'::double precision",
+				  "Filter": "(c.relnamespace = '11'::oid)"
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode sample = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.toLowerCase(Locale.ROOT).contains("sample"));
+		assertTrue(sample != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, sample.id);
+		assertTrue(hasAnyCovering(result, sql, "c.relnamespace = 11"),
+				"Filter '11'::oid should match SQL bare integer 11");
+	}
+
+	@Test
+	void conditionVariantsUnquotesNumericStringLiterals() {
+		List<String> variants = OperatorSqlHighlighter.conditionVariants(
+				"(c.relnamespace = '11'::oid)");
+		assertTrue(variants.stream().anyMatch(v -> v.contains("c.relnamespace = 11")));
+	}
+
+	@Test
+	void schemaQualifiedFromMatchesEvenWithoutSchemaOnOperator() {
+		String sql = "SELECT x.oid FROM pg_catalog.pg_proc x WHERE x.proname NOT LIKE '\\\\_%'";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Index Scan",
+				  "Relation Name": "pg_proc",
+				  "Alias": "x",
+				  "Index Name": "pg_proc_proname_args_nsp_index",
+				  "Filter": "(x.proname !~~ '\\\\_%'::text)"
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode scan = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.toLowerCase(Locale.ROOT).contains("index scan"));
+		assertTrue(scan != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, scan.id);
+		assertTrue(hasAnyCovering(result, sql, "pg_catalog.pg_proc x")
+				|| hasAnyCovering(result, sql, "pg_proc x"),
+				"FROM pg_catalog.pg_proc x should highlight when Schema is absent on the operator");
+	}
+
+	@Test
+	void modifyTableInsertHighlightsIntoRelationWhenAliasEqualsTable() {
+		String sql = "insert into peps_demo_dml (id, symbol, hits) values (4, 'Pax6', 0)";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "ModifyTable",
+				  "Operation": "Insert",
+				  "Relation Name": "peps_demo_dml",
+				  "Schema": "public",
+				  "Alias": "peps_demo_dml"
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode insert = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.equalsIgnoreCase("ModifyTable"));
+		assertTrue(insert != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, insert.id);
+		assertTrue(hasAnyCovering(result, sql, "peps_demo_dml"),
+				"Insert should highlight INTO relation when Alias equals Relation Name");
+	}
+
+	@Test
+	void modifyTableUpdateHighlightsTargetRelationWhenAliasEqualsTable() {
+		String sql = "update peps_demo_dml set hits = hits + 1 where id = 1";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "ModifyTable",
+				  "Operation": "Update",
+				  "Relation Name": "peps_demo_dml",
+				  "Schema": "public",
+				  "Alias": "peps_demo_dml"
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode update = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.equalsIgnoreCase("ModifyTable"));
+		assertTrue(update != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, update.id);
+		assertTrue(hasAnyCovering(result, sql, "peps_demo_dml"),
+				"Update should highlight target relation when Alias equals Relation Name");
+	}
+
+	@Test
+	void limitHighlightsOnlyLimitClause() {
+		String sql = ""
+				+ "select a.accid, a._object_key\n"
+				+ "from acc_accession as a\n"
+				+ "order by a._object_key, a.accid\n"
+				+ "limit 75";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Limit",
+				  "Plan Rows": 75,
+				  "Plans": [{
+				    "Node Type": "Sort",
+				    "Parent Relationship": "Outer",
+				    "Sort Key": ["a._object_key", "a.accid"],
+				    "Plans": [{
+				      "Node Type": "Seq Scan",
+				      "Parent Relationship": "Outer",
+				      "Relation Name": "acc_accession",
+				      "Alias": "a"
+				    }]
+				  }]
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode limit = walkFind(tree, n -> "Limit".equalsIgnoreCase(n.nodeType));
+		assertTrue(limit != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, limit.id);
+		assertTrue(hasAnyCovering(result, sql, "limit 75"), "Limit should highlight LIMIT clause");
+		assertFalse(hasAnyCovering(result, sql, "acc_accession as a")
+				|| hasAnyCovering(result, sql, "acc_accession"),
+				"Limit should not highlight the child scan relation");
+		assertFalse(hasAnyCovering(result, sql, "a._object_key"),
+				"Limit should not highlight Sort Key / Output columns");
+	}
+
 	private static OpNode findFirstNestedLoop(List<OpNode> roots) {
 		return walkFind(roots, n -> n.isJoin() && n.nodeType != null
 				&& n.nodeType.toLowerCase(Locale.ROOT).contains("nested"));

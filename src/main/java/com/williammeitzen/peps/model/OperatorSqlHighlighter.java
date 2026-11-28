@@ -112,22 +112,38 @@ public final class OperatorSqlHighlighter {
 	}
 
 	private static final Set<String> WRAPPERS = Set.of(
-			"Hash", "Memoize", "Materialize", "Sort", "Incremental Sort", "Unique", "Limit",
+			"Hash", "Memoize", "Materialize", "Sort", "Incremental Sort", "Unique",
 			"Gather", "Gather Merge", "Result");
+
+	/** Matches LIMIT / OFFSET / FETCH clauses (Limit nodes have no limit count in EXPLAIN JSON). */
+	private static final Pattern LIMIT_CLAUSE = Pattern.compile(
+			"(?i)\\bLIMIT\\s+(?:ALL|\\d+)|\\bOFFSET\\s+\\d+|\\bFETCH\\s+(?:FIRST|NEXT)\\s+\\d+\\s+ROWS?\\s+ONLY");
 
 	private static final String[] COND_KEYS = {
 			"Cache Key", "Hash Key", "Index Cond", "Hash Cond", "Merge Cond",
-			"Filter", "Join Filter", "One-Time Filter", "Recheck Cond", "TID Cond"
+			"Filter", "Join Filter", "One-Time Filter", "Recheck Cond", "TID Cond",
+			"Sort Key", "Presorted Key", "Sampling Method", "Sampling Parameters", "Repeatable Seed"
 	};
 
 	private static final Pattern BINARY_CMP = Pattern.compile(
 			"^(.+?)\\s*(=|<>|!=|<=|>=|<|>)\\s*(.+)$", Pattern.DOTALL);
-	private static final Pattern CAST_SUFFIX = Pattern.compile("::[A-Za-z_][\\w$]*(?:\\s*\\[\\s*\\])?");
+	/** Postgres casts may be multi-word (`double precision`, `character varying`, …). */
+	private static final Pattern CAST_SUFFIX = Pattern.compile(
+			"::[A-Za-z_][\\w$]*(?:\\s+[A-Za-z_][\\w$]*)*(?:\\s*\\[\\s*\\])?");
+	private static final Pattern ORDER_SUFFIX = Pattern.compile(
+			"(?i)\\s+(ASC|DESC)(?:\\s+NULLS\\s+(?:FIRST|LAST))?\\s*$");
+	private static final Pattern NULLS_SUFFIX = Pattern.compile(
+			"(?i)\\s+NULLS\\s+(?:FIRST|LAST)\\s*$");
+	private static final Pattern QUOTED_NUMERIC = Pattern.compile(
+			"^'?([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)'?(?:::.*)?$");
+	/** Plan filters often quote OIDs as {@code '11'::oid} while SQL uses bare {@code 11}. */
+	private static final Pattern QUOTED_NUMERIC_LITERAL = Pattern.compile(
+			"'([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)'");
 
 	private OperatorSqlHighlighter() {
 	}
 
-	/** Load operator tree for a plan from SQLite annotations (+ Schema / Recheck Cond / Hash Key / Function Name). */
+	/** Load operator tree for a plan from SQLite annotations (+ Schema / key/cond extras / Function Name). */
 	public static List<OpNode> loadTree(int idExplainPlan) {
 		JsonArray rows = Database.rows(""
 				+ "select id_explain_plan_property, parent_id_explain_plan_property, node_type, join_type,\n"
@@ -142,6 +158,11 @@ public final class OperatorSqlHighlighter {
 		Map<Integer, String> schemas = loadPropertyMap(idExplainPlan, "Schema");
 		Map<Integer, String> rechecks = loadPropertyMap(idExplainPlan, "Recheck Cond");
 		Map<Integer, String> hashKeys = loadPropertyMap(idExplainPlan, "Hash Key");
+		Map<Integer, String> samplingMethods = loadPropertyMap(idExplainPlan, "Sampling Method");
+		Map<Integer, String> repeatableSeeds = loadPropertyMap(idExplainPlan, "Repeatable Seed");
+		Map<Integer, String> sortKeys = loadArrayPropertyJoined(idExplainPlan, "Sort Key");
+		Map<Integer, String> presortedKeys = loadArrayPropertyJoined(idExplainPlan, "Presorted Key");
+		Map<Integer, String> samplingParams = loadArrayPropertyJoined(idExplainPlan, "Sampling Parameters");
 		Map<Integer, String> functionNames = loadPropertyMap(idExplainPlan, "Function Name");
 		if (functionNames.isEmpty()) {
 			functionNames = loadPropertyMap(idExplainPlan, "Table Function Name");
@@ -168,6 +189,21 @@ public final class OperatorSqlHighlighter {
 			}
 			if (hashKeys.containsKey(id)) {
 				putCond(conds, "Hash Key", hashKeys.get(id));
+			}
+			if (sortKeys.containsKey(id)) {
+				putCond(conds, "Sort Key", sortKeys.get(id));
+			}
+			if (presortedKeys.containsKey(id)) {
+				putCond(conds, "Presorted Key", presortedKeys.get(id));
+			}
+			if (samplingMethods.containsKey(id)) {
+				putCond(conds, "Sampling Method", samplingMethods.get(id));
+			}
+			if (samplingParams.containsKey(id)) {
+				putCond(conds, "Sampling Parameters", samplingParams.get(id));
+			}
+			if (repeatableSeeds.containsKey(id)) {
+				putCond(conds, "Repeatable Seed", repeatableSeeds.get(id));
 			}
 			String functionName = functionNames.get(id);
 			if (functionName == null) {
@@ -215,6 +251,15 @@ public final class OperatorSqlHighlighter {
 		Map<Integer, OpNode> byId = indexById(roots);
 		OpNode selected = selectedId == null ? null : byId.get(selectedId);
 
+		String masked = maskCommentsAndLiterals(sql);
+		List<Span> spans = new ArrayList<>();
+
+		// Limit is a SQL clause node, not a wrapper: highlight LIMIT/OFFSET/FETCH only.
+		if (selected != null && isLimitNode(selected.nodeType)) {
+			addLimitClauseSpans(spans, masked);
+			return new HighlightResult(mergeSpans(spans));
+		}
+
 		Map<String, Tone> tokens = new LinkedHashMap<>();
 		if (selected != null) {
 			collectInteresting(selected, Tone.PRIMARY, tokens, true);
@@ -225,13 +270,25 @@ public final class OperatorSqlHighlighter {
 			}
 		}
 
-		String masked = maskCommentsAndLiterals(sql);
-		List<Span> spans = new ArrayList<>();
 		for (Map.Entry<String, Tone> e : tokens.entrySet()) {
 			addMatches(spans, sql, masked, e.getKey(), e.getValue());
 		}
 		spans = mergeSpans(spans);
 		return new HighlightResult(spans);
+	}
+
+	private static boolean isLimitNode(String nodeType) {
+		return nodeType != null && "Limit".equalsIgnoreCase(nodeType.trim());
+	}
+
+	private static void addLimitClauseSpans(List<Span> spans, String masked) {
+		if (masked == null || masked.isEmpty()) {
+			return;
+		}
+		Matcher m = LIMIT_CLAUSE.matcher(masked);
+		while (m.find()) {
+			spans.add(new Span(m.start(), m.end(), Tone.PRIMARY));
+		}
 	}
 
 	private static void walkJoinInputs(OpNode join, Map<String, Tone> tokens) {
@@ -388,7 +445,15 @@ public final class OperatorSqlHighlighter {
 		if (alias != null && isGeneratedAlias(alias)) {
 			alias = null;
 		}
-		if (relation != null && alias != null) {
+		// ModifyTable Insert/Update/Delete often sets Alias = Relation Name. Emit a
+		// duplicated "rel rel" sentinel so matching anchors to FROM/INTO/UPDATE/… and
+		// highlights a single table name (see buildTokenPattern aliasEqualsTable).
+		if (relation != null && alias != null && alias.equalsIgnoreCase(relation)) {
+			if (schema != null) {
+				putToken(tokens, schema + "." + relation + " " + schema + "." + relation, tone);
+			}
+			putToken(tokens, relation + " " + relation, tone);
+		} else if (relation != null && alias != null) {
 			if (schema != null) {
 				putToken(tokens, schema + "." + relation + " " + alias, tone);
 				putToken(tokens, schema + "." + relation + " AS " + alias, tone);
@@ -412,12 +477,123 @@ public final class OperatorSqlHighlighter {
 			if (raw == null || raw.isBlank()) {
 				continue;
 			}
+			if ("Sampling Method".equals(key)) {
+				addNameToken(raw, tone, tokens);
+				continue;
+			}
+			if ("Sampling Parameters".equals(key)) {
+				addSamplingParamTokens(node, raw, tone, tokens);
+				continue;
+			}
+			if ("Repeatable Seed".equals(key)) {
+				addRepeatableSeedTokens(raw, tone, tokens);
+				continue;
+			}
+			if ("Sort Key".equals(key) || "Presorted Key".equals(key)) {
+				for (String part : splitCommaTopLevel(raw)) {
+					for (String variant : sortKeyVariants(part)) {
+						putToken(tokens, variant, tone);
+					}
+				}
+				continue;
+			}
 			for (String part : splitCommaTopLevel(raw)) {
 				for (String variant : conditionVariants(part)) {
 					putToken(tokens, variant, tone);
 				}
 			}
 		}
+	}
+
+	private static void addSamplingParamTokens(OpNode node, String raw, Tone tone, Map<String, Tone> tokens) {
+		String method = node.conds.get("Sampling Method");
+		if (method == null || method.isBlank()) {
+			return;
+		}
+		for (String part : splitCommaTopLevel(raw)) {
+			String num = extractNumericLiteral(part);
+			if (num == null) {
+				continue;
+			}
+			// Prefer "SYSTEM (10)" / "BERNOULLI (15)" over bare numbers (too noisy in SQL).
+			putToken(tokens, method + " (" + num + ")", tone);
+		}
+	}
+
+	private static void addRepeatableSeedTokens(String raw, Tone tone, Map<String, Tone> tokens) {
+		String num = extractNumericLiteral(raw);
+		if (num == null) {
+			for (String variant : conditionVariants(raw)) {
+				putToken(tokens, variant, tone);
+			}
+			return;
+		}
+		putToken(tokens, "REPEATABLE (" + num + ")", tone);
+		putToken(tokens, "REPEATABLE(" + num + ")", tone);
+	}
+
+	static List<String> sortKeyVariants(String raw) {
+		LinkedHashSet<String> out = new LinkedHashSet<>();
+		if (raw == null) {
+			return List.of();
+		}
+		String base = stripOuterParens(raw.trim());
+		if (base.isEmpty()) {
+			return List.of();
+		}
+		out.add(base);
+		String noCast = CAST_SUFFIX.matcher(base).replaceAll("").trim();
+		out.add(noCast);
+		String noOrder = stripOrderSuffix(noCast);
+		out.add(noOrder);
+		out.add(stripOrderSuffix(base));
+		out.removeIf(s -> s == null || s.isBlank());
+		return new ArrayList<>(out);
+	}
+
+	static String stripOrderSuffix(String s) {
+		if (s == null) {
+			return null;
+		}
+		String cur = s.trim();
+		boolean changed;
+		do {
+			changed = false;
+			Matcher order = ORDER_SUFFIX.matcher(cur);
+			if (order.find()) {
+				cur = cur.substring(0, order.start()).trim();
+				changed = true;
+				continue;
+			}
+			Matcher nulls = NULLS_SUFFIX.matcher(cur);
+			if (nulls.find()) {
+				cur = cur.substring(0, nulls.start()).trim();
+				changed = true;
+			}
+		} while (changed);
+		return cur;
+	}
+
+	static String extractNumericLiteral(String raw) {
+		if (raw == null) {
+			return null;
+		}
+		String t = stripOuterParens(raw.trim());
+		if (t.isEmpty()) {
+			return null;
+		}
+		t = CAST_SUFFIX.matcher(t).replaceAll("").trim();
+		if ((t.startsWith("'") && t.endsWith("'")) || (t.startsWith("\"") && t.endsWith("\""))) {
+			t = t.substring(1, t.length() - 1).trim();
+		}
+		Matcher m = QUOTED_NUMERIC.matcher(t);
+		if (m.matches()) {
+			return m.group(1);
+		}
+		if (t.matches("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?")) {
+			return t;
+		}
+		return null;
 	}
 
 	private static void addNameToken(String name, Tone tone, Map<String, Tone> tokens) {
@@ -455,21 +631,39 @@ public final class OperatorSqlHighlighter {
 			if (c.isEmpty()) {
 				continue;
 			}
-			String noCast = CAST_SUFFIX.matcher(c).replaceAll("");
+			String noCast = CAST_SUFFIX.matcher(c).replaceAll("").trim();
+			String unquotedNums = unquoteNumericStringLiterals(noCast);
 			out.add(c);
 			out.add(noCast);
-			Matcher m = BINARY_CMP.matcher(noCast);
-			if (m.matches()) {
-				String left = m.group(1).trim();
-				String op = m.group(2).trim();
-				String right = m.group(3).trim();
-				String mirrored = mirrorOp(op);
-				out.add(right + " " + mirrored + " " + left);
-				out.add(left + " " + op + " " + right);
-			}
+			out.add(unquotedNums);
+			addBinaryCmpVariants(out, noCast);
+			addBinaryCmpVariants(out, unquotedNums);
 		}
 		out.removeIf(s -> s == null || s.isBlank());
 		return new ArrayList<>(out);
+	}
+
+	private static void addBinaryCmpVariants(LinkedHashSet<String> out, String expr) {
+		if (expr == null || expr.isBlank()) {
+			return;
+		}
+		Matcher m = BINARY_CMP.matcher(expr);
+		if (!m.matches()) {
+			return;
+		}
+		String left = m.group(1).trim();
+		String op = m.group(2).trim();
+		String right = m.group(3).trim();
+		String mirrored = mirrorOp(op);
+		out.add(left + " " + op + " " + right);
+		out.add(right + " " + mirrored + " " + left);
+	}
+
+	static String unquoteNumericStringLiterals(String s) {
+		if (s == null || s.isEmpty()) {
+			return s;
+		}
+		return QUOTED_NUMERIC_LITERAL.matcher(s).replaceAll("$1");
 	}
 
 	private static String mirrorOp(String op) {
@@ -665,39 +859,68 @@ public final class OperatorSqlHighlighter {
 	private static Pattern buildTokenPattern(String token, boolean aliasEqualsTable) {
 		String trimmed = token.trim();
 		StringBuilder rx = new StringBuilder();
-		if (aliasEqualsTable) {
-			rx.append("(?i)(?<=(?:\\bFROM|\\bJOIN|,|\\bONLY|\\bUPDATE|\\bINTO|\\bUSING)\\s+)");
-		} else {
-			rx.append("(?i)(?<![\\w$.\"])");
-		}
 		String[] bits = trimmed.split("\\s+");
+		if (aliasEqualsTable) {
+			// Sentinel token is "rel rel" / "schema.rel schema.rel", but SQL has one name
+			// after INTO/FROM/UPDATE/… (e.g. INSERT INTO peps_demo_dml …).
+			rx.append("(?i)(?<=(?:\\bFROM|\\bJOIN|,|\\bONLY|\\bUPDATE|\\bINTO|\\bUSING)\\s+)");
+			appendIdentOrDotted(rx, bits[0]);
+			rx.append("(?!\\s*\\.)");
+			return Pattern.compile(rx.toString());
+		}
+		// "rel alias" / "rel AS alias" without schema must still match schema-qualified SQL
+		// (FROM pg_catalog.pg_proc x) when Schema was missing on the operator.
+		boolean relationAlias = isRelationAliasToken(bits);
+		rx.append(relationAlias ? "(?i)(?<![\\w$\"])" : "(?i)(?<![\\w$.\"])");
+		boolean firstAtom = true;
 		for (int i = 0; i < bits.length; i++) {
 			if (i > 0) {
 				rx.append("\\s+");
 			}
 			String bit = bits[i];
-			if (bit.contains(".")) {
-				String[] dotted = bit.split("\\.", -1);
-				for (int d = 0; d < dotted.length; d++) {
-					if (d > 0) {
-						rx.append("\\s*\\.\\s*");
-					}
-					rx.append(identRx(dotted[d]));
-				}
-			} else if ("AS".equalsIgnoreCase(bit)) {
+			if ("AS".equalsIgnoreCase(bit)) {
 				rx.append("AS");
-			} else if (bit.matches("[=<>!]+")) {
-				rx.append(Pattern.quote(bit));
-			} else {
-				rx.append(identRx(bit));
+				firstAtom = false;
+				continue;
 			}
+			if (bit.matches("[=<>!]+")) {
+				rx.append(Pattern.quote(bit));
+				firstAtom = false;
+				continue;
+			}
+			if (firstAtom && relationAlias && !bit.contains(".")) {
+				rx.append("(?:[A-Za-z_][\\w$]*\\s*\\.\\s*)?");
+			}
+			appendIdentOrDotted(rx, bit);
+			firstAtom = false;
 		}
-		if (aliasEqualsTable) {
-			rx.append("(?!\\s*\\.)");
-		} else {
-			rx.append("(?![\\w$])");
-		}
+		rx.append("(?![\\w$])");
 		return Pattern.compile(rx.toString());
+	}
+
+	/** True for tokens like {@code pg_proc x} or {@code pg_proc AS x}. */
+	private static boolean isRelationAliasToken(String[] bits) {
+		if (bits == null) {
+			return false;
+		}
+		if (bits.length == 2) {
+			return !bits[0].isEmpty() && !bits[1].isEmpty() && !"AS".equalsIgnoreCase(bits[0]);
+		}
+		return bits.length == 3 && "AS".equalsIgnoreCase(bits[1]);
+	}
+
+	private static void appendIdentOrDotted(StringBuilder rx, String bit) {
+		if (bit.contains(".")) {
+			String[] dotted = bit.split("\\.", -1);
+			for (int d = 0; d < dotted.length; d++) {
+				if (d > 0) {
+					rx.append("\\s*\\.\\s*");
+				}
+				rx.append(identRx(dotted[d]));
+			}
+		} else {
+			rx.append(identRx(bit));
+		}
 	}
 
 	private static String identRx(String ident) {
@@ -837,6 +1060,42 @@ public final class OperatorSqlHighlighter {
 		return map;
 	}
 
+	/**
+	 * Array EXPLAIN fields (Sort Key, etc.) are stored as a parent property row whose
+	 * children use {@code operator_name} for each element value.
+	 */
+	private static Map<Integer, String> loadArrayPropertyJoined(int idExplainPlan, String operatorName) {
+		Map<Integer, List<String>> lists = new LinkedHashMap<>();
+		String escaped = operatorName.replace("'", "''");
+		JsonArray rows = Database.rows(""
+				+ "select p.parent_id_explain_plan_property as op_id,\n"
+				+ "coalesce(nullif(trim(c.operator_value), ''), c.operator_name) as expr\n"
+				+ "from explain_plan_properties p\n"
+				+ "join explain_plan_properties c\n"
+				+ "  on c.id_explain_plan = p.id_explain_plan\n"
+				+ " and c.parent_id_explain_plan_property = p.id_explain_plan_property\n"
+				+ "where p.id_explain_plan = " + idExplainPlan + "\n"
+				+ "and p.operator_name = '" + escaped + "'\n"
+				+ "order by c.id_explain_plan_property;");
+		if (rows == null) {
+			return Map.of();
+		}
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			Integer opId = toInt(row.get("op_id"));
+			String expr = str(row.get("expr"));
+			if (opId == null || expr == null || expr.isBlank()) {
+				continue;
+			}
+			lists.computeIfAbsent(opId, k -> new ArrayList<>()).add(expr);
+		}
+		Map<Integer, String> map = new HashMap<>();
+		for (Map.Entry<Integer, List<String>> e : lists.entrySet()) {
+			map.put(e.getKey(), String.join(", ", e.getValue()));
+		}
+		return map;
+	}
+
 	private static JsonObject unwrapPlanRoot(Object parsed) {
 		if (parsed instanceof JsonArray) {
 			JsonArray arr = (JsonArray) parsed;
@@ -870,7 +1129,7 @@ public final class OperatorSqlHighlighter {
 		for (String key : COND_KEYS) {
 			Object v = node.get(key);
 			if (v != null) {
-				putCond(conds, key, String.valueOf(v));
+				putCond(conds, key, jsonValueToCondString(v));
 			}
 		}
 		String relation = str(node.get("Relation Name"));
@@ -909,6 +1168,25 @@ public final class OperatorSqlHighlighter {
 		if (value != null && !value.isBlank() && !"null".equalsIgnoreCase(value)) {
 			conds.put(key, value);
 		}
+	}
+
+	private static String jsonValueToCondString(Object v) {
+		if (v instanceof JsonArray) {
+			JsonArray arr = (JsonArray) v;
+			List<String> parts = new ArrayList<>();
+			for (int i = 0; i < arr.size(); i++) {
+				Object el = arr.get(i);
+				if (el == null) {
+					continue;
+				}
+				String s = String.valueOf(el).trim();
+				if (!s.isEmpty() && !"null".equalsIgnoreCase(s)) {
+					parts.add(s);
+				}
+			}
+			return String.join(", ", parts);
+		}
+		return String.valueOf(v);
 	}
 
 	private static String blankToNull(String s) {

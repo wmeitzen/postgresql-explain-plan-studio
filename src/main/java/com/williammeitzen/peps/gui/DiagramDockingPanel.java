@@ -254,7 +254,10 @@ public class DiagramDockingPanel extends JPanel {
 		fireViewMenuSync();
 	}
 
-	/** Marker written into saved diagram layout XML after SQL is paired with Properties. */
+	/**
+	 * Attribute on the layout root after SQL is paired with Properties.
+	 * (Do not prepend an XML comment before {@code <?xml?>} — that breaks XIO.)
+	 */
 	private static final String SQL_BESIDE_PROPERTIES_MARKER = "sql-beside-properties";
 
 	/** Persist current Graph / Zoom / Properties / Sliders / SQL arrangement. */
@@ -265,13 +268,12 @@ public class DiagramDockingPanel extends JPanel {
 		try {
 			XElement root = new XElement("root");
 			control.writeXML(root);
+			if (!root.attributeExists(SQL_BESIDE_PROPERTIES_MARKER)) {
+				root.addString(SQL_BESIDE_PROPERTIES_MARKER, "1");
+			}
 			StringWriter writer = new StringWriter();
 			XIO.write(root, writer);
-			String xml = writer.toString();
-			if (xml != null && !xml.contains(SQL_BESIDE_PROPERTIES_MARKER)) {
-				xml = "<!-- " + SQL_BESIDE_PROPERTIES_MARKER + " -->\n" + xml;
-			}
-			Database.saveDiagramDockingLayout(xml);
+			Database.saveDiagramDockingLayout(writer.toString());
 		} catch (Exception ex) {
 			System.out.println("DiagramDockingPanel.saveLayout()");
 			ex.printStackTrace();
@@ -292,11 +294,14 @@ public class DiagramDockingPanel extends JPanel {
 		suppressLayoutSave = true;
 		suppressVisibilityTracking = true;
 		try {
+			// Recover layouts saved with a leading comment before <?xml?> (invalid XML).
+			xml = stripInvalidLeadingXmlComment(xml);
 			boolean hasSql = xml.contains(ID_SQL);
 			lastRestoreMissingSql = !hasSql;
-			// Layouts from the brief Sliders-default period include SQL but not this marker.
-			lastRestoreNeedsSqlBesideProperties = hasSql && !xml.contains(SQL_BESIDE_PROPERTIES_MARKER);
 			XElement root = XIO.read(new StringReader(xml));
+			// Layouts from the brief Sliders-default period include SQL but lack this attribute.
+			lastRestoreNeedsSqlBesideProperties = hasSql
+					&& !root.attributeExists(SQL_BESIDE_PROPERTIES_MARKER);
 			control.readXML(root);
 			if (!graphDockable.isVisible()) {
 				clearSavedLayout();
@@ -316,6 +321,22 @@ public class DiagramDockingPanel extends JPanel {
 			suppressVisibilityTracking = false;
 			suppressLayoutSave = false;
 		}
+	}
+
+	/** Remove a leading {@code <!-- ... -->} that was incorrectly written before the XML declaration. */
+	private static String stripInvalidLeadingXmlComment(String xml) {
+		if (xml == null) {
+			return null;
+		}
+		String trimmed = xml.stripLeading();
+		if (!trimmed.startsWith("<!--")) {
+			return xml;
+		}
+		int end = trimmed.indexOf("-->");
+		if (end < 0) {
+			return xml;
+		}
+		return trimmed.substring(end + 3).stripLeading();
 	}
 
 	/**

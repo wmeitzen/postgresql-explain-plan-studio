@@ -433,7 +433,7 @@ public final class ExplainTextPlanConverter {
 		if (using.matches()) {
 			applyNormalizedNodeType(node, using.group("type"));
 			node.put("Index Name", stripQuotes(using.group("index")));
-			node.put("Relation Name", stripQuotes(using.group("rel")));
+			putRelationNameAndSchema(node, using.group("rel"));
 			if (using.group("alias") != null) {
 				node.put("Alias", stripQuotes(using.group("alias")));
 			}
@@ -443,7 +443,7 @@ public final class ExplainTextPlanConverter {
 		Matcher rel = RELATION.matcher(withoutCosts);
 		if (rel.matches()) {
 			applyNormalizedNodeType(node, rel.group("type"));
-			node.put("Relation Name", stripQuotes(rel.group("rel")));
+			putRelationNameAndSchema(node, rel.group("rel"));
 			if (rel.group("alias") != null) {
 				node.put("Alias", stripQuotes(rel.group("alias")));
 			}
@@ -731,6 +731,48 @@ public final class ExplainTextPlanConverter {
 			String[] parts = n.split("\\.");
 			n = parts[parts.length - 1];
 		}
+		if (n.startsWith("\"") && n.endsWith("\"") && n.length() >= 2) {
+			return n.substring(1, n.length() - 1);
+		}
+		return n;
+	}
+
+	/**
+	 * Set Relation Name and, when the text plan has {@code schema.table}, Schema too.
+	 * (stripQuotes alone used to drop the schema, which broke SQL highlighting of
+	 * {@code FROM pg_catalog.pg_proc x}.)
+	 */
+	private static void putRelationNameAndSchema(JsonObject node, String rawRel) {
+		if (rawRel == null) {
+			return;
+		}
+		String n = rawRel.trim();
+		if (n.isEmpty()) {
+			return;
+		}
+		if (n.contains(".")) {
+			String[] parts = n.split("\\.", 2);
+			String schema = unquoteIdent(parts[0]);
+			String relation = unquoteIdent(parts[1]);
+			if (schema != null && !schema.isEmpty()) {
+				node.put("Schema", schema);
+			}
+			if (relation != null && !relation.isEmpty()) {
+				node.put("Relation Name", relation);
+			}
+			return;
+		}
+		String relation = unquoteIdent(n);
+		if (relation != null && !relation.isEmpty()) {
+			node.put("Relation Name", relation);
+		}
+	}
+
+	private static String unquoteIdent(String name) {
+		if (name == null) {
+			return null;
+		}
+		String n = name.trim();
 		if (n.startsWith("\"") && n.endsWith("\"") && n.length() >= 2) {
 			return n.substring(1, n.length() - 1);
 		}
