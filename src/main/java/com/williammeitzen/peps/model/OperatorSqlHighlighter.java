@@ -136,9 +136,6 @@ public final class OperatorSqlHighlighter {
 			"(?i)\\s+NULLS\\s+(?:FIRST|LAST)\\s*$");
 	private static final Pattern QUOTED_NUMERIC = Pattern.compile(
 			"^'?([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)'?(?:::.*)?$");
-	/** Plan filters often quote OIDs as {@code '11'::oid} while SQL uses bare {@code 11}. */
-	private static final Pattern QUOTED_NUMERIC_LITERAL = Pattern.compile(
-			"'([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)'");
 
 	private OperatorSqlHighlighter() {
 	}
@@ -631,39 +628,21 @@ public final class OperatorSqlHighlighter {
 			if (c.isEmpty()) {
 				continue;
 			}
-			String noCast = CAST_SUFFIX.matcher(c).replaceAll("").trim();
-			String unquotedNums = unquoteNumericStringLiterals(noCast);
+			String noCast = CAST_SUFFIX.matcher(c).replaceAll("");
 			out.add(c);
 			out.add(noCast);
-			out.add(unquotedNums);
-			addBinaryCmpVariants(out, noCast);
-			addBinaryCmpVariants(out, unquotedNums);
+			Matcher m = BINARY_CMP.matcher(noCast);
+			if (m.matches()) {
+				String left = m.group(1).trim();
+				String op = m.group(2).trim();
+				String right = m.group(3).trim();
+				String mirrored = mirrorOp(op);
+				out.add(right + " " + mirrored + " " + left);
+				out.add(left + " " + op + " " + right);
+			}
 		}
 		out.removeIf(s -> s == null || s.isBlank());
 		return new ArrayList<>(out);
-	}
-
-	private static void addBinaryCmpVariants(LinkedHashSet<String> out, String expr) {
-		if (expr == null || expr.isBlank()) {
-			return;
-		}
-		Matcher m = BINARY_CMP.matcher(expr);
-		if (!m.matches()) {
-			return;
-		}
-		String left = m.group(1).trim();
-		String op = m.group(2).trim();
-		String right = m.group(3).trim();
-		String mirrored = mirrorOp(op);
-		out.add(left + " " + op + " " + right);
-		out.add(right + " " + mirrored + " " + left);
-	}
-
-	static String unquoteNumericStringLiterals(String s) {
-		if (s == null || s.isEmpty()) {
-			return s;
-		}
-		return QUOTED_NUMERIC_LITERAL.matcher(s).replaceAll("$1");
 	}
 
 	private static String mirrorOp(String op) {

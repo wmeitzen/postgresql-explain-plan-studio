@@ -171,40 +171,6 @@ class OperatorSqlHighlighterTest {
 	}
 
 	@Test
-	void filterQuotedOidMatchesBareIntegerInSql() {
-		String sql = ""
-				+ "select c.relname, c.relkind\n"
-				+ "from pg_class c\n"
-				+ "tablesample system (10) repeatable (42)\n"
-				+ "where c.relnamespace = 11";
-		String json = """
-				[{"Plan": {
-				  "Node Type": "Sample Scan",
-				  "Relation Name": "pg_class",
-				  "Alias": "c",
-				  "Sampling Method": "system",
-				  "Sampling Parameters": ["'10'::real"],
-				  "Repeatable Seed": "'42'::double precision",
-				  "Filter": "(c.relnamespace = '11'::oid)"
-				}}]
-				""";
-		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
-		OpNode sample = walkFind(tree, n -> n.nodeType != null
-				&& n.nodeType.toLowerCase(Locale.ROOT).contains("sample"));
-		assertTrue(sample != null);
-		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, sample.id);
-		assertTrue(hasAnyCovering(result, sql, "c.relnamespace = 11"),
-				"Filter '11'::oid should match SQL bare integer 11");
-	}
-
-	@Test
-	void conditionVariantsUnquotesNumericStringLiterals() {
-		List<String> variants = OperatorSqlHighlighter.conditionVariants(
-				"(c.relnamespace = '11'::oid)");
-		assertTrue(variants.stream().anyMatch(v -> v.contains("c.relnamespace = 11")));
-	}
-
-	@Test
 	void schemaQualifiedFromMatchesEvenWithoutSchemaOnOperator() {
 		String sql = "SELECT x.oid FROM pg_catalog.pg_proc x WHERE x.proname NOT LIKE '\\\\_%'";
 		String json = """
