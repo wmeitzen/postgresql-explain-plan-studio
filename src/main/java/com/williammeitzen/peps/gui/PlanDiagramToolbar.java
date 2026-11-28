@@ -51,6 +51,7 @@ public class PlanDiagramToolbar extends JPanel {
 	private final JButton zoomPlusButton;
 	private final JButton zoom100Button;
 	private final JButton zoomFitButton;
+	private final JLabel anonymizeBadge;
 	private final JCheckBox zoomSliderCheckBox;
 	private final JCheckBox findCheckBox;
 	private final JSlider zoomSlider;
@@ -96,6 +97,9 @@ public class PlanDiagramToolbar extends JPanel {
 		for (PercentageBy value : PercentageBy.values()) {
 			percentageByEnabled.put(value, Boolean.TRUE);
 		}
+
+		anonymizeBadge = PlanSourcePanel.createAnonymizeBadge();
+		anonymizeBadge.setName("anonymizeBadge");
 
 		zoomSliderCheckBox = new JCheckBox("Zoom slider");
 		zoomSliderCheckBox.setToolTipText("Show the Zoom slider (vertical when tall, horizontal when wide)");
@@ -251,6 +255,7 @@ public class PlanDiagramToolbar extends JPanel {
 			}
 		});
 
+		add(anonymizeBadge);
 		add(zoomSliderCheckBox);
 		add(zoomMinusButton);
 		add(zoomPlusButton);
@@ -263,6 +268,16 @@ public class PlanDiagramToolbar extends JPanel {
 		add(findCheckBox);
 		// Default/GTK starts with a fat trough; normalize before first paint.
 		reinstallZoomSliderUI();
+	}
+
+	/** Show or hide the anonymize silhouette to the left of Zoom slider. */
+	public void setAnonymizeBadgeVisible(boolean visible) {
+		if (anonymizeBadge.isVisible() == visible) {
+			return;
+		}
+		anonymizeBadge.setVisible(visible);
+		revalidate();
+		repaint();
 	}
 
 	/** Vertical zoom slider strip for the right edge of the Graph pane. */

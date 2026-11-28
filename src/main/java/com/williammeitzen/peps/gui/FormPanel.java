@@ -573,7 +573,7 @@ public class FormPanel extends JPanel {
 
 			if (!multiPlan) {
 				sourcePanel.setAnonymizeModeListener(() ->
-						syncAnonymizeChrome(selectedPlanName, sourcePanel, diagramTab));
+						syncAnonymizeChrome(selectedPlanName, sourcePanel));
 			}
 
 			updatePlanDiagramTabEnabled();
@@ -3589,7 +3589,7 @@ public class FormPanel extends JPanel {
 	}
 
 	/** Show/hide Translate between Plan Source and Compare Plans; refresh titles/badges. */
-	private void syncAnonymizeChrome(String planName, PlanSourcePanel sourcePanel, JPanel diagramTab) {
+	private void syncAnonymizeChrome(String planName, PlanSourcePanel sourcePanel) {
 		if (tabPaneToLink == null || sourcePanel == null) {
 			return;
 		}
@@ -3625,7 +3625,7 @@ public class FormPanel extends JPanel {
 		if (diagramIdx >= 0) {
 			tabPaneToLink.setTitleAt(diagramIdx, getPlanDiagramTabName(titleName, sourcePanel));
 		}
-		refreshDiagramAnonymizeBadge(diagramTab, sourcePanel);
+		refreshDiagramAnonymizeBadge(sourcePanel);
 		updatePlanDiagramTabEnabled();
 	}
 
@@ -4190,42 +4190,18 @@ public class FormPanel extends JPanel {
 		applySharedZoomToGraph(graphPanel);
 		SwingUtilities.invokeLater(this::syncDiagramViewMenuItems);
 
-		JPanel wrap = new JPanel(new BorderLayout());
-		wrap.setOpaque(false);
-		wrap.add(diagram, BorderLayout.CENTER);
-
-		JLabel badge = new JLabel(loadAnonymizeSilhouetteIcon());
-		badge.setName("anonymizeBadge");
-		badge.setToolTipText("Showing anonymized text");
-		badge.setVisible(sourcePanel != null && sourcePanel.isAnonymizeEnabled());
-		JPanel badgeCorner = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
-		badgeCorner.setOpaque(false);
-		badgeCorner.add(badge);
-		wrap.add(badgeCorner, BorderLayout.NORTH);
-		wrap.putClientProperty("anonymizeBadge", badge);
-		return wrap;
+		if (planDiagramToolbar != null) {
+			planDiagramToolbar.setAnonymizeBadgeVisible(
+					sourcePanel != null && sourcePanel.isAnonymizeEnabled());
+		}
+		return diagram;
 	}
 
-	private void refreshDiagramAnonymizeBadge(JPanel diagramTab, PlanSourcePanel sourcePanel) {
-		if (diagramTab == null) {
-			return;
+	private void refreshDiagramAnonymizeBadge(PlanSourcePanel sourcePanel) {
+		if (planDiagramToolbar != null) {
+			planDiagramToolbar.setAnonymizeBadgeVisible(
+					sourcePanel != null && sourcePanel.isAnonymizeEnabled());
 		}
-		Object badgeObj = diagramTab.getClientProperty("anonymizeBadge");
-		if (badgeObj instanceof JLabel) {
-			((JLabel) badgeObj).setVisible(sourcePanel != null && sourcePanel.isAnonymizeEnabled());
-			diagramTab.revalidate();
-			diagramTab.repaint();
-		}
-	}
-
-	private static ImageIcon loadAnonymizeSilhouetteIcon() {
-		java.net.URL url = FormPanel.class.getResource("/images/anonymize-silhouette.png");
-		if (url == null) {
-			return null;
-		}
-		ImageIcon raw = new ImageIcon(url);
-		Image scaled = raw.getImage().getScaledInstance(28, 28, Image.SCALE_SMOOTH);
-		return new ImageIcon(scaled);
 	}
 
 	/** Plans tree (nested folders, multi-select). */
