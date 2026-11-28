@@ -842,7 +842,8 @@ public final class OperatorSqlHighlighter {
 		if (aliasEqualsTable) {
 			// Sentinel token is "rel rel" / "schema.rel schema.rel", but SQL has one name
 			// after INTO/FROM/UPDATE/… (e.g. INSERT INTO peps_demo_dml …).
-			rx.append("(?i)(?<=(?:\\bFROM|\\bJOIN|,|\\bONLY|\\bUPDATE|\\bINTO|\\bUSING)\\s+)");
+			// Include TABLE for PostgreSQL "TABLE rel" (SELECT * FROM rel shorthand).
+			rx.append("(?i)(?<=(?:\\bFROM|\\bJOIN|,|\\bONLY|\\bUPDATE|\\bINTO|\\bUSING|\\bTABLE)\\s+)");
 			appendIdentOrDotted(rx, bits[0]);
 			rx.append("(?!\\s*\\.)");
 			return Pattern.compile(rx.toString());

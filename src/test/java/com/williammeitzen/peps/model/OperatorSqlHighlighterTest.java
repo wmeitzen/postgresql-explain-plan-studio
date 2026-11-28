@@ -193,6 +193,26 @@ class OperatorSqlHighlighterTest {
 	}
 
 	@Test
+	void tableStatementHighlightsRelationWhenAliasEqualsTable() {
+		String sql = "table peps_demo_dml";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Seq Scan",
+				  "Relation Name": "peps_demo_dml",
+				  "Schema": "public",
+				  "Alias": "peps_demo_dml"
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode scan = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.equalsIgnoreCase("Seq Scan"));
+		assertTrue(scan != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, scan.id);
+		assertTrue(hasAnyCovering(result, sql, "peps_demo_dml"),
+				"TABLE rel shorthand should highlight the relation");
+	}
+
+	@Test
 	void modifyTableInsertHighlightsIntoRelationWhenAliasEqualsTable() {
 		String sql = "insert into peps_demo_dml (id, symbol, hits) values (4, 'Pax6', 0)";
 		String json = """
