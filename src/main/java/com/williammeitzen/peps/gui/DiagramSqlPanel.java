@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -37,6 +38,8 @@ public class DiagramSqlPanel extends JPanel {
 
 	private final JTextArea sqlArea;
 	private final JScrollPane scrollPane;
+	private final JComponent sqlFieldHost;
+	private final JLabel anonymizeBadge;
 	private final JLabel footer;
 	private final JLabel legendPrimary;
 	private final JLabel legendSecondary;
@@ -49,6 +52,7 @@ public class DiagramSqlPanel extends JPanel {
 	private List<OpNode> cachedTree = List.of();
 	private List<Span> primarySpans = List.of();
 	private int primaryIndex = -1;
+	private int secondaryCount;
 	private Highlighter.HighlightPainter primaryPainter;
 	private Highlighter.HighlightPainter secondaryPainter;
 
@@ -69,12 +73,20 @@ public class DiagramSqlPanel extends JPanel {
 		scrollPane.setMinimumSize(new Dimension(320, 180));
 		scrollPane.setPreferredSize(new Dimension(320, 200));
 
+		anonymizeBadge = PlanSourcePanel.createAnonymizeBadge();
+		sqlFieldHost = PlanSourcePanel.wrapWithAnonymizeBadge(scrollPane, anonymizeBadge);
+		// Docked mirror has no split to drag; hide the SE grip from the shared badge wrap.
+		Object gripObj = sqlFieldHost.getClientProperty("seResizeGrip");
+		if (gripObj instanceof JComponent) {
+			((JComponent) gripObj).setVisible(false);
+		}
+
 		footer = new JLabel(" ");
 		footer.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
 
-		// Counts live in the swatches: "Direct input: N" / "Child joins: N"
-		// ("Child joins" = tables under a nested join *child* of the selection; not ancestors.)
-		legendPrimary = new JLabel(" Direct input: 0 ");
+		// Swatches: "Direct input: cur/total" (singular, like Find's Occurrence) /
+		// "Child joins: N" (nested join *children* of the selection; not ancestors).
+		legendPrimary = new JLabel(" Direct input: 0/0 ");
 		legendPrimary.setOpaque(true);
 		legendPrimary.setBorder(BorderFactory.createEmptyBorder(1, 4, 1, 4));
 		legendSecondary = new JLabel(" Child joins: 0 ");
@@ -97,7 +109,7 @@ public class DiagramSqlPanel extends JPanel {
 		legend.add(swatches, BorderLayout.WEST);
 		legend.add(footer, BorderLayout.CENTER);
 
-		add(scrollPane, BorderLayout.CENTER);
+		add(sqlFieldHost, BorderLayout.CENTER);
 		add(legend, BorderLayout.SOUTH);
 
 		applyThemeSurfaces();
@@ -121,6 +133,16 @@ public class DiagramSqlPanel extends JPanel {
 
 	public JScrollPane getScrollPane() {
 		return scrollPane;
+	}
+
+	/** Match Plan Source / diagram toolbar: silhouette when Anonymize is on. */
+	public void setAnonymizeBadgeVisible(boolean visible) {
+		if (anonymizeBadge.isVisible() == visible) {
+			PlanSourcePanel.relayoutAnonymizeBadgeHost(sqlFieldHost);
+			return;
+		}
+		anonymizeBadge.setVisible(visible);
+		PlanSourcePanel.relayoutAnonymizeBadgeHost(sqlFieldHost);
 	}
 
 	public void applyThemeSurfaces() {
@@ -150,14 +172,15 @@ public class DiagramSqlPanel extends JPanel {
 		sqlArea.getHighlighter().removeAllHighlights();
 		primarySpans = List.of();
 		primaryIndex = -1;
+		secondaryCount = 0;
 
 		if (sql.isBlank()) {
-			setLegendCounts(0, 0);
+			updateLegendLabels();
 			footer.setText("No SQL in Plan Source");
 			return;
 		}
 		if (graphPanel == null || graphPanel.getIdExplainPlan() == null) {
-			setLegendCounts(0, 0);
+			updateLegendLabels();
 			footer.setText("No conservative match for this operator");
 			return;
 		}
@@ -185,9 +208,10 @@ public class DiagramSqlPanel extends JPanel {
 			// ignore
 		}
 		primarySpans = List.copyOf(directs);
+		secondaryCount = result.secondaryCount;
 
-		setLegendCounts(result.primaryCount, result.secondaryCount);
 		if (result.spans.isEmpty()) {
+			updateLegendLabels();
 			footer.setText(operatorId == null
 					? " "
 					: "No conservative match for this operator");
@@ -195,16 +219,20 @@ public class DiagramSqlPanel extends JPanel {
 			footer.setText(" ");
 			if (!primarySpans.isEmpty()) {
 				primaryIndex = 0;
+				updateLegendLabels();
 				scrollToSpan(primarySpans.get(0), false);
 			} else {
+				updateLegendLabels();
 				scrollToSpan(result.spans.get(0), false);
 			}
 		}
 	}
 
-	private void setLegendCounts(int primary, int secondary) {
-		legendPrimary.setText(" Direct input: " + primary + " ");
-		legendSecondary.setText(" Child joins: " + secondary + " ");
+	private void updateLegendLabels() {
+		int total = primarySpans.size();
+		int current = (total == 0 || primaryIndex < 0) ? 0 : primaryIndex + 1;
+		legendPrimary.setText(" Direct input: " + current + "/" + total + " ");
+		legendSecondary.setText(" Child joins: " + secondaryCount + " ");
 		updateNavButtons();
 	}
 
@@ -224,6 +252,7 @@ public class DiagramSqlPanel extends JPanel {
 		} else {
 			primaryIndex = Math.floorMod(primaryIndex + delta, size);
 		}
+		updateLegendLabels();
 		scrollToSpan(primarySpans.get(primaryIndex), true);
 	}
 

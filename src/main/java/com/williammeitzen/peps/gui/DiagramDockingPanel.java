@@ -107,7 +107,7 @@ public class DiagramDockingPanel extends JPanel {
 
 		// Detached control: dockables stay inside this tab and cannot join the main shell.
 		control = new CControl();
-		// Match Properties / other panes: stack tabs above content (Sliders | SQL).
+		// Match other panes: stack tabs above content (Properties | SQL).
 		control.putProperty(StackDockStation.TAB_PLACEMENT, TabPlacement.TOP_OF_DOCKABLE);
 		SsmsDockingGuides.install(control);
 		installShortActionTexts(control);
@@ -144,16 +144,17 @@ public class DiagramDockingPanel extends JPanel {
 		SliderPanel sliders = new SliderPanel(graphPanel);
 		JScrollPane slidersScroll = new JScrollPane(sliders,
 				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		// Bottom dock: room for title + radios/slider (or SQL legend) without starting cramped.
+		// Bottom dock: room for title + radios/slider without starting cramped.
 		// Side dock: keep wide enough for vertical thumb + tick labels.
 		slidersScroll.setMinimumSize(new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, 180));
 		slidersScroll.setPreferredSize(new Dimension(320, 200));
 		slidersScroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
 
 		sqlPanel = new DiagramSqlPanel(graphPanel, sqlSupplier);
+		// SQL stacks with Properties (full-height inspector), not the short Sliders strip.
 		JScrollPane sqlScroll = sqlPanel.getScrollPane();
-		sqlScroll.setMinimumSize(slidersScroll.getMinimumSize());
-		sqlScroll.setPreferredSize(slidersScroll.getPreferredSize());
+		sqlScroll.setMinimumSize(new Dimension(320, 180));
+		sqlScroll.setPreferredSize(new Dimension(420, 480));
 
 		graphDockable = createInnerDockable(ID_GRAPH, "Plan Diagram", graphScroll);
 		graphDockable.setCloseable(false);
@@ -253,6 +254,9 @@ public class DiagramDockingPanel extends JPanel {
 		fireViewMenuSync();
 	}
 
+	/** Marker written into saved diagram layout XML after SQL is paired with Properties. */
+	private static final String SQL_BESIDE_PROPERTIES_MARKER = "sql-beside-properties";
+
 	/** Persist current Graph / Zoom / Properties / Sliders / SQL arrangement. */
 	public void saveLayout() {
 		if (suppressLayoutSave) {
@@ -263,7 +267,11 @@ public class DiagramDockingPanel extends JPanel {
 			control.writeXML(root);
 			StringWriter writer = new StringWriter();
 			XIO.write(root, writer);
-			Database.saveDiagramDockingLayout(writer.toString());
+			String xml = writer.toString();
+			if (xml != null && !xml.contains(SQL_BESIDE_PROPERTIES_MARKER)) {
+				xml = "<!-- " + SQL_BESIDE_PROPERTIES_MARKER + " -->\n" + xml;
+			}
+			Database.saveDiagramDockingLayout(xml);
 		} catch (Exception ex) {
 			System.out.println("DiagramDockingPanel.saveLayout()");
 			ex.printStackTrace();
@@ -271,9 +279,12 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	private boolean lastRestoreMissingSql;
+	/** True when a saved layout still has SQL but not yet beside Properties (old Sliders stack). */
+	private boolean lastRestoreNeedsSqlBesideProperties;
 
 	private boolean restoreLayout() {
 		lastRestoreMissingSql = false;
+		lastRestoreNeedsSqlBesideProperties = false;
 		String xml = Database.loadDiagramDockingLayout();
 		if (xml == null || xml.isBlank()) {
 			return false;
@@ -281,12 +292,16 @@ public class DiagramDockingPanel extends JPanel {
 		suppressLayoutSave = true;
 		suppressVisibilityTracking = true;
 		try {
-			lastRestoreMissingSql = !xml.contains(ID_SQL);
+			boolean hasSql = xml.contains(ID_SQL);
+			lastRestoreMissingSql = !hasSql;
+			// Layouts from the brief Sliders-default period include SQL but not this marker.
+			lastRestoreNeedsSqlBesideProperties = hasSql && !xml.contains(SQL_BESIDE_PROPERTIES_MARKER);
 			XElement root = XIO.read(new StringReader(xml));
 			control.readXML(root);
 			if (!graphDockable.isVisible()) {
 				clearSavedLayout();
 				lastRestoreMissingSql = false;
+				lastRestoreNeedsSqlBesideProperties = false;
 				return false;
 			}
 			return true;
@@ -295,6 +310,7 @@ public class DiagramDockingPanel extends JPanel {
 			ex.printStackTrace();
 			clearSavedLayout();
 			lastRestoreMissingSql = false;
+			lastRestoreNeedsSqlBesideProperties = false;
 			return false;
 		} finally {
 			suppressVisibilityTracking = false;
@@ -302,14 +318,17 @@ public class DiagramDockingPanel extends JPanel {
 		}
 	}
 
-	/** Older layouts lack diagram-sql — stack SQL with Sliders without wiping the layout. */
+	/**
+	 * Older layouts lack diagram-sql, or briefly stacked it with Sliders — put SQL
+	 * beside Properties (same selection-driven inspector column) without a full reset.
+	 */
 	private void migrateSqlDockableIfNeeded() {
-		if (!lastRestoreMissingSql) {
+		if (!lastRestoreMissingSql && !lastRestoreNeedsSqlBesideProperties) {
 			return;
 		}
 		wantSql = true;
 		try {
-			sqlDockable.setLocationsAside(slidersDockable);
+			sqlDockable.setLocationsAside(propertiesDockable);
 			sqlDockable.setVisible(true);
 		} catch (RuntimeException ex) {
 			redeployDefaultLayout();
@@ -369,10 +388,11 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	/**
-	 * Redeploy Graph | Zoom | Properties / Sliders | SQL from intended wants.
+	 * Redeploy Graph | Zoom | Properties / SQL | Sliders from intended wants.
 	 * Closing a dockable clears Docking Frames location history; plain
 	 * {@code setVisible(true)} often restores it in the wrong split. Redeploying
-	 * puts each panel back in the intended strip. Sliders and SQL share the bottom cell.
+	 * puts each panel back in the intended strip. Properties and SQL share the
+	 * right-hand inspector stack; Sliders stay in the bottom strip.
 	 */
 	private void redeployDefaultLayout() {
 		suppressVisibilityTracking = true;
@@ -381,14 +401,14 @@ public class DiagramDockingPanel extends JPanel {
 			if (zoomDockable != null) {
 				grid.add(0, 0, 4.0, 4.6, graphDockable);
 				grid.add(4.0, 0, 0.7, 4.6, zoomDockable);
-				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 4.6, 4.7, 1.4, slidersDockable, sqlDockable);
-				grid.select(0, 4.6, 4.7, 1.4, slidersDockable);
+				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
+				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
+				grid.add(0, 4.6, 4.7, 1.4, slidersDockable);
 			} else {
 				grid.add(0, 0, 4.0, 4.6, graphDockable);
-				grid.add(4.0, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 4.6, 4.0, 1.4, slidersDockable, sqlDockable);
-				grid.select(0, 4.6, 4.0, 1.4, slidersDockable);
+				grid.add(4.0, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
+				grid.select(4.0, 0, 2.0, 6.0, propertiesDockable);
+				grid.add(0, 4.6, 4.0, 1.4, slidersDockable);
 			}
 			control.getContentArea().deploy(grid);
 

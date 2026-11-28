@@ -311,7 +311,7 @@ public class FormPanel extends JPanel {
 		        }
 			});
 
-			// Properties full height on the right; graph + sliders / SQL on the left
+			// Properties / SQL full height on the right; graph + sliders on the left
 			tabPaneToLink.addTab(getPlanDiagramTabName(newPlanName, pEvent.getPlanSourcePanel()),
 					createPlanDiagramTab(pEvent.getPlanGraphPanel(), 600, 600, newPlanSourcePanel));
 			
@@ -4217,7 +4217,7 @@ public class FormPanel extends JPanel {
 	}
 
 	/**
-	 * Plan Diagram tab: nested docking for Graph / Properties / Sliders / SQL
+	 * Plan Diagram tab: nested docking for Graph / Properties / SQL / Sliders
 	 * (reposition only within this tab).
 	 */
 	private JPanel createPlanDiagramTab(PlanGraphPanel graphPanel,
@@ -4234,17 +4234,24 @@ public class FormPanel extends JPanel {
 		applySharedZoomToGraph(graphPanel);
 		SwingUtilities.invokeLater(this::syncDiagramViewMenuItems);
 
+		boolean anonymized = sourcePanel != null && sourcePanel.isAnonymizeEnabled();
 		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setAnonymizeBadgeVisible(
-					sourcePanel != null && sourcePanel.isAnonymizeEnabled());
+			planDiagramToolbar.setAnonymizeBadgeVisible(anonymized);
+		}
+		if (diagram.getSqlPanel() != null) {
+			diagram.getSqlPanel().setAnonymizeBadgeVisible(anonymized);
 		}
 		return diagram;
 	}
 
 	private void refreshDiagramAnonymizeBadge(PlanSourcePanel sourcePanel) {
+		boolean anonymized = sourcePanel != null && sourcePanel.isAnonymizeEnabled();
 		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setAnonymizeBadgeVisible(
-					sourcePanel != null && sourcePanel.isAnonymizeEnabled());
+			planDiagramToolbar.setAnonymizeBadgeVisible(anonymized);
+		}
+		DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
+		if (diagram != null && diagram.getSqlPanel() != null) {
+			diagram.getSqlPanel().setAnonymizeBadgeVisible(anonymized);
 		}
 	}
 
