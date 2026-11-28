@@ -80,12 +80,12 @@ public class DiagramFindBar extends JPanel {
 		add(filterWarnBox);
 		add(heapWarnBox);
 
-		JButton prevBtn = new JButton("Previous");
+		JButton prevBtn = new JButton("◀ Previous");
 		prevBtn.setToolTipText("Find Previous (Shift+Enter / Shift+F3)");
 		prevBtn.addActionListener(e -> findPrevious());
 		add(prevBtn);
 
-		JButton nextBtn = new JButton("Next");
+		JButton nextBtn = new JButton("Next ▶");
 		nextBtn.setToolTipText("Find Next (Enter / F3)");
 		nextBtn.addActionListener(e -> findNext());
 		add(nextBtn);

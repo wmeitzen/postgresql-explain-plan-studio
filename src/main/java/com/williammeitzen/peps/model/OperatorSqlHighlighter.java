@@ -1,0 +1,943 @@
+package com.williammeitzen.peps.model;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.json.simple.JsonArray;
+import org.json.simple.JsonObject;
+import org.json.simple.Jsoner;
+
+/**
+ * Conservative SQL highlighting for a selected plan operator's interesting objects
+ * (relation/alias, index, key/cond text, etc.), including two-tone join input walks.
+ */
+public final class OperatorSqlHighlighter {
+
+	public enum Tone {
+		PRIMARY,
+		SECONDARY
+	}
+
+	public static final class Span {
+		public final int start;
+		public final int end;
+		public final Tone tone;
+
+		public Span(int start, int end, Tone tone) {
+			this.start = start;
+			this.end = end;
+			this.tone = tone == null ? Tone.PRIMARY : tone;
+		}
+	}
+
+	public static final class HighlightResult {
+		public final List<Span> spans;
+		public final int primaryCount;
+		public final int secondaryCount;
+
+		HighlightResult(List<Span> spans) {
+			this.spans = Collections.unmodifiableList(spans);
+			int p = 0;
+			int s = 0;
+			for (Span sp : spans) {
+				if (sp.tone == Tone.SECONDARY) {
+					s++;
+				} else {
+					p++;
+				}
+			}
+			this.primaryCount = p;
+			this.secondaryCount = s;
+		}
+	}
+
+	/** Immutable plan-operator node used by the matcher (no SQLite). */
+	public static final class OpNode {
+		public final int id;
+		public final Integer parentId;
+		public final String nodeType;
+		public final String joinType;
+		public final String parentRelationship;
+		public final String relationName;
+		public final String schema;
+		public final String alias;
+		public final String cteName;
+		public final String indexName;
+		public final String functionName;
+		public final Map<String, String> conds;
+		public final List<OpNode> children = new ArrayList<>();
+
+		public OpNode(int id, Integer parentId, String nodeType, String joinType, String parentRelationship,
+				String relationName, String schema, String alias, String cteName, String indexName,
+				String functionName, Map<String, String> conds) {
+			this.id = id;
+			this.parentId = parentId;
+			this.nodeType = nodeType;
+			this.joinType = joinType;
+			this.parentRelationship = parentRelationship;
+			this.relationName = blankToNull(relationName);
+			this.schema = blankToNull(schema);
+			this.alias = blankToNull(alias);
+			this.cteName = blankToNull(cteName);
+			this.indexName = blankToNull(indexName);
+			this.functionName = blankToNull(functionName);
+			this.conds = conds == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(conds));
+		}
+
+		public boolean isJoin() {
+			if (joinType != null && !joinType.isBlank()) {
+				return true;
+			}
+			if (nodeType == null) {
+				return false;
+			}
+			String n = nodeType.toLowerCase(Locale.ROOT);
+			return n.contains("join") || n.contains("nested loop");
+		}
+
+		public boolean hasRelationOrCte() {
+			return relationName != null || cteName != null;
+		}
+	}
+
+	private static final Set<String> WRAPPERS = Set.of(
+			"Hash", "Memoize", "Materialize", "Sort", "Incremental Sort", "Unique", "Limit",
+			"Gather", "Gather Merge", "Result");
+
+	private static final String[] COND_KEYS = {
+			"Cache Key", "Hash Key", "Index Cond", "Hash Cond", "Merge Cond",
+			"Filter", "Join Filter", "One-Time Filter", "Recheck Cond", "TID Cond"
+	};
+
+	private static final Pattern BINARY_CMP = Pattern.compile(
+			"^(.+?)\\s*(=|<>|!=|<=|>=|<|>)\\s*(.+)$", Pattern.DOTALL);
+	private static final Pattern CAST_SUFFIX = Pattern.compile("::[A-Za-z_][\\w$]*(?:\\s*\\[\\s*\\])?");
+
+	private OperatorSqlHighlighter() {
+	}
+
+	/** Load operator tree for a plan from SQLite annotations (+ Schema / Recheck Cond / Hash Key / Function Name). */
+	public static List<OpNode> loadTree(int idExplainPlan) {
+		JsonArray rows = Database.rows(""
+				+ "select id_explain_plan_property, parent_id_explain_plan_property, node_type, join_type,\n"
+				+ "parent_relationship, relation_name, alias, cte_name, index_name, function_call,\n"
+				+ "filter, join_filter, one_time_filter, index_cond, hash_cond, merge_cond, cache_key\n"
+				+ "from explain_plan_operator_annotations\n"
+				+ "where id_explain_plan = " + idExplainPlan + "\n"
+				+ "order by id_explain_plan_property;");
+		if (rows == null || rows.isEmpty()) {
+			return List.of();
+		}
+		Map<Integer, String> schemas = loadPropertyMap(idExplainPlan, "Schema");
+		Map<Integer, String> rechecks = loadPropertyMap(idExplainPlan, "Recheck Cond");
+		Map<Integer, String> hashKeys = loadPropertyMap(idExplainPlan, "Hash Key");
+		Map<Integer, String> functionNames = loadPropertyMap(idExplainPlan, "Function Name");
+		if (functionNames.isEmpty()) {
+			functionNames = loadPropertyMap(idExplainPlan, "Table Function Name");
+		}
+
+		Map<Integer, OpNode> byId = new LinkedHashMap<>();
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			Integer id = toInt(row.get("id_explain_plan_property"));
+			if (id == null) {
+				continue;
+			}
+			Integer parentId = toInt(row.get("parent_id_explain_plan_property"));
+			Map<String, String> conds = new LinkedHashMap<>();
+			putCond(conds, "Filter", str(row.get("filter")));
+			putCond(conds, "Join Filter", str(row.get("join_filter")));
+			putCond(conds, "One-Time Filter", str(row.get("one_time_filter")));
+			putCond(conds, "Index Cond", str(row.get("index_cond")));
+			putCond(conds, "Hash Cond", str(row.get("hash_cond")));
+			putCond(conds, "Merge Cond", str(row.get("merge_cond")));
+			putCond(conds, "Cache Key", str(row.get("cache_key")));
+			if (rechecks.containsKey(id)) {
+				putCond(conds, "Recheck Cond", rechecks.get(id));
+			}
+			if (hashKeys.containsKey(id)) {
+				putCond(conds, "Hash Key", hashKeys.get(id));
+			}
+			String functionName = functionNames.get(id);
+			if (functionName == null) {
+				functionName = str(row.get("function_call"));
+			}
+			OpNode node = new OpNode(id, parentId, str(row.get("node_type")), str(row.get("join_type")),
+					str(row.get("parent_relationship")), str(row.get("relation_name")), schemas.get(id),
+					str(row.get("alias")), str(row.get("cte_name")), str(row.get("index_name")),
+					functionName, conds);
+			byId.put(id, node);
+		}
+		List<OpNode> roots = new ArrayList<>();
+		for (OpNode node : byId.values()) {
+			if (node.parentId != null && byId.containsKey(node.parentId)) {
+				byId.get(node.parentId).children.add(node);
+			} else {
+				roots.add(node);
+			}
+		}
+		return roots;
+	}
+
+	/** Build a tree from an EXPLAIN JSON array/object (for unit tests). */
+	public static List<OpNode> treeFromExplainJson(String jsonText) {
+		Object parsed;
+		try {
+			parsed = Jsoner.deserialize(jsonText);
+		} catch (Exception e) {
+			throw new IllegalArgumentException("Invalid plan JSON", e);
+		}
+		JsonObject planRoot = unwrapPlanRoot(parsed);
+		if (planRoot == null) {
+			return List.of();
+		}
+		List<OpNode> roots = new ArrayList<>();
+		int[] nextId = { 1 };
+		buildFromJsonNode(planRoot, null, null, nextId, roots, new HashMap<>());
+		return roots;
+	}
+
+	public static HighlightResult highlight(String sql, List<OpNode> roots, Integer selectedId) {
+		if (sql == null || sql.isBlank() || roots == null || roots.isEmpty()) {
+			return new HighlightResult(List.of());
+		}
+		Map<Integer, OpNode> byId = indexById(roots);
+		OpNode selected = selectedId == null ? null : byId.get(selectedId);
+
+		Map<String, Tone> tokens = new LinkedHashMap<>();
+		if (selected != null) {
+			collectInteresting(selected, Tone.PRIMARY, tokens, true);
+			if (selected.isJoin()) {
+				walkJoinInputs(selected, tokens);
+			} else if (isWrapper(selected.nodeType)) {
+				walkWrapperChain(selected, Tone.PRIMARY, tokens);
+			}
+		}
+
+		String masked = maskCommentsAndLiterals(sql);
+		List<Span> spans = new ArrayList<>();
+		for (Map.Entry<String, Tone> e : tokens.entrySet()) {
+			addMatches(spans, sql, masked, e.getKey(), e.getValue());
+		}
+		spans = mergeSpans(spans);
+		return new HighlightResult(spans);
+	}
+
+	private static void walkJoinInputs(OpNode join, Map<String, Tone> tokens) {
+		OpNode left = childByRelationship(join, "Outer");
+		OpNode right = childByRelationship(join, "Inner");
+		if (left == null && right == null && join.children.size() >= 1) {
+			// Fallback when Parent Relationship is missing
+			List<OpNode> planChildren = planInputChildren(join);
+			if (planChildren.size() >= 1) {
+				left = planChildren.get(0);
+			}
+			if (planChildren.size() >= 2) {
+				right = planChildren.get(1);
+			}
+		}
+		classifyInput(left, tokens);
+		classifyInput(right, tokens);
+		// Nested Loop: right input's Index Cond is often the ON predicate
+		if (right != null) {
+			OpNode scan = descendToScanOrJoin(right);
+			if (scan != null && !scan.isJoin()) {
+				addCondTokens(scan, Tone.PRIMARY, tokens);
+			}
+		}
+	}
+
+	private static void classifyInput(OpNode input, Map<String, Tone> tokens) {
+		if (input == null || isInitOrSubplan(input)) {
+			return;
+		}
+		OpNode tip = descendToScanOrJoin(input);
+		if (tip == null) {
+			return;
+		}
+		if (tip.isJoin()) {
+			collectRelationsUnder(tip, Tone.SECONDARY, tokens);
+			collectCondsUnder(tip, Tone.SECONDARY, tokens);
+		} else {
+			collectInteresting(tip, Tone.PRIMARY, tokens, false);
+			// Also collect key/cond from wrappers along the path (e.g. Memoize Cache Key)
+			collectWrapperCondsAlong(input, tip, Tone.PRIMARY, tokens);
+		}
+	}
+
+	private static void walkWrapperChain(OpNode wrapper, Tone tone, Map<String, Tone> tokens) {
+		OpNode tip = descendToScanOrJoin(wrapper);
+		if (tip == null) {
+			return;
+		}
+		if (tip.isJoin()) {
+			collectRelationsUnder(tip, Tone.SECONDARY, tokens);
+			collectCondsUnder(tip, Tone.SECONDARY, tokens);
+		} else {
+			collectInteresting(tip, tone, tokens, false);
+		}
+		collectWrapperCondsAlong(wrapper, tip, tone, tokens);
+	}
+
+	private static void collectWrapperCondsAlong(OpNode start, OpNode tip, Tone tone, Map<String, Tone> tokens) {
+		OpNode cur = start;
+		Set<Integer> seen = new HashSet<>();
+		while (cur != null && seen.add(cur.id)) {
+			if (cur != tip) {
+				addCondTokens(cur, tone, tokens);
+			}
+			if (cur == tip) {
+				break;
+			}
+			OpNode next = firstPlanChild(cur);
+			if (next == null) {
+				break;
+			}
+			cur = next;
+		}
+	}
+
+	private static OpNode descendToScanOrJoin(OpNode node) {
+		OpNode cur = node;
+		Set<Integer> seen = new HashSet<>();
+		while (cur != null && seen.add(cur.id)) {
+			if (cur.isJoin() || cur.hasRelationOrCte()) {
+				return cur;
+			}
+			if ("Bitmap Heap Scan".equalsIgnoreCase(cur.nodeType)) {
+				return cur;
+			}
+			if ("Append".equalsIgnoreCase(cur.nodeType) || "Merge Append".equalsIgnoreCase(cur.nodeType)) {
+				return cur;
+			}
+			if (!isWrapper(cur.nodeType) && cur.children.isEmpty()) {
+				return cur;
+			}
+			OpNode next = firstPlanChild(cur);
+			if (next == null) {
+				return cur;
+			}
+			cur = next;
+		}
+		return cur;
+	}
+
+	private static void collectRelationsUnder(OpNode node, Tone tone, Map<String, Tone> tokens) {
+		if (node == null) {
+			return;
+		}
+		if (node.hasRelationOrCte()) {
+			addRelationTokens(node, tone, tokens);
+			addNameToken(node.indexName, tone, tokens);
+			addNameToken(node.functionName, tone, tokens);
+		}
+		for (OpNode child : node.children) {
+			if (isInitOrSubplan(child)) {
+				continue;
+			}
+			if ("Bitmap Index Scan".equalsIgnoreCase(child.nodeType)
+					&& "Bitmap Heap Scan".equalsIgnoreCase(node.nodeType)) {
+				continue;
+			}
+			collectRelationsUnder(child, tone, tokens);
+		}
+	}
+
+	private static void collectCondsUnder(OpNode node, Tone tone, Map<String, Tone> tokens) {
+		if (node == null) {
+			return;
+		}
+		addCondTokens(node, tone, tokens);
+		for (OpNode child : node.children) {
+			if (isInitOrSubplan(child)) {
+				continue;
+			}
+			collectCondsUnder(child, tone, tokens);
+		}
+	}
+
+	private static void collectInteresting(OpNode node, Tone tone, Map<String, Tone> tokens, boolean includeConds) {
+		addRelationTokens(node, tone, tokens);
+		addNameToken(node.indexName, tone, tokens);
+		addNameToken(node.functionName, tone, tokens);
+		if (includeConds) {
+			addCondTokens(node, tone, tokens);
+		}
+	}
+
+	private static void addRelationTokens(OpNode node, Tone tone, Map<String, Tone> tokens) {
+		String relation = node.relationName;
+		String schema = node.schema;
+		if (relation != null && relation.contains(".") && schema == null) {
+			int dot = relation.lastIndexOf('.');
+			schema = relation.substring(0, dot);
+			relation = relation.substring(dot + 1);
+		}
+		String alias = node.alias;
+		if (alias != null && isGeneratedAlias(alias)) {
+			alias = null;
+		}
+		if (relation != null && alias != null) {
+			if (schema != null) {
+				putToken(tokens, schema + "." + relation + " " + alias, tone);
+				putToken(tokens, schema + "." + relation + " AS " + alias, tone);
+			}
+			putToken(tokens, relation + " " + alias, tone);
+			putToken(tokens, relation + " AS " + alias, tone);
+		} else if (relation != null) {
+			if (schema != null) {
+				putToken(tokens, schema + "." + relation, tone);
+			}
+			putToken(tokens, relation, tone);
+		}
+		if (node.cteName != null) {
+			putToken(tokens, node.cteName, tone);
+		}
+	}
+
+	private static void addCondTokens(OpNode node, Tone tone, Map<String, Tone> tokens) {
+		for (String key : COND_KEYS) {
+			String raw = node.conds.get(key);
+			if (raw == null || raw.isBlank()) {
+				continue;
+			}
+			for (String part : splitCommaTopLevel(raw)) {
+				for (String variant : conditionVariants(part)) {
+					putToken(tokens, variant, tone);
+				}
+			}
+		}
+	}
+
+	private static void addNameToken(String name, Tone tone, Map<String, Tone> tokens) {
+		if (name == null || name.isBlank() || isGeneratedAlias(name)) {
+			return;
+		}
+		putToken(tokens, name, tone);
+	}
+
+	private static void putToken(Map<String, Tone> tokens, String token, Tone tone) {
+		if (token == null) {
+			return;
+		}
+		String t = token.trim();
+		if (t.isEmpty()) {
+			return;
+		}
+		Tone existing = tokens.get(t);
+		if (existing == Tone.PRIMARY) {
+			return;
+		}
+		if (tone == Tone.PRIMARY || existing == null) {
+			tokens.put(t, tone);
+		}
+	}
+
+	static List<String> conditionVariants(String raw) {
+		LinkedHashSet<String> out = new LinkedHashSet<>();
+		String base = stripOuterParens(raw.trim());
+		if (base.isEmpty()) {
+			return List.of();
+		}
+		for (String conjunct : splitAndTopLevel(base)) {
+			String c = stripOuterParens(conjunct.trim());
+			if (c.isEmpty()) {
+				continue;
+			}
+			String noCast = CAST_SUFFIX.matcher(c).replaceAll("");
+			out.add(c);
+			out.add(noCast);
+			Matcher m = BINARY_CMP.matcher(noCast);
+			if (m.matches()) {
+				String left = m.group(1).trim();
+				String op = m.group(2).trim();
+				String right = m.group(3).trim();
+				String mirrored = mirrorOp(op);
+				out.add(right + " " + mirrored + " " + left);
+				out.add(left + " " + op + " " + right);
+			}
+		}
+		out.removeIf(s -> s == null || s.isBlank());
+		return new ArrayList<>(out);
+	}
+
+	private static String mirrorOp(String op) {
+		switch (op) {
+		case "<":
+			return ">";
+		case ">":
+			return "<";
+		case "<=":
+			return ">=";
+		case ">=":
+			return "<=";
+		default:
+			return op;
+		}
+	}
+
+	static String stripOuterParens(String s) {
+		String cur = s.trim();
+		while (cur.length() >= 2 && cur.charAt(0) == '(' && cur.charAt(cur.length() - 1) == ')') {
+			if (!balancedParens(cur.substring(1, cur.length() - 1))) {
+				break;
+			}
+			cur = cur.substring(1, cur.length() - 1).trim();
+		}
+		return cur;
+	}
+
+	private static boolean balancedParens(String s) {
+		int depth = 0;
+		for (int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			if (c == '(') {
+				depth++;
+			} else if (c == ')') {
+				depth--;
+				if (depth < 0) {
+					return false;
+				}
+			}
+		}
+		return depth == 0;
+	}
+
+	private static List<String> splitAndTopLevel(String s) {
+		return splitTopLevel(s, "AND");
+	}
+
+	private static List<String> splitCommaTopLevel(String s) {
+		List<String> parts = new ArrayList<>();
+		int depth = 0;
+		boolean inSingle = false;
+		StringBuilder cur = new StringBuilder();
+		for (int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			if (c == '\'' && !inSingle) {
+				inSingle = true;
+				cur.append(c);
+				continue;
+			}
+			if (c == '\'' && inSingle) {
+				inSingle = false;
+				cur.append(c);
+				continue;
+			}
+			if (!inSingle) {
+				if (c == '(') {
+					depth++;
+				} else if (c == ')') {
+					depth--;
+				} else if (c == ',' && depth == 0) {
+					parts.add(cur.toString().trim());
+					cur.setLength(0);
+					continue;
+				}
+			}
+			cur.append(c);
+		}
+		if (cur.length() > 0) {
+			parts.add(cur.toString().trim());
+		}
+		return parts;
+	}
+
+	private static List<String> splitTopLevel(String s, String keyword) {
+		List<String> parts = new ArrayList<>();
+		Pattern kw = Pattern.compile("(?i)\\s+" + Pattern.quote(keyword) + "\\s+");
+		Matcher m = kw.matcher(s);
+		int depth = 0;
+		boolean inSingle = false;
+		int start = 0;
+		for (int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			if (c == '\'' && !inSingle) {
+				inSingle = true;
+			} else if (c == '\'' && inSingle) {
+				inSingle = false;
+			} else if (!inSingle) {
+				if (c == '(') {
+					depth++;
+				} else if (c == ')') {
+					depth--;
+				}
+			}
+			if (!inSingle && depth == 0 && m.find(i) && m.start() == i) {
+				parts.add(s.substring(start, m.start()).trim());
+				start = m.end();
+				i = m.end() - 1;
+			}
+		}
+		parts.add(s.substring(start).trim());
+		return parts;
+	}
+
+	static String maskCommentsAndLiterals(String sql) {
+		char[] chars = sql.toCharArray();
+		int i = 0;
+		while (i < chars.length) {
+			if (i + 1 < chars.length && chars[i] == '-' && chars[i + 1] == '-') {
+				while (i < chars.length && chars[i] != '\n') {
+					chars[i++] = ' ';
+				}
+				continue;
+			}
+			if (i + 1 < chars.length && chars[i] == '/' && chars[i + 1] == '*') {
+				chars[i++] = ' ';
+				chars[i++] = ' ';
+				while (i + 1 < chars.length && !(chars[i] == '*' && chars[i + 1] == '/')) {
+					chars[i++] = ' ';
+				}
+				if (i + 1 < chars.length) {
+					chars[i++] = ' ';
+					chars[i++] = ' ';
+				}
+				continue;
+			}
+			if (chars[i] == '\'') {
+				chars[i++] = ' ';
+				while (i < chars.length) {
+					if (chars[i] == '\'' && i + 1 < chars.length && chars[i + 1] == '\'') {
+						chars[i++] = ' ';
+						chars[i++] = ' ';
+						continue;
+					}
+					if (chars[i] == '\'') {
+						chars[i++] = ' ';
+						break;
+					}
+					chars[i++] = ' ';
+				}
+				continue;
+			}
+			if (chars[i] == '$') {
+				int tagEnd = i + 1;
+				while (tagEnd < chars.length && chars[tagEnd] != '$'
+						&& (Character.isLetterOrDigit(chars[tagEnd]) || chars[tagEnd] == '_')) {
+					tagEnd++;
+				}
+				if (tagEnd < chars.length && chars[tagEnd] == '$') {
+					String tag = sql.substring(i, tagEnd + 1);
+					int close = sql.indexOf(tag, tagEnd + 1);
+					if (close >= 0) {
+						for (int j = i; j < close + tag.length(); j++) {
+							chars[j] = ' ';
+						}
+						i = close + tag.length();
+						continue;
+					}
+				}
+			}
+			i++;
+		}
+		return new String(chars);
+	}
+
+	private static void addMatches(List<Span> spans, String sql, String masked, String token, Tone tone) {
+		if (token == null || token.isBlank()) {
+			return;
+		}
+		String needle = token.trim();
+		boolean aliasEqualsTable = false;
+		String[] parts = needle.split("\\s+");
+		if (parts.length == 2 && parts[0].equalsIgnoreCase(parts[1])) {
+			aliasEqualsTable = true;
+		}
+		Pattern pattern = buildTokenPattern(needle, aliasEqualsTable);
+		Matcher m = pattern.matcher(masked);
+		while (m.find()) {
+			spans.add(new Span(m.start(), m.end(), tone));
+		}
+	}
+
+	private static Pattern buildTokenPattern(String token, boolean aliasEqualsTable) {
+		String trimmed = token.trim();
+		StringBuilder rx = new StringBuilder();
+		if (aliasEqualsTable) {
+			rx.append("(?i)(?<=(?:\\bFROM|\\bJOIN|,|\\bONLY|\\bUPDATE|\\bINTO|\\bUSING)\\s+)");
+		} else {
+			rx.append("(?i)(?<![\\w$.\"])");
+		}
+		String[] bits = trimmed.split("\\s+");
+		for (int i = 0; i < bits.length; i++) {
+			if (i > 0) {
+				rx.append("\\s+");
+			}
+			String bit = bits[i];
+			if (bit.contains(".")) {
+				String[] dotted = bit.split("\\.", -1);
+				for (int d = 0; d < dotted.length; d++) {
+					if (d > 0) {
+						rx.append("\\s*\\.\\s*");
+					}
+					rx.append(identRx(dotted[d]));
+				}
+			} else if ("AS".equalsIgnoreCase(bit)) {
+				rx.append("AS");
+			} else if (bit.matches("[=<>!]+")) {
+				rx.append(Pattern.quote(bit));
+			} else {
+				rx.append(identRx(bit));
+			}
+		}
+		if (aliasEqualsTable) {
+			rx.append("(?!\\s*\\.)");
+		} else {
+			rx.append("(?![\\w$])");
+		}
+		return Pattern.compile(rx.toString());
+	}
+
+	private static String identRx(String ident) {
+		String bare = ident;
+		if (bare.length() >= 2 && bare.startsWith("\"") && bare.endsWith("\"")) {
+			bare = bare.substring(1, bare.length() - 1);
+		}
+		return "(?:\"?" + Pattern.quote(bare) + "\"?)";
+	}
+
+	private static List<Span> mergeSpans(List<Span> spans) {
+		if (spans.isEmpty()) {
+			return spans;
+		}
+		List<Span> sorted = new ArrayList<>(spans);
+		sorted.sort(Comparator
+				.comparingInt((Span s) -> s.start)
+				.thenComparingInt(s -> s.end)
+				.thenComparing(s -> s.tone == Tone.PRIMARY ? 0 : 1));
+		List<Span> out = new ArrayList<>();
+		for (Span s : sorted) {
+			boolean absorbed = false;
+			for (int i = 0; i < out.size(); i++) {
+				Span e = out.get(i);
+				if (overlaps(e, s)) {
+					Tone tone = e.tone == Tone.PRIMARY || s.tone == Tone.PRIMARY ? Tone.PRIMARY : Tone.SECONDARY;
+					out.set(i, new Span(Math.min(e.start, s.start), Math.max(e.end, s.end), tone));
+					absorbed = true;
+					break;
+				}
+			}
+			if (!absorbed) {
+				out.add(s);
+			}
+		}
+		out.sort(Comparator.comparingInt((Span s) -> s.start).thenComparingInt(s -> s.end));
+		return out;
+	}
+
+	private static boolean overlaps(Span a, Span b) {
+		return a.start < b.end && b.start < a.end;
+	}
+
+	private static OpNode childByRelationship(OpNode parent, String rel) {
+		for (OpNode child : parent.children) {
+			if (rel.equalsIgnoreCase(child.parentRelationship) && !isInitOrSubplan(child)) {
+				return child;
+			}
+		}
+		return null;
+	}
+
+	private static List<OpNode> planInputChildren(OpNode parent) {
+		List<OpNode> out = new ArrayList<>();
+		for (OpNode child : parent.children) {
+			if (!isInitOrSubplan(child)) {
+				out.add(child);
+			}
+		}
+		return out;
+	}
+
+	private static OpNode firstPlanChild(OpNode parent) {
+		List<OpNode> kids = planInputChildren(parent);
+		return kids.isEmpty() ? null : kids.get(0);
+	}
+
+	private static boolean isInitOrSubplan(OpNode node) {
+		if (node == null) {
+			return false;
+		}
+		String rel = node.parentRelationship;
+		if (rel != null) {
+			String r = rel.toLowerCase(Locale.ROOT);
+			if (r.contains("initplan") || r.contains("subplan")) {
+				return true;
+			}
+		}
+		String type = node.nodeType;
+		return type != null && ("With CTE".equalsIgnoreCase(type) || type.toLowerCase(Locale.ROOT).contains("initplan"));
+	}
+
+	private static boolean isWrapper(String nodeType) {
+		if (nodeType == null) {
+			return false;
+		}
+		for (String w : WRAPPERS) {
+			if (w.equalsIgnoreCase(nodeType)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isGeneratedAlias(String alias) {
+		if (alias == null) {
+			return true;
+		}
+		String a = alias.trim();
+		return a.startsWith("*") || "unnamed_subquery".equalsIgnoreCase(a);
+	}
+
+	private static Map<Integer, OpNode> indexById(List<OpNode> roots) {
+		Map<Integer, OpNode> map = new HashMap<>();
+		for (OpNode root : roots) {
+			indexWalk(root, map);
+		}
+		return map;
+	}
+
+	private static void indexWalk(OpNode node, Map<Integer, OpNode> map) {
+		map.put(node.id, node);
+		for (OpNode child : node.children) {
+			indexWalk(child, map);
+		}
+	}
+
+	private static Map<Integer, String> loadPropertyMap(int idExplainPlan, String operatorName) {
+		Map<Integer, String> map = new HashMap<>();
+		JsonArray rows = Database.rows(""
+				+ "select parent_id_explain_plan_property as op_id, operator_value\n"
+				+ "from explain_plan_properties\n"
+				+ "where id_explain_plan = " + idExplainPlan + "\n"
+				+ "and operator_name = '" + operatorName.replace("'", "''") + "'\n"
+				+ "and operator_value is not null;");
+		if (rows == null) {
+			return map;
+		}
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			Integer opId = toInt(row.get("op_id"));
+			String value = str(row.get("operator_value"));
+			if (opId != null && value != null && !value.isBlank()) {
+				map.put(opId, value);
+			}
+		}
+		return map;
+	}
+
+	private static JsonObject unwrapPlanRoot(Object parsed) {
+		if (parsed instanceof JsonArray) {
+			JsonArray arr = (JsonArray) parsed;
+			if (arr.isEmpty()) {
+				return null;
+			}
+			Object first = arr.get(0);
+			if (first instanceof JsonObject) {
+				JsonObject obj = (JsonObject) first;
+				Object plan = obj.get("Plan");
+				if (plan instanceof JsonObject) {
+					return (JsonObject) plan;
+				}
+				return obj;
+			}
+		} else if (parsed instanceof JsonObject) {
+			JsonObject obj = (JsonObject) parsed;
+			Object plan = obj.get("Plan");
+			if (plan instanceof JsonObject) {
+				return (JsonObject) plan;
+			}
+			return obj;
+		}
+		return null;
+	}
+
+	private static void buildFromJsonNode(JsonObject node, Integer parentId, String parentRel, int[] nextId,
+			List<OpNode> roots, Map<Integer, OpNode> byId) {
+		int id = nextId[0]++;
+		Map<String, String> conds = new LinkedHashMap<>();
+		for (String key : COND_KEYS) {
+			Object v = node.get(key);
+			if (v != null) {
+				putCond(conds, key, String.valueOf(v));
+			}
+		}
+		String relation = str(node.get("Relation Name"));
+		String schema = str(node.get("Schema"));
+		String alias = str(node.get("Alias"));
+		String cte = str(node.get("CTE Name"));
+		String index = str(node.get("Index Name"));
+		String function = str(node.get("Function Name"));
+		if (function == null) {
+			function = str(node.get("Table Function Name"));
+		}
+		OpNode op = new OpNode(id, parentId, str(node.get("Node Type")), str(node.get("Join Type")),
+				parentRel, relation, schema, alias, cte, index, function, conds);
+		byId.put(id, op);
+		if (parentId == null) {
+			roots.add(op);
+		} else if (byId.containsKey(parentId)) {
+			byId.get(parentId).children.add(op);
+		}
+
+		Object plans = node.get("Plans");
+		if (plans instanceof JsonArray) {
+			JsonArray kids = (JsonArray) plans;
+			for (int i = 0; i < kids.size(); i++) {
+				Object kid = kids.get(i);
+				if (kid instanceof JsonObject) {
+					JsonObject child = (JsonObject) kid;
+					String rel = str(child.get("Parent Relationship"));
+					buildFromJsonNode(child, id, rel, nextId, roots, byId);
+				}
+			}
+		}
+	}
+
+	private static void putCond(Map<String, String> conds, String key, String value) {
+		if (value != null && !value.isBlank() && !"null".equalsIgnoreCase(value)) {
+			conds.put(key, value);
+		}
+	}
+
+	private static String blankToNull(String s) {
+		if (s == null) {
+			return null;
+		}
+		String t = s.trim();
+		return t.isEmpty() || "null".equalsIgnoreCase(t) ? null : t;
+	}
+
+	private static String str(Object o) {
+		if (o == null) {
+			return null;
+		}
+		String s = String.valueOf(o);
+		return blankToNull(s);
+	}
+
+	private static Integer toInt(Object o) {
+		if (o == null) {
+			return null;
+		}
+		if (o instanceof Number) {
+			return ((Number) o).intValue();
+		}
+		try {
+			return Integer.valueOf(String.valueOf(o));
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+}

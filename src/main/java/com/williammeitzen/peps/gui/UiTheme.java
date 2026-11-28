@@ -461,6 +461,8 @@ public final class UiTheme {
 			((PlanDiagramToolbar) root).syncThemeSurfaces();
 		} else if (root instanceof DiagramDockingPanel) {
 			((DiagramDockingPanel) root).syncThemeColors();
+		} else if (root instanceof DiagramSqlPanel) {
+			((DiagramSqlPanel) root).applyThemeSurfaces();
 		}
 		if (root instanceof Container) {
 			for (Component child : ((Container) root).getComponents()) {
@@ -504,6 +506,30 @@ public final class UiTheme {
 		}
 		Color border = UIManager.getColor("Component.borderColor");
 		return border != null ? border : new Color(0xE2, 0xE8, 0xF0);
+	}
+
+	/** SQL pane highlight for direct-input / selected-operator matches. */
+	public static Color sqlHighlightPrimary() {
+		if (isDark()) {
+			return new Color(0x6B, 0x5A, 0x00);
+		}
+		return new Color(0xFF, 0xE0, 0x66);
+	}
+
+	/** SQL pane highlight for nested-join table spans. */
+	public static Color sqlHighlightSecondary() {
+		if (isDark()) {
+			return new Color(0x1F, 0x4E, 0x63);
+		}
+		return new Color(0xBD, 0xE3, 0xF7);
+	}
+
+	/** Default SQL text colour used above highlight backgrounds (contrast tests). */
+	public static Color sqlTextForeground() {
+		if (isDark()) {
+			return new Color(0xE8, 0xEA, 0xED);
+		}
+		return new Color(0x33, 0x33, 0x33);
 	}
 
 	/** UIResource wrapper for setBackground/setForeground so later scheme swaps can replace it. */

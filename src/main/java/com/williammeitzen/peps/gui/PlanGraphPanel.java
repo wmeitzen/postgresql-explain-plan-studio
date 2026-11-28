@@ -948,9 +948,10 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 			scrollSelectedIntoViewAfterPaint = false;
 			SwingUtilities.invokeLater(this::ensureSelectedOperatorVisible);
 		}
-		// Properties grid can go stale after rebuild or Percentage By change.
+		// Properties / Sliders / SQL can go stale after rebuild or Percentage By change.
 		if (rebuiltPlanData || percentageByWasDirty) {
-			SwingUtilities.invokeLater(this::refreshSelectedOperatorProperties);
+			final boolean rebuild = rebuiltPlanData;
+			SwingUtilities.invokeLater(() -> notifySelectionDependents(rebuild));
 		}
 
 		if (bolShowTiming == true) { System.out.println("after PlanGraphPanel.paintComponent(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
@@ -9477,11 +9478,7 @@ order by id_explain_plan_property;
 
 						// Expanding/collapsing also selects that operator.
 						selectedOperatorId = intIDExplainPlanProperty;
-						refreshSelectedOperatorProperties();
-						SliderPanel sliderPanel = findSliderPanelInSelectedTab();
-						if (sliderPanel != null) {
-							sliderPanel.showSelectedOperator(selectedOperatorId);
-						}
+						notifySelectionDependents();
 
 						repaint();
 						return;
@@ -9494,14 +9491,45 @@ order by id_explain_plan_property;
 		if (clickedOperatorId != null) {
 			if (bolShowProperties == true) { System.out.println("mouse clicked in propertyVsShapesMap: " + clickedOperatorId.intValue()); }
 			selectedOperatorId = clickedOperatorId;
-			refreshSelectedOperatorProperties();
-			SliderPanel sliderPanel = findSliderPanelInSelectedTab();
-			if (sliderPanel != null) {
-				sliderPanel.showSelectedOperator(selectedOperatorId);
-			}
+			notifySelectionDependents();
 			repaint();
 		}
 
+	}
+
+	/** Properties, Sliders, and SQL pane for the current selection. */
+	private void notifySelectionDependents() {
+		notifySelectionDependents(false);
+	}
+
+	private void notifySelectionDependents(boolean invalidateSqlTree) {
+		refreshSelectedOperatorProperties();
+		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
+		if (sliderPanel != null) {
+			sliderPanel.showSelectedOperator(selectedOperatorId);
+		}
+		DiagramSqlPanel sqlPanel = findDiagramSqlPanel();
+		if (sqlPanel != null) {
+			if (invalidateSqlTree) {
+				sqlPanel.invalidatePlanCache();
+			}
+			sqlPanel.showOperator(selectedOperatorId);
+		}
+	}
+
+	private DiagramSqlPanel findDiagramSqlPanel() {
+		Component selected = objCurrentPlanTabs == null ? null : objCurrentPlanTabs.getSelectedComponent();
+		if (selected instanceof Container) {
+			DiagramSqlPanel found = findComponentOfType((Container) selected, DiagramSqlPanel.class);
+			if (found != null) {
+				return found;
+			}
+		}
+		Container root = getParent();
+		while (root != null && !(root instanceof JTabbedPane) && root.getParent() != null) {
+			root = root.getParent();
+		}
+		return root == null ? null : findComponentOfType(root, DiagramSqlPanel.class);
 	}
 
 	/** Reload Properties for the currently selected operator from SQLite (JSON/text plan data). */
@@ -9677,17 +9705,11 @@ order by id_explain_plan_property;
 	 */
 	public void selectOperator(Integer id) {
 		selectedOperatorId = id;
-		if (id == null) {
-			repaint();
-			return;
-		}
-		refreshSelectedOperatorProperties();
-		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
-		if (sliderPanel != null) {
-			sliderPanel.showSelectedOperator(selectedOperatorId);
-		}
+		notifySelectionDependents();
 		repaint();
-		SwingUtilities.invokeLater(this::ensureSelectedOperatorVisible);
+		if (id != null) {
+			SwingUtilities.invokeLater(this::ensureSelectedOperatorVisible);
+		}
 	}
 
 	/**

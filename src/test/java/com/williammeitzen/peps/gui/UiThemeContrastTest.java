@@ -419,6 +419,23 @@ class UiThemeContrastTest {
 		assertTrue(targets.size() > 10, "expected a non-trivial set of UI targets, got " + targets.size());
 	}
 
+	@Test
+	void sqlHighlightColorsMeetTextContrast() throws Exception {
+		assumeFalse(GraphicsEnvironment.isHeadless(), "Swing contrast checks need a display");
+		for (UiTheme.Scheme scheme : UiTheme.Scheme.values()) {
+			onEdt(() -> {
+				UiTheme.apply(scheme);
+				Color text = UiTheme.sqlTextForeground();
+				double primary = contrastRatio(text, UiTheme.sqlHighlightPrimary());
+				double secondary = contrastRatio(text, UiTheme.sqlHighlightSecondary());
+				assertTrue(primary >= 4.5,
+						scheme + " primary SQL highlight contrast " + primary + " < 4.5");
+				assertTrue(secondary >= 4.5,
+						scheme + " secondary SQL highlight contrast " + secondary + " < 4.5");
+			});
+		}
+	}
+
 	static double contrastRatio(Color a, Color b) {
 		double l1 = relativeLuminance(a);
 		double l2 = relativeLuminance(b);

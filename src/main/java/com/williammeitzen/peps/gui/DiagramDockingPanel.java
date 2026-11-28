@@ -8,6 +8,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseWheelListener;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.function.Supplier;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -20,6 +21,7 @@ import javax.swing.SwingUtilities;
 
 import com.williammeitzen.peps.model.Database;
 
+import bibliothek.gui.dock.StackDockStation;
 import bibliothek.gui.dock.common.CControl;
 import bibliothek.gui.dock.common.CGrid;
 import bibliothek.gui.dock.common.DefaultSingleCDockable;
@@ -27,14 +29,15 @@ import bibliothek.gui.dock.common.event.CDockableAdapter;
 import bibliothek.gui.dock.common.event.CDockableLocationEvent;
 import bibliothek.gui.dock.common.event.CDockableLocationListener;
 import bibliothek.gui.dock.common.intern.CDockable;
+import bibliothek.gui.dock.station.stack.tab.layouting.TabPlacement;
 import bibliothek.gui.dock.util.Priority;
 import bibliothek.gui.dock.util.TextManager;
 import bibliothek.util.xml.XElement;
 import bibliothek.util.xml.XIO;
 
 /**
- * Nested docking host for a single Plan Diagram tab: Graph, Zoom, Properties, and
- * Sliders can be rearranged only inside this panel (no float out to the desktop).
+ * Nested docking host for a single Plan Diagram tab: Graph, Zoom, Properties,
+ * Sliders, and SQL can be rearranged only inside this panel (no float out to the desktop).
  * Layout XML is shared via {@code config.diagram_docking_layout}.
  */
 public class DiagramDockingPanel extends JPanel {
@@ -46,14 +49,17 @@ public class DiagramDockingPanel extends JPanel {
 	private static final String ID_ZOOM = "diagram-zoom";
 	private static final String ID_PROPERTIES = "diagram-properties";
 	private static final String ID_SLIDERS = "diagram-sliders";
+	private static final String ID_SQL = "diagram-sql";
 
 	private final CControl control;
 	private final PlanDiagramToolbar toolbar;
 	private final PlanGraphPanel graphPanel;
 	private final DiagramFindBar findBar;
+	private final DiagramSqlPanel sqlPanel;
 	private final DefaultSingleCDockable graphDockable;
 	private final DefaultSingleCDockable propertiesDockable;
 	private final DefaultSingleCDockable slidersDockable;
+	private final DefaultSingleCDockable sqlDockable;
 	private final DefaultSingleCDockable zoomDockable;
 	private Runnable viewMenuSyncHook;
 
@@ -61,11 +67,17 @@ public class DiagramDockingPanel extends JPanel {
 	private boolean wantZoom = true;
 	private boolean wantProperties = true;
 	private boolean wantSliders = true;
+	private boolean wantSql = true;
 	private boolean suppressVisibilityTracking;
 	private boolean suppressLayoutSave;
 	private boolean layoutSaveScheduled;
 
 	public DiagramDockingPanel(PlanGraphPanel graphPanel, PlanDiagramToolbar toolbar, int wheelUnitIncrement) {
+		this(graphPanel, toolbar, wheelUnitIncrement, null);
+	}
+
+	public DiagramDockingPanel(PlanGraphPanel graphPanel, PlanDiagramToolbar toolbar, int wheelUnitIncrement,
+			Supplier<String> sqlSupplier) {
 		super(new BorderLayout(0, 4));
 		setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
 		this.toolbar = toolbar;
@@ -95,6 +107,8 @@ public class DiagramDockingPanel extends JPanel {
 
 		// Detached control: dockables stay inside this tab and cannot join the main shell.
 		control = new CControl();
+		// Match Properties / other panes: stack tabs above content (Sliders | SQL).
+		control.putProperty(StackDockStation.TAB_PLACEMENT, TabPlacement.TOP_OF_DOCKABLE);
 		SsmsDockingGuides.install(control);
 		installShortActionTexts(control);
 
@@ -130,10 +144,16 @@ public class DiagramDockingPanel extends JPanel {
 		SliderPanel sliders = new SliderPanel(graphPanel);
 		JScrollPane slidersScroll = new JScrollPane(sliders,
 				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		// Bottom dock: short strip. Side dock: keep wide enough for vertical thumb + tick labels.
-		slidersScroll.setMinimumSize(new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, 140));
-		slidersScroll.setPreferredSize(new Dimension(320, 148));
+		// Bottom dock: room for title + radios/slider (or SQL legend) without starting cramped.
+		// Side dock: keep wide enough for vertical thumb + tick labels.
+		slidersScroll.setMinimumSize(new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, 180));
+		slidersScroll.setPreferredSize(new Dimension(320, 200));
 		slidersScroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
+
+		sqlPanel = new DiagramSqlPanel(graphPanel, sqlSupplier);
+		JScrollPane sqlScroll = sqlPanel.getScrollPane();
+		sqlScroll.setMinimumSize(slidersScroll.getMinimumSize());
+		sqlScroll.setPreferredSize(slidersScroll.getPreferredSize());
 
 		graphDockable = createInnerDockable(ID_GRAPH, "Plan Diagram", graphScroll);
 		graphDockable.setCloseable(false);
@@ -176,8 +196,10 @@ public class DiagramDockingPanel extends JPanel {
 
 		propertiesDockable = createInnerDockable(ID_PROPERTIES, "Properties", properties);
 		slidersDockable = createInnerDockable(ID_SLIDERS, "Sliders", slidersScroll);
-		propertiesDockable.addCDockableStateListener(visibilitySyncListener(true));
-		slidersDockable.addCDockableStateListener(visibilitySyncListener(false));
+		sqlDockable = createInnerDockable(ID_SQL, "SQL", sqlPanel);
+		propertiesDockable.addCDockableStateListener(visibilitySyncListener(() -> wantProperties = propertiesDockable.isVisible()));
+		slidersDockable.addCDockableStateListener(visibilitySyncListener(() -> wantSliders = slidersDockable.isVisible()));
+		sqlDockable.addCDockableStateListener(visibilitySyncListener(() -> wantSql = sqlDockable.isVisible()));
 
 		control.addDockable(graphDockable);
 		if (zoomDockable != null) {
@@ -185,10 +207,12 @@ public class DiagramDockingPanel extends JPanel {
 		}
 		control.addDockable(propertiesDockable);
 		control.addDockable(slidersDockable);
+		control.addDockable(sqlDockable);
 
 		installLayoutPersistenceListeners(graphDockable);
 		installLayoutPersistenceListeners(propertiesDockable);
 		installLayoutPersistenceListeners(slidersDockable);
+		installLayoutPersistenceListeners(sqlDockable);
 		if (zoomDockable != null) {
 			installLayoutPersistenceListeners(zoomDockable);
 		}
@@ -196,17 +220,26 @@ public class DiagramDockingPanel extends JPanel {
 		wantZoom = true;
 		wantProperties = true;
 		wantSliders = true;
-		if (!restoreLayout()) {
+		wantSql = true;
+		boolean restored = restoreLayout();
+		if (!restored) {
 			redeployDefaultLayout();
 		} else {
 			syncWantsFromDockables();
+			migrateSqlDockableIfNeeded();
 		}
 
 		add(control.getContentArea(), BorderLayout.CENTER);
+		SwingUtilities.invokeLater(() -> sqlPanel.showOperator(
+				graphPanel == null ? null : graphPanel.getSelectedOperatorId()));
+	}
+
+	public DiagramSqlPanel getSqlPanel() {
+		return sqlPanel;
 	}
 
 	/**
-	 * Fresh-install diagram layout: Graph, Zoom strip, Properties, Sliders — all visible.
+	 * Fresh-install diagram layout: Graph, Zoom strip, Properties, Sliders, SQL — all visible.
 	 * Clears any persisted diagram docking XML so the next launch stays reset too.
 	 */
 	public void resetToDefaultLayout() {
@@ -214,12 +247,13 @@ public class DiagramDockingPanel extends JPanel {
 		wantZoom = true;
 		wantProperties = true;
 		wantSliders = true;
+		wantSql = true;
 		redeployDefaultLayout();
 		saveLayout();
 		fireViewMenuSync();
 	}
 
-	/** Persist current Graph / Zoom / Properties / Sliders arrangement. */
+	/** Persist current Graph / Zoom / Properties / Sliders / SQL arrangement. */
 	public void saveLayout() {
 		if (suppressLayoutSave) {
 			return;
@@ -236,7 +270,10 @@ public class DiagramDockingPanel extends JPanel {
 		}
 	}
 
+	private boolean lastRestoreMissingSql;
+
 	private boolean restoreLayout() {
+		lastRestoreMissingSql = false;
 		String xml = Database.loadDiagramDockingLayout();
 		if (xml == null || xml.isBlank()) {
 			return false;
@@ -244,10 +281,12 @@ public class DiagramDockingPanel extends JPanel {
 		suppressLayoutSave = true;
 		suppressVisibilityTracking = true;
 		try {
+			lastRestoreMissingSql = !xml.contains(ID_SQL);
 			XElement root = XIO.read(new StringReader(xml));
 			control.readXML(root);
 			if (!graphDockable.isVisible()) {
 				clearSavedLayout();
+				lastRestoreMissingSql = false;
 				return false;
 			}
 			return true;
@@ -255,11 +294,27 @@ public class DiagramDockingPanel extends JPanel {
 			System.out.println("DiagramDockingPanel.restoreLayout(): using default layout");
 			ex.printStackTrace();
 			clearSavedLayout();
+			lastRestoreMissingSql = false;
 			return false;
 		} finally {
 			suppressVisibilityTracking = false;
 			suppressLayoutSave = false;
 		}
+	}
+
+	/** Older layouts lack diagram-sql — stack SQL with Sliders without wiping the layout. */
+	private void migrateSqlDockableIfNeeded() {
+		if (!lastRestoreMissingSql) {
+			return;
+		}
+		wantSql = true;
+		try {
+			sqlDockable.setLocationsAside(slidersDockable);
+			sqlDockable.setVisible(true);
+		} catch (RuntimeException ex) {
+			redeployDefaultLayout();
+		}
+		scheduleSaveLayout();
 	}
 
 	private void clearSavedLayout() {
@@ -273,6 +328,7 @@ public class DiagramDockingPanel extends JPanel {
 	private void syncWantsFromDockables() {
 		wantProperties = propertiesDockable.isVisible();
 		wantSliders = slidersDockable.isVisible();
+		wantSql = sqlDockable.isVisible();
 		if (zoomDockable != null) {
 			wantZoom = zoomDockable.isVisible();
 			if (toolbar != null) {
@@ -313,30 +369,33 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	/**
-	 * Redeploy Graph | Zoom | Properties / Sliders from {@link #wantZoom} /
-	 * {@link #wantProperties} / {@link #wantSliders}. Closing a dockable clears Docking
-	 * Frames location history; plain {@code setVisible(true)} often restores it in the
-	 * wrong split. Redeploying puts each panel back in the intended strip.
+	 * Redeploy Graph | Zoom | Properties / Sliders | SQL from intended wants.
+	 * Closing a dockable clears Docking Frames location history; plain
+	 * {@code setVisible(true)} often restores it in the wrong split. Redeploying
+	 * puts each panel back in the intended strip. Sliders and SQL share the bottom cell.
 	 */
 	private void redeployDefaultLayout() {
 		suppressVisibilityTracking = true;
 		try {
 			CGrid grid = new CGrid(control);
 			if (zoomDockable != null) {
-				grid.add(0, 0, 4.0, 5.0, graphDockable);
-				grid.add(4.0, 0, 0.7, 5.0, zoomDockable);
+				grid.add(0, 0, 4.0, 4.6, graphDockable);
+				grid.add(4.0, 0, 0.7, 4.6, zoomDockable);
 				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 5.0, 4.7, 1.0, slidersDockable);
+				grid.add(0, 4.6, 4.7, 1.4, slidersDockable, sqlDockable);
+				grid.select(0, 4.6, 4.7, 1.4, slidersDockable);
 			} else {
-				grid.add(0, 0, 4.0, 5.0, graphDockable);
+				grid.add(0, 0, 4.0, 4.6, graphDockable);
 				grid.add(4.0, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 5.0, 4.0, 1.0, slidersDockable);
+				grid.add(0, 4.6, 4.0, 1.4, slidersDockable, sqlDockable);
+				grid.select(0, 4.6, 4.0, 1.4, slidersDockable);
 			}
 			control.getContentArea().deploy(grid);
 
 			graphDockable.setVisible(true);
 			propertiesDockable.setVisible(wantProperties);
 			slidersDockable.setVisible(wantSliders);
+			sqlDockable.setVisible(wantSql);
 			if (zoomDockable != null) {
 				zoomDockable.setVisible(wantZoom);
 				if (toolbar != null) {
@@ -374,6 +433,17 @@ public class DiagramDockingPanel extends JPanel {
 		fireViewMenuSync();
 	}
 
+	public boolean isSqlVisible() {
+		return wantSql;
+	}
+
+	public void setSqlVisible(boolean visible) {
+		wantSql = visible;
+		redeployDefaultLayout();
+		scheduleSaveLayout();
+		fireViewMenuSync();
+	}
+
 	public boolean hasZoomDockable() {
 		return zoomDockable != null;
 	}
@@ -406,6 +476,7 @@ public class DiagramDockingPanel extends JPanel {
 				redeployDefaultLayout();
 			} else {
 				syncWantsFromDockables();
+				migrateSqlDockableIfNeeded();
 			}
 		} finally {
 			suppressLayoutSave = false;
@@ -414,11 +485,12 @@ public class DiagramDockingPanel extends JPanel {
 		fireViewMenuSync();
 	}
 
-	/** Keep Plan Diagram / Zoom / Properties / Sliders docking titles on the active scheme. */
+	/** Keep Plan Diagram / Zoom / Properties / Sliders / SQL docking titles on the active scheme. */
 	public void syncThemeColors() {
 		UiTheme.applyDockableColors(graphDockable.getColors());
 		UiTheme.applyDockableColors(propertiesDockable.getColors());
 		UiTheme.applyDockableColors(slidersDockable.getColors());
+		UiTheme.applyDockableColors(sqlDockable.getColors());
 		if (zoomDockable != null) {
 			UiTheme.applyDockableColors(zoomDockable.getColors());
 		}
@@ -428,22 +500,21 @@ public class DiagramDockingPanel extends JPanel {
 		if (toolbar != null) {
 			toolbar.syncThemeSurfaces();
 		}
+		if (sqlPanel != null) {
+			sqlPanel.applyThemeSurfaces();
+		}
 		revalidate();
 		repaint();
 	}
 
-	private CDockableAdapter visibilitySyncListener(boolean propertiesNotSliders) {
+	private CDockableAdapter visibilitySyncListener(Runnable syncWant) {
 		return new CDockableAdapter() {
 			@Override
 			public void visibilityChanged(CDockable dockable) {
 				if (suppressVisibilityTracking) {
 					return;
 				}
-				if (propertiesNotSliders) {
-					wantProperties = dockable.isVisible();
-				} else {
-					wantSliders = dockable.isVisible();
-				}
+				syncWant.run();
 				fireViewMenuSync();
 				scheduleSaveLayout();
 			}

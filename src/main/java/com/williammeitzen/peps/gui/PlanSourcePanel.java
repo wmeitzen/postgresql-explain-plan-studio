@@ -1566,6 +1566,17 @@ public class PlanSourcePanel extends JPanel {
 		return planSourceFromQuerySQLTextArea.getText();
 	}
 
+	/** SQL shown in the UI (scrubbed when Anonymize is on). Prefer this for display/highlight panes. */
+	public String getSQLQueryTextForDisplay() {
+		if (!isAnonymizeEnabled()) {
+			return getSQLQueryText();
+		}
+		ensureAnonymizeResult();
+		return cachedAnonymizeResult == null || cachedAnonymizeResult.sql == null
+				? ""
+				: cachedAnonymizeResult.sql;
+	}
+
 	public void setPlanSourceFromQueryPostCommandField(String postCommand) {
 		originalPostCommand = postCommand == null ? "" : postCommand;
 		cachedAnonymizeResult = null;

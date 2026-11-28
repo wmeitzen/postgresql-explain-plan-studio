@@ -39,6 +39,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -152,6 +153,7 @@ public class FormPanel extends JPanel {
 	private boolean comparePlansRefreshInProgress = false;
 	private JCheckBoxMenuItem propertiesViewMenuItem;
 	private JCheckBoxMenuItem slidersViewMenuItem;
+	private JCheckBoxMenuItem sqlViewMenuItem;
 	private JCheckBoxMenuItem zoomViewMenuItem;
 	private boolean suppressDiagramViewMenuEvents;
 
@@ -309,9 +311,9 @@ public class FormPanel extends JPanel {
 		        }
 			});
 
-			// Properties full height on the right; graph + sliders on the left
+			// Properties full height on the right; graph + sliders / SQL on the left
 			tabPaneToLink.addTab(getPlanDiagramTabName(newPlanName, pEvent.getPlanSourcePanel()),
-					createPlanDiagramTab(pEvent.getPlanGraphPanel(), 600, 600));
+					createPlanDiagramTab(pEvent.getPlanGraphPanel(), 600, 600, newPlanSourcePanel));
 			
 			newPlanSourcePanel.setPlanSourceFromQueryPlanNameField(jsnRow.getString("plan_name"));
 			newPlanSourcePanel.setPlanSourceFromQueryServerField(jsnRow.getString("server"));
@@ -3388,16 +3390,18 @@ public class FormPanel extends JPanel {
 		return new ImageIcon(image);
 	}
 
-	/** View → Properties / Sliders / Zoom for the active Plan Diagram dockables. */
+	/** View → Properties / Sliders / SQL / Zoom for the active Plan Diagram dockables. */
 	public void installDiagramPanelViewMenuItems(JMenu viewMenu) {
 		if (viewMenu == null) {
 			return;
 		}
 		propertiesViewMenuItem = new JCheckBoxMenuItem("Properties");
 		slidersViewMenuItem = new JCheckBoxMenuItem("Sliders");
+		sqlViewMenuItem = new JCheckBoxMenuItem("SQL");
 		zoomViewMenuItem = new JCheckBoxMenuItem("Zoom");
 		propertiesViewMenuItem.setToolTipText("Show or hide the Properties panel in Plan Diagram");
 		slidersViewMenuItem.setToolTipText("Show or hide the Sliders panel in Plan Diagram");
+		sqlViewMenuItem.setToolTipText("Show or hide the SQL panel in Plan Diagram");
 		zoomViewMenuItem.setToolTipText("Show or hide the Zoom slider panel in Plan Diagram");
 
 		propertiesViewMenuItem.addActionListener(e -> {
@@ -3418,6 +3422,15 @@ public class FormPanel extends JPanel {
 				diagram.setSlidersVisible(slidersViewMenuItem.isSelected());
 			}
 		});
+		sqlViewMenuItem.addActionListener(e -> {
+			if (suppressDiagramViewMenuEvents) {
+				return;
+			}
+			DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
+			if (diagram != null) {
+				diagram.setSqlVisible(sqlViewMenuItem.isSelected());
+			}
+		});
 		zoomViewMenuItem.addActionListener(e -> {
 			if (suppressDiagramViewMenuEvents) {
 				return;
@@ -3432,6 +3445,7 @@ public class FormPanel extends JPanel {
 
 		viewMenu.add(propertiesViewMenuItem);
 		viewMenu.add(slidersViewMenuItem);
+		viewMenu.add(sqlViewMenuItem);
 		viewMenu.add(zoomViewMenuItem);
 		if (tabPaneToLink != null) {
 			tabPaneToLink.addChangeListener(e -> syncDiagramViewMenuItems());
@@ -3470,7 +3484,7 @@ public class FormPanel extends JPanel {
 		return null;
 	}
 
-	/** Restore Plan Diagram dockables (Graph / Zoom / Properties / Sliders) to the default layout. */
+	/** Restore Plan Diagram dockables (Graph / Zoom / Properties / Sliders / SQL) to the default layout. */
 	public void resetPanelsToDefault() {
 		DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
 		if (diagram != null) {
@@ -3499,7 +3513,8 @@ public class FormPanel extends JPanel {
 			if (diagram != null) {
 				diagram.syncFindBarFromToolbar();
 			}
-			if (propertiesViewMenuItem == null || slidersViewMenuItem == null || zoomViewMenuItem == null) {
+			if (propertiesViewMenuItem == null || slidersViewMenuItem == null || sqlViewMenuItem == null
+					|| zoomViewMenuItem == null) {
 				return;
 			}
 			boolean hasDiagram = diagram != null;
@@ -3507,15 +3522,18 @@ public class FormPanel extends JPanel {
 			try {
 				propertiesViewMenuItem.setEnabled(hasDiagram);
 				slidersViewMenuItem.setEnabled(hasDiagram);
+				sqlViewMenuItem.setEnabled(hasDiagram);
 				zoomViewMenuItem.setEnabled(hasDiagram && (diagram == null || diagram.hasZoomDockable()));
 				if (hasDiagram) {
 					propertiesViewMenuItem.setSelected(diagram.isPropertiesVisible());
 					slidersViewMenuItem.setSelected(diagram.isSlidersVisible());
+					sqlViewMenuItem.setSelected(diagram.isSqlVisible());
 					zoomViewMenuItem.setSelected(diagram.isZoomVisible());
 				} else {
 					// Not on Plan Diagram — leave unchecked so View matches what's on screen.
 					propertiesViewMenuItem.setSelected(false);
 					slidersViewMenuItem.setSelected(false);
+					sqlViewMenuItem.setSelected(false);
 					zoomViewMenuItem.setSelected(false);
 				}
 			} finally {
@@ -3626,7 +3644,31 @@ public class FormPanel extends JPanel {
 			tabPaneToLink.setTitleAt(diagramIdx, getPlanDiagramTabName(titleName, sourcePanel));
 		}
 		refreshDiagramAnonymizeBadge(sourcePanel);
+		DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
+		if (diagram != null && diagram.getSqlPanel() != null) {
+			Integer selectedId = null;
+			PlanGraphPanel graph = findPlanGraphIn(diagram);
+			if (graph != null) {
+				selectedId = graph.getSelectedOperatorId();
+			}
+			diagram.getSqlPanel().showOperator(selectedId);
+		}
 		updatePlanDiagramTabEnabled();
+	}
+
+	private static PlanGraphPanel findPlanGraphIn(Component root) {
+		if (root instanceof PlanGraphPanel) {
+			return (PlanGraphPanel) root;
+		}
+		if (root instanceof Container) {
+			for (Component child : ((Container) root).getComponents()) {
+				PlanGraphPanel found = findPlanGraphIn(child);
+				if (found != null) {
+					return found;
+				}
+			}
+		}
+		return null;
 	}
 
 	/** Index of the Plan Diagram tab for the current documents strip, or -1. */
@@ -4175,7 +4217,7 @@ public class FormPanel extends JPanel {
 	}
 
 	/**
-	 * Plan Diagram tab: nested docking for Graph / Properties / Sliders
+	 * Plan Diagram tab: nested docking for Graph / Properties / Sliders / SQL
 	 * (reposition only within this tab).
 	 */
 	private JPanel createPlanDiagramTab(PlanGraphPanel graphPanel,
@@ -4185,7 +4227,9 @@ public class FormPanel extends JPanel {
 
 	private JPanel createPlanDiagramTab(PlanGraphPanel graphPanel,
 			int horizontalDivider, int verticalDivider, PlanSourcePanel sourcePanel) {
-		DiagramDockingPanel diagram = new DiagramDockingPanel(graphPanel, planDiagramToolbar, DIAGRAM_WHEEL_UNIT_INCREMENT);
+		Supplier<String> sqlSupplier = () -> sourcePanel == null ? "" : sourcePanel.getSQLQueryTextForDisplay();
+		DiagramDockingPanel diagram = new DiagramDockingPanel(
+				graphPanel, planDiagramToolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
 		diagram.setViewMenuSyncHook(this::syncDiagramViewMenuItems);
 		applySharedZoomToGraph(graphPanel);
 		SwingUtilities.invokeLater(this::syncDiagramViewMenuItems);
