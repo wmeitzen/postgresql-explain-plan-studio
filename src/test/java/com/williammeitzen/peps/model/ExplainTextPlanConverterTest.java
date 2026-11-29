@@ -160,6 +160,42 @@ class ExplainTextPlanConverterTest {
 	}
 
 	@Test
+	void parsesWorkerDetailBlocksIntoJsonWorkersArray() throws Exception {
+		JsonObject plan = planFromFixture("explain-text/12-parallel-workers-detail-and-planning.txt");
+		JsonObject gatherMerge = (JsonObject) ((JsonArray) plan.get("Plans")).get(0);
+		assertEquals(5L, ((Number) gatherMerge.get("Workers Planned")).longValue());
+		assertEquals(5L, ((Number) gatherMerge.get("Workers Launched")).longValue());
+
+		JsonObject sort = (JsonObject) ((JsonArray) gatherMerge.get("Plans")).get(0);
+		assertEquals("top-N heapsort", sort.get("Sort Method"));
+		assertEquals(163.0d, ((Number) sort.get("Sort Space Used")).doubleValue(), 0.0001);
+		JsonArray sortWorkers = (JsonArray) sort.get("Workers");
+		assertNotNull(sortWorkers);
+		assertEquals(2, sortWorkers.size());
+		JsonObject sortWorker1 = (JsonObject) sortWorkers.get(1);
+		assertEquals(1L, ((Number) sortWorker1.get("Worker Number")).longValue());
+		assertEquals(112.271d, ((Number) sortWorker1.get("Actual Startup Time")).doubleValue(), 0.0001);
+		assertEquals(1000L, ((Number) sortWorker1.get("Actual Rows")).longValue());
+		assertEquals("top-N heapsort", sortWorker1.get("Sort Method"));
+		assertEquals(164.0d, ((Number) sortWorker1.get("Sort Space Used")).doubleValue(), 0.0001);
+
+		JsonObject parallelSeqScan = (JsonObject) ((JsonArray) sort.get("Plans")).get(0);
+		assertEquals("Parallel Seq Scan", parallelSeqScan.get("Node Type"));
+		assertEquals(142500L, ((Number) parallelSeqScan.get("Shared Hit Blocks")).longValue());
+		assertEquals(750082L, ((Number) parallelSeqScan.get("Rows Removed by Filter")).longValue());
+		JsonArray scanWorkers = (JsonArray) parallelSeqScan.get("Workers");
+		assertNotNull(scanWorkers);
+		assertEquals(2, scanWorkers.size());
+		JsonObject scanWorker0 = (JsonObject) scanWorkers.get(0);
+		assertEquals(0L, ((Number) scanWorker0.get("Worker Number")).longValue());
+		assertEquals(99.169d, ((Number) scanWorker0.get("Actual Total Time")).doubleValue(), 0.0001);
+		assertEquals(83026L, ((Number) scanWorker0.get("Actual Rows")).longValue());
+		assertEquals(1L, ((Number) scanWorker0.get("Actual Loops")).longValue());
+		assertEquals(21692L, ((Number) scanWorker0.get("Shared Hit Blocks")).longValue());
+		assertEquals(null, parallelSeqScan.get("Workers Launched"));
+	}
+
+	@Test
 	void parsesFractionalActualRowsFromAnalyzeText() throws Exception {
 		JsonObject plan = planFromFixture("explain-text/07-fractional-actual-rows.txt");
 		assertEquals("Nested Loop Left Join", plan.get("Node Type"));
@@ -199,6 +235,12 @@ class ExplainTextPlanConverterTest {
 		assertEquals("HashAggregate", hashAgg.get("Node Type"));
 		assertEquals("Hashed", hashAgg.get("Strategy"));
 		assertEquals("Simple", hashAgg.get("Partial Mode"));
+
+		JsonObject parallelAnti = new JsonObject();
+		ExplainTextPlanConverter.applyNormalizedNodeType(parallelAnti, "Parallel Hash Anti Join");
+		assertEquals("Parallel Hash Anti Join", parallelAnti.get("Node Type"));
+		assertEquals(Boolean.TRUE, parallelAnti.get("Parallel Aware"));
+		assertEquals("Anti", parallelAnti.get("Join Type"));
 
 		JsonObject insert = new JsonObject();
 		ExplainTextPlanConverter.applyNormalizedNodeType(insert, "Insert");

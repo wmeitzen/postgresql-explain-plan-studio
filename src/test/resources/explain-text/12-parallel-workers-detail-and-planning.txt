@@ -1,0 +1,35 @@
+                                                                        QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=161310.11..161431.04 rows=1000 width=16) (actual time=130.300..140.555 rows=1000.00 loops=1)
+   Output: id, data_value
+   Buffers: shared hit=142685
+   ->  Gather Merge  (cost=161310.11..220311.14 rows=487915 width=16) (actual time=130.299..140.468 rows=1000.00 loops=1)
+         Output: id, data_value
+         Workers Planned: 5
+         Workers Launched: 5
+         Buffers: shared hit=142685
+         ->  Sort  (cost=160310.04..160553.99 rows=97583 width=16) (actual time=112.942..112.973 rows=861.17 loops=6)
+               Output: id, data_value
+               Sort Key: parallel_test.data_value DESC
+               Sort Method: top-N heapsort  Memory: 163kB
+               Buffers: shared hit=142685
+               Worker 0:  actual time=112.535..112.571 rows=1000.00 loops=1
+                 Sort Method: top-N heapsort  Memory: 164kB
+                 Buffers: shared hit=21729
+               Worker 1:  actual time=112.271..112.308 rows=1000.00 loops=1
+                 Sort Method: top-N heapsort  Memory: 164kB
+                 Buffers: shared hit=21573
+               ->  Parallel Seq Scan on public.parallel_test  (cost=0.00..154959.67 rows=97583 width=16) (actual time=19.238..99.868 rows=83250.83 loops=6)
+                     Output: id, data_value
+                     Filter: (parallel_test.data_value < '100000'::numeric)
+                     Rows Removed by Filter: 750082
+                     Buffers: shared hit=142500
+                     Worker 0:  actual time=18.837..99.169 rows=83026.00 loops=1
+                       Buffers: shared hit=21692
+                     Worker 1:  actual time=18.594..99.301 rows=84378.00 loops=1
+                       Buffers: shared hit=21536
+ Planning:
+   Buffers: shared hit=15
+ Planning Time: 0.315 ms
+ Execution Time: 140.635 ms
+(33 rows)

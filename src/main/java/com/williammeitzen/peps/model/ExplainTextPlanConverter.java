@@ -35,6 +35,12 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Workers Planned:\\s*(\\d+)\\s*$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern WORKERS_LAUNCHED = Pattern.compile(
 			"^\\s*Workers Launched:\\s*(\\d+)\\s*$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern WORKER_DETAIL_HEADER = Pattern.compile(
+			"^\\s*Worker\\s+(\\d+):\\s*(.*)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern WORKER_ACTUAL = Pattern.compile(
+			"(?i)^actual time=([\\d.]+)\\.\\.([\\d.]+)\\s+rows=([\\d.]+)\\s+loops=(\\d+)$");
+	private static final Pattern WORKER_ACTUAL_NO_TIMING = Pattern.compile(
+			"(?i)^actual rows=([\\d.]+)\\s+loops=(\\d+)$");
 	private static final Pattern OUTPUT = Pattern.compile(
 			"^\\s*Output:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern HASH_COND = Pattern.compile(
@@ -230,6 +236,9 @@ public final class ExplainTextPlanConverter {
 		Double planningTime = null;
 		Double executionTime = null;
 		List<NodeLine> nodes = new ArrayList<>();
+		boolean inPlanningSection = false;
+		JsonObject currentWorker = null;
+		int workerDetailIndent = -1;
 
 		for (String raw : lines) {
 			Matcher planTime = PLANNING_TIME.matcher(raw);
@@ -240,6 +249,9 @@ public final class ExplainTextPlanConverter {
 			Matcher execTime = EXECUTION_TIME.matcher(raw);
 			if (execTime.matches()) {
 				executionTime = Double.valueOf(execTime.group(1));
+				continue;
+			}
+			if (inPlanningSection) {
 				continue;
 			}
 
@@ -254,6 +266,29 @@ public final class ExplainTextPlanConverter {
 			// Child marker lines: "  -> Seq Scan" — depth from spaces before ->
 			if (isChildMarker) {
 				indent = raw.indexOf("->");
+			}
+			if (currentWorker != null && indent > workerDetailIndent && !isNodeHeader(body)) {
+				applyDetailLine(currentWorker, body);
+				continue;
+			}
+			currentWorker = null;
+			workerDetailIndent = -1;
+			if (body.trim().equalsIgnoreCase("Planning:")) {
+				inPlanningSection = true;
+				continue;
+			}
+			Matcher workerDetail = WORKER_DETAIL_HEADER.matcher(body);
+			if (workerDetail.matches() && !nodes.isEmpty()) {
+				currentWorker = parseWorkerHeader(workerDetail.group(1), workerDetail.group(2));
+				JsonObject owner = nodes.get(nodes.size() - 1).json;
+				JsonArray workers = (JsonArray) owner.get("Workers");
+				if (workers == null) {
+					workers = new JsonArray();
+					owner.put("Workers", workers);
+				}
+				workers.add(currentWorker);
+				workerDetailIndent = indent;
+				continue;
 			}
 
 			if (isNodeHeader(body)) {
@@ -534,6 +569,12 @@ public final class ExplainTextPlanConverter {
 		Matcher parallel = Pattern.compile("(?i)^Parallel\\s+(.+)$").matcher(t);
 		if (parallel.matches()) {
 			node.put("Parallel Aware", Boolean.TRUE);
+			// Parallel Hash Anti Join still needs Join Type like FORMAT JSON.
+			JsonObject inner = new JsonObject();
+			applyNormalizedNodeType(inner, parallel.group(1));
+			if (inner.containsKey("Join Type")) {
+				node.put("Join Type", inner.get("Join Type"));
+			}
 			// Keep full text name (Parallel Seq Scan) as Node Type.
 			node.put("Node Type", capitalizeWords(original));
 			return;
@@ -631,6 +672,36 @@ public final class ExplainTextPlanConverter {
 			return Long.valueOf((long) value);
 		}
 		return Double.valueOf(value);
+	}
+
+	/**
+	 * Text {@code Worker 0:  actual time=1.0..2.0 rows=10 loops=1} → a FORMAT JSON
+	 * {@code Workers[]} entry. Older servers put a detail on the same line instead
+	 * (e.g. {@code Worker 0:  Sort Method: quicksort  Memory: 25kB}).
+	 */
+	private static JsonObject parseWorkerHeader(String workerNumber, String rest) {
+		JsonObject worker = new JsonObject();
+		worker.put("Worker Number", Long.valueOf(workerNumber));
+		String detail = rest == null ? "" : rest.trim();
+		if (detail.isEmpty()) {
+			return worker;
+		}
+		Matcher actual = WORKER_ACTUAL.matcher(detail);
+		if (actual.matches()) {
+			worker.put("Actual Startup Time", Double.valueOf(actual.group(1)));
+			worker.put("Actual Total Time", Double.valueOf(actual.group(2)));
+			worker.put("Actual Rows", parseRowCount(actual.group(3)));
+			worker.put("Actual Loops", Long.valueOf(actual.group(4)));
+			return worker;
+		}
+		Matcher actualNoTiming = WORKER_ACTUAL_NO_TIMING.matcher(detail);
+		if (actualNoTiming.matches()) {
+			worker.put("Actual Rows", parseRowCount(actualNoTiming.group(1)));
+			worker.put("Actual Loops", Long.valueOf(actualNoTiming.group(2)));
+			return worker;
+		}
+		applyDetailLine(worker, detail);
+		return worker;
 	}
 
 	private static String aggregateTextLabel(String token) {

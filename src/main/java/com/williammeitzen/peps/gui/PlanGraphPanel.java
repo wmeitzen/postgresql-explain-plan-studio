@@ -1784,7 +1784,7 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 				"  , case when node_type in ('Gather', 'Gather Merge') then workers_planned else null end as gather_ancestor_workers_planned\n" + 
 				"  , case when node_type in ('Gather', 'Gather Merge') then id_explain_plan_property else 0 end as id_gather_ancestor_workers_launched\n" + 
 				"  , case when node_type in ('Gather', 'Gather Merge') then workers_launched else null end as gather_ancestor_workers_launched\n" + 
-				"  , case when node_type not in (select op_name from cteParallelOperators) then id_explain_plan_property else 0 end as id_block_summing\n" +
+				"  , case when not " + parallelSafeNodeTypeSql("node_type") + " then id_explain_plan_property else 0 end as id_block_summing\n" +
 				"  from explain_plan_operator_annotations as EPOA\n" + 
 				"  where parent_id_explain_plan_property = -1\n" + 
 				"  and id_explain_plan = " + intIDExplainPlan + " -- id_explain_plan\n" + 
@@ -1794,7 +1794,7 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 				"  , case when T.node_type in ('Gather', 'Gather Merge') then T.workers_planned else A.gather_ancestor_workers_planned end\n" + 
 				"  , case when T.node_type in ('Gather', 'Gather Merge') then T.id_explain_plan_property else A.id_gather_ancestor_workers_launched end\n" + 
 				"  , case when T.node_type in ('Gather', 'Gather Merge') then T.workers_launched else A.gather_ancestor_workers_launched end\n" + 
-				"  , case when T.node_type not in (select op_name from cteParallelOperators) then T.id_explain_plan_property else A.id_block_summing end\n" +
+				"  , case when not " + parallelSafeNodeTypeSql("T.node_type") + " then T.id_explain_plan_property else A.id_block_summing end\n" +
 				"  from explain_plan_operator_annotations as T\n" + 
 				"  inner join cteGatherAncestorWorkers as A on T.parent_id_explain_plan_property = A.id_explain_plan_property\n" + 
 				"    and T.id_explain_plan = A.id_explain_plan\n" + 
@@ -7928,6 +7928,8 @@ order by id_explain_plan_property;
 				+ ", exclusive_time_highlight_1\n"
 				+ ", exclusive_time_highlight_2\n"
 				+ ", exclusive_time_percentage_string\n"
+				+ ", exclusive_time_ms\n"
+				+ ", exclusive_cost\n"
 				+ ", heap_fetches\n"
 				+ ", warning_tags\n"
 				+ ", parallel_leader_difference_time_highlight\n"
@@ -8031,19 +8033,17 @@ order by id_explain_plan_property;
 				toDouble(row.get("cost_percentage_string")), loadPlanCostPercents(),
 				Database.loadWarningCostTopN());
 		if (time) {
-			String pct = blankIfNullish(row.getString("exclusive_time_percentage_string"));
+			Double ms = toDouble(row.get("exclusive_time_ms"));
 			block.append("Operator time is among the highest shares in this plan");
-			if (!pct.isEmpty()) {
-				block.append(" (").append(pct).append("%)");
-			}
+			appendPercentAndValue(block, row.getString("exclusive_time_percentage_string"),
+					ms == null ? null : Utils.elapsed_time_ms_extraPrecision(ms.doubleValue()));
 			block.append(".\n");
 		}
 		if (cost) {
-			String pct = blankIfNullish(row.getString("cost_percentage_string"));
+			Double exclusiveCost = toDouble(row.get("exclusive_cost"));
 			block.append("Cost is among the highest shares in this plan");
-			if (!pct.isEmpty()) {
-				block.append(" (").append(pct).append("%)");
-			}
+			appendPercentAndValue(block, row.getString("cost_percentage_string"),
+					exclusiveCost == null ? null : Utils.formattedCost(exclusiveCost.doubleValue()));
 			block.append(".\n");
 		}
 
@@ -8062,10 +8062,29 @@ order by id_explain_plan_property;
 			block.append(ratioMass
 					? "Actual vs estimated mass factor is high"
 					: "Actual vs estimated rows factor is high");
+			Double actualValue = ratioMass ? actualMass : toDouble(row.get("actual_rows"));
+			Double estimatedValue = ratioMass ? estimatedMass : toDouble(row.get("plan_rows"));
+			String comparison = null;
+			if (actualValue != null && estimatedValue != null) {
+				comparison = (ratioMass
+						? Utils.bytes(actualValue.doubleValue())
+						: Utils.units(actualValue.doubleValue()))
+						+ " actual vs "
+						+ (ratioMass
+								? Utils.bytes(estimatedValue.doubleValue())
+								: Utils.units(estimatedValue.doubleValue()))
+						+ " estimated";
+			}
 			if (factor != null && !factor.isInfinite()) {
 				block.append(" (")
 						.append(String.format(java.util.Locale.US, "%.0f", factor))
-						.append("×)");
+						.append("×");
+				if (comparison != null) {
+					block.append(", ").append(comparison);
+				}
+				block.append(")");
+			} else if (comparison != null) {
+				block.append(" (").append(comparison).append(")");
 			}
 			block.append(".\n");
 		}
@@ -8086,7 +8105,12 @@ order by id_explain_plan_property;
 			if (filterPctForMetric != null) {
 				block.append(" (")
 						.append(String.format(java.util.Locale.US, "%.0f", filterPctForMetric))
-						.append("%)");
+						.append("%");
+				String removedText = removedValueText(filterMetric, removed, actualRows, actualMass);
+				if (removedText != null) {
+					block.append(", ").append(removedText);
+				}
+				block.append(")");
 			}
 			block.append(".\n");
 		}
@@ -8123,6 +8147,42 @@ order by id_explain_plan_property;
 			notes.append("\n");
 		}
 		notes.append(block);
+	}
+
+	/** Appends {@code " (pct%, value)"}, or whichever part is present. */
+	private static void appendPercentAndValue(StringBuilder block, String pctRaw, String value) {
+		String pct = blankIfNullish(pctRaw);
+		boolean hasValue = value != null && !value.isBlank();
+		if (pct.isEmpty() && !hasValue) {
+			return;
+		}
+		block.append(" (");
+		if (!pct.isEmpty()) {
+			block.append(pct).append("%");
+			if (hasValue) {
+				block.append(", ");
+			}
+		}
+		if (hasValue) {
+			block.append(value);
+		}
+		block.append(")");
+	}
+
+	/** Removed rows (or estimated removed bytes for the mass metric) for the Filter note. */
+	private static String removedValueText(String filterMetric, Double removed, Double actualRows,
+			Double actualMass) {
+		if (removed == null) {
+			return null;
+		}
+		double removedRows = Math.max(0.0, removed.doubleValue());
+		if (OperatorWarnings.METRIC_MASS.equals(filterMetric)) {
+			if (actualRows == null || actualMass == null || actualRows.doubleValue() <= 0.0) {
+				return null;
+			}
+			return Utils.bytes(removedRows * (actualMass.doubleValue() / actualRows.doubleValue()));
+		}
+		return Utils.units(removedRows);
 	}
 
 	/**
@@ -8402,6 +8462,21 @@ order by id_explain_plan_property;
 
 	private static String nullToEmpty(String value) {
 		return value == null ? "" : value;
+	}
+
+	/**
+	 * SQL predicate: operator may sit between a Gather and its workers' scans.
+	 * Text plans keep native names (Parallel Seq Scan, Hash Left Join,
+	 * Partial HashAggregate), so match those as well as FORMAT JSON names.
+	 */
+	static String parallelSafeNodeTypeSql(String column) {
+		String base = "(case when " + column + " like 'Parallel %' then substr(" + column + ", 10) else "
+				+ column + " end)";
+		return "(" + base + " in (select op_name from cteParallelOperators)"
+				+ " or " + base + " like 'Nested Loop%'"
+				+ " or " + base + " like 'Hash%Join'"
+				+ " or " + base + " like 'Merge%Join'"
+				+ " or " + base + " like '%Aggregate')";
 	}
 
 	/** Treat Java null and the accidental label "null" as blank diagram text. */
