@@ -1,0 +1,12 @@
+{
+  "name": "peps-pev2-parity",
+  "private": true,
+  "description": "Runs dalibo/pev2 PlanService headless so PEPS metrics can be diffed against it (mvnw -P pev2-parity verify).",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2",
+    "lodash": "4.17.21"
+  }
+}

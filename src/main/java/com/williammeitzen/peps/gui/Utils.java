@@ -304,7 +304,7 @@ public class Utils {
 	/** Display ceiling for abbreviated magnitudes (rows, cost, bytes, …). */
 	public static final double DISPLAY_COUNT_CAP = 999_000_000_000_000d; // 999 trillion
 
-	private static boolean exceedsDisplayCap(double value) {
+	static boolean exceedsDisplayCap(double value) {
 		return !Double.isFinite(value) || Math.abs(value) > DISPLAY_COUNT_CAP;
 	}
 

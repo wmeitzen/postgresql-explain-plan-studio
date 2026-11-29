@@ -41,6 +41,10 @@
     <!-- Windows .exe installer (WiX); skipped on non-Windows. Override with -Djpackage.skip.exe=true -->
     <jpackage.skip.exe>true</jpackage.skip.exe>
     <batik.version>1.17</batik.version>
+    <!-- pev2-parity profile: dalibo/pev2 tag to compare against, and the Node.js it runs on -->
+    <pev2.version>1.25.0</pev2.version>
+    <pev2.node.version>v20.18.1</pev2.node.version>
+    <pev2.dir>${project.build.directory}/pev2-parity</pev2.dir>
   </properties>
 
   <dependencies>
@@ -188,6 +192,118 @@
       <properties>
         <jpackage.zipClassifier>osx</jpackage.zipClassifier>
       </properties>
+    </profile>
+
+    <!--
+      Compare PEPS per-operator metrics with dalibo/pev2 for every plan in SQLite.
+      Usage: mvnw -P pev2-parity test
+      Downloads the pev2 source and a private Node.js into target/pev2-parity (needs
+      internet the first time); nothing is installed system-wide. Runs only Pev2ParityTest.
+      Source database: -Dpev2.sourceDb=<path> (default: the app's normal SQLite file).
+    -->
+    <profile>
+      <id>pev2-parity</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>com.googlecode.maven-download-plugin</groupId>
+            <artifactId>download-maven-plugin</artifactId>
+            <version>1.9.0</version>
+            <executions>
+              <execution>
+                <id>pev2-source</id>
+                <phase>generate-test-resources</phase>
+                <goals>
+                  <goal>wget</goal>
+                </goals>
+                <configuration>
+                  <uri>https://codeload.github.com/dalibo/pev2/tar.gz/refs/tags/v${pev2.version}</uri>
+                  <outputFileName>pev2-${pev2.version}.tar.gz</outputFileName>
+                  <outputDirectory>${pev2.dir}/pev2-src</outputDirectory>
+                  <unpack>true</unpack>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-resources-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>pev2-js</id>
+                <phase>generate-test-resources</phase>
+                <goals>
+                  <goal>copy-resources</goal>
+                </goals>
+                <configuration>
+                  <outputDirectory>${pev2.dir}/js</outputDirectory>
+                  <resources>
+                    <resource>
+                      <directory>${project.basedir}/src/test/pev2</directory>
+                    </resource>
+                  </resources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>com.github.eirslett</groupId>
+            <artifactId>frontend-maven-plugin</artifactId>
+            <version>1.15.1</version>
+            <configuration>
+              <installDirectory>${pev2.dir}</installDirectory>
+              <workingDirectory>${pev2.dir}/js</workingDirectory>
+              <nodeVersion>${pev2.node.version}</nodeVersion>
+              <environmentVariables>
+                <PEV2_SRC>${pev2.dir}/pev2-src/pev2-${pev2.version}/src</PEV2_SRC>
+              </environmentVariables>
+            </configuration>
+            <executions>
+              <execution>
+                <id>pev2-node</id>
+                <phase>process-test-resources</phase>
+                <goals>
+                  <goal>install-node-and-npm</goal>
+                </goals>
+              </execution>
+              <execution>
+                <id>pev2-npm-install</id>
+                <phase>process-test-resources</phase>
+                <goals>
+                  <goal>npm</goal>
+                </goals>
+                <configuration>
+                  <arguments>install --no-audit --no-fund</arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>pev2-bundle</id>
+                <phase>process-test-resources</phase>
+                <goals>
+                  <goal>npm</goal>
+                </goals>
+                <configuration>
+                  <arguments>run build</arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <includes>
+                <include>**/Pev2ParityTest.java</include>
+              </includes>
+              <systemPropertyVariables>
+                <pev2.dir>${pev2.dir}</pev2.dir>
+                <pev2.version>${pev2.version}</pev2.version>
+              </systemPropertyVariables>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
     </profile>
 
     <!--

@@ -429,8 +429,6 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		String planText = "";
 		String strPlanSourceButtonClicked;
 		String strPlanName;
-		Object jsonObjectList = null;
-		JsonArray jsonArray = null;
 		boolean bolExceptionOccurred;
 		String strError;
 		boolean busyCursorShown = false;
@@ -639,36 +637,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 			rebuiltPlanData = true;
 
 			if (bolShowTiming == true) { System.out.println("before delete stuff: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-
-			strSQL = "delete from explain_plan_generated_values where id_explain_plan = " + idExplainPlan;
-			if (bolShowSQL == true) { System.out.println(strSQL); }
-			Database.dml(strSQL);
-			
-			strSQL = "insert into explain_plan_generated_values (id_explain_plan, is_active) values (" + idExplainPlan + ", 0)";
-			if (bolShowSQL == true) { System.out.println(strSQL); }
-			Database.dml(strSQL);
-			
-			strSQL = "delete from explain_plan_properties where id_explain_plan = " + idExplainPlan;
-			if (bolShowSQL == true) { System.out.println(strSQL); }
-			Database.dml(strSQL);
-
-			Database.ensureExplainPlanOperatorAnnotationsPev2Columns();
-			strSQL = "delete from explain_plan_operator_annotations where id_explain_plan = " + idExplainPlan;
-			if (bolShowSQL == true) { System.out.println(strSQL); }
-			Database.dml(strSQL);
-			
-			strSQL = "delete from explain_plan_operator_workers where id_explain_plan = " + idExplainPlan;
-			if (bolShowSQL == true) { System.out.println(strSQL); }
-			Database.dml(strSQL);
-
-			strSQL = "delete from explain_plan_operator_show_workers where id_explain_plan = " + idExplainPlan;
-			if (bolShowSQL == true) { System.out.println(strSQL); }
-			Database.dml(strSQL);
-
-			strSQL = "delete from explain_plan_operator_outputs where id_explain_plan = " + idExplainPlan;
-			if (bolShowSQL == true) { System.out.println(strSQL); }
-			Database.dml(strSQL);
-
+			clearPlanData(idExplainPlan);
 			if (bolShowTiming == true) { System.out.println("after delete stuff: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 
 			try {
@@ -693,92 +662,10 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 
 			if (bolShowProperties == true) { System.out.println(planText); }
 				
-			if (bolShowTiming == true) { System.out.println("before generateExplainPlanPropertiesData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-
-			try {
-				jsonArray = (JsonArray) Jsoner.deserialize(planText);
-			} catch (DeserializationException e) {
-			}
-			
-			if (jsonObjectList != null || jsonArray != null) {
-				strSQL = generateExplainPlanPropertiesData(jsonArray, idExplainPlan, -1);
-				// commands in a transaction block execute faster
-				if (bolShowSQL == true) { System.out.println(strSQL); }
-				strSQL = "begin transaction;\n" + strSQL + "commit;\n";
-				Database.dml(strSQL);
-			} else {
+			if (!buildPlanData(idExplainPlan, planText)) {
 				rebuiltPlanData = false;
 				return;
 			}
-			
-			if (bolShowTiming == true) { System.out.println("after generateExplainPlanPropertiesData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-
-			// copy data from explain_plan_properties to explain_plan_operator_annotations, explain_plan_operator_workers, explain_plan_operator_outputs, explain_plans
-			if (bolShowTiming == true) { System.out.println("before generateAnnotationsData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			generateAnnotationsData(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after generateAnnotationsData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			
-			// update explain_plan_operator_annotations so InitPlans appear as new operators
-			if (bolShowTiming == true) { System.out.println("before nestInitPlansWithinAnnotationsTable: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			nestInitPlansWithinAnnotationsTable(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after nestInitPlansWithinAnnotationsTable: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-
-			// Dense 1..N labels for diagram operators (internal ids stay sparse)
-			assignOperatorDisplayNumbers(idExplainPlan);
-			
-			// generate initial cartesian coordinates
-			if (bolShowTiming == true) { System.out.println("before generateInitialCartesianData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			generateInitialCartesianData(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after generateInitialCartesianData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			
-			// correct x_cart and y_cart (not x_rect and y_rect),
-			if (bolShowTiming == true) { System.out.println("before updateLayout: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			updateLayout(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after updateLayout: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			
-			// update explain_plan data, like total cost, total time, ram used, disk used
-			if (bolShowTiming == true) { System.out.println("before updateExplainPlanNumericData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			setVerboseSetting(idExplainPlan); // 1
-			if (bolShowTiming == true) { System.out.println("after updateExplainPlanNumericData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			
-			if (bolShowTiming == true) { System.out.println("before setPerOperatorTotalsForPLAndWorkers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			setPerOperatorTotalsForPLAndWorkers(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after setPerOperatorTotalsForPLAndWorkers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-
-/*
-			// set total execution time or cost slider
-			if (getSliderType() == SliderPanel.SLIDER_TYPE_TIME) {
-				setTotalExecutionTimeSlider(idExplainPlan);
-			} else if (getSliderType() == SliderPanel.SLIDER_TYPE_COST) {
-				setTotalExecutionCostSlider(idExplainPlan);
-			} else {
-				System.out.println("Error in PlanGraphPanel.java: Unknown slider type");
-			}
-*/
-			// update explain_plan_operator_annotations with calculated data, like
-  			// cost percentage, time percentage, ram percentage, disk percentage
-  			// also parallel leaders
-			if (bolShowTiming == true) { System.out.println("before updateRowAndMassCalcuations: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			updateRowAndMassCalculations(idExplainPlan); // 2
-			if (bolShowTiming == true) { System.out.println("after updateRowAndMassCalcuations: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-
-			// PEV2 Tier 2: overwrite exclusive_time_ms using revised inclusive times
-			// (must run after ancestor_workers_launched is set above)
-			if (bolShowTiming == true) { System.out.println("before applyPev2ExclusiveTiming: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			applyPev2ExclusiveTiming(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after applyPev2ExclusiveTiming: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-
-			// PEV2 Tier 3: exclusive cost + exclusive buffers, then CTE/InitPlan time fixes
-			if (bolShowTiming == true) { System.out.println("before applyPev2ExclusiveCostAndBuffers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			applyPev2ExclusiveCostAndBuffers(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after applyPev2ExclusiveCostAndBuffers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			if (bolShowTiming == true) { System.out.println("before applyPev2CteAndInitPlanDurationFixes: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			applyPev2CteAndInitPlanDurationFixes(idExplainPlan);
-			if (bolShowTiming == true) { System.out.println("after applyPev2CteAndInitPlanDurationFixes: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			
-			if (bolShowTiming == true) { System.out.println("before updateStringUnitsPercentageAnnotationsTextData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			updateStringUnitsPercentageAnnotationsTextData(idExplainPlan); // 2
-			if (bolShowTiming == true) { System.out.println("after updateStringUnitsPercentageAnnotationsTextData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 			
 			if (bolShowTiming == true) { System.out.println("before updateButtonsToEnable: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 			updateButtonsToEnable(idExplainPlan);
@@ -960,6 +847,119 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 				setDiagramBusyCursor(this, false);
 			}
 		}
+	}
+
+	/** Removes every derived row for a plan so {@link #buildPlanData} can rebuild it. */
+	void clearPlanData(int intIDExplainPlan) {
+		Database.dml("delete from explain_plan_generated_values where id_explain_plan = " + intIDExplainPlan);
+		Database.dml("insert into explain_plan_generated_values (id_explain_plan, is_active) values (" + intIDExplainPlan + ", 0)");
+		Database.dml("delete from explain_plan_properties where id_explain_plan = " + intIDExplainPlan);
+		Database.ensureExplainPlanOperatorAnnotationsPev2Columns();
+		Database.dml("delete from explain_plan_operator_annotations where id_explain_plan = " + intIDExplainPlan);
+		Database.dml("delete from explain_plan_operator_workers where id_explain_plan = " + intIDExplainPlan);
+		Database.dml("delete from explain_plan_operator_show_workers where id_explain_plan = " + intIDExplainPlan);
+		Database.dml("delete from explain_plan_operator_outputs where id_explain_plan = " + intIDExplainPlan);
+	}
+
+	/**
+	 * Ingests FORMAT JSON plan text and runs the per-operator calculations
+	 * (exclusive time/cost, revised rows, percentages). Returns false when the
+	 * JSON cannot be parsed. Diagram-only steps (buttons, sliders, south text)
+	 * stay in {@link #paintComponent}.
+	 */
+	boolean buildPlanData(int idExplainPlan, String planText) {
+		boolean bolShowSQL = false;
+		boolean bolShowTiming = false;
+		String strSQL;
+		JsonArray jsonArray = null;
+		operatorCount = -1;
+
+		if (bolShowTiming == true) { System.out.println("before generateExplainPlanPropertiesData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+
+		try {
+			jsonArray = (JsonArray) Jsoner.deserialize(planText);
+		} catch (DeserializationException e) {
+		}
+		
+		if (jsonArray != null) {
+			strSQL = generateExplainPlanPropertiesData(jsonArray, idExplainPlan, -1);
+			// commands in a transaction block execute faster
+			if (bolShowSQL == true) { System.out.println(strSQL); }
+			strSQL = "begin transaction;\n" + strSQL + "commit;\n";
+			Database.dml(strSQL);
+		} else {
+			return false;
+		}
+		
+		if (bolShowTiming == true) { System.out.println("after generateExplainPlanPropertiesData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+
+		// copy data from explain_plan_properties to explain_plan_operator_annotations, explain_plan_operator_workers, explain_plan_operator_outputs, explain_plans
+		if (bolShowTiming == true) { System.out.println("before generateAnnotationsData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		generateAnnotationsData(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after generateAnnotationsData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		
+		// update explain_plan_operator_annotations so InitPlans appear as new operators
+		if (bolShowTiming == true) { System.out.println("before nestInitPlansWithinAnnotationsTable: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		nestInitPlansWithinAnnotationsTable(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after nestInitPlansWithinAnnotationsTable: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+
+		// Dense 1..N labels for diagram operators (internal ids stay sparse)
+		assignOperatorDisplayNumbers(idExplainPlan);
+		
+		// generate initial cartesian coordinates
+		if (bolShowTiming == true) { System.out.println("before generateInitialCartesianData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		generateInitialCartesianData(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after generateInitialCartesianData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		
+		// correct x_cart and y_cart (not x_rect and y_rect),
+		if (bolShowTiming == true) { System.out.println("before updateLayout: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		updateLayout(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after updateLayout: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		
+		// update explain_plan data, like total cost, total time, ram used, disk used
+		if (bolShowTiming == true) { System.out.println("before updateExplainPlanNumericData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		setVerboseSetting(idExplainPlan); // 1
+		if (bolShowTiming == true) { System.out.println("after updateExplainPlanNumericData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		
+		if (bolShowTiming == true) { System.out.println("before setPerOperatorTotalsForPLAndWorkers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		setPerOperatorTotalsForPLAndWorkers(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after setPerOperatorTotalsForPLAndWorkers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+
+/*
+		// set total execution time or cost slider
+		if (getSliderType() == SliderPanel.SLIDER_TYPE_TIME) {
+			setTotalExecutionTimeSlider(idExplainPlan);
+		} else if (getSliderType() == SliderPanel.SLIDER_TYPE_COST) {
+			setTotalExecutionCostSlider(idExplainPlan);
+		} else {
+			System.out.println("Error in PlanGraphPanel.java: Unknown slider type");
+		}
+*/
+		// update explain_plan_operator_annotations with calculated data, like
+  			// cost percentage, time percentage, ram percentage, disk percentage
+  			// also parallel leaders
+		if (bolShowTiming == true) { System.out.println("before updateRowAndMassCalcuations: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		updateRowAndMassCalculations(idExplainPlan); // 2
+		if (bolShowTiming == true) { System.out.println("after updateRowAndMassCalcuations: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+
+		// PEV2 Tier 2: overwrite exclusive_time_ms using revised inclusive times
+		// (must run after ancestor_workers_launched is set above)
+		if (bolShowTiming == true) { System.out.println("before applyPev2ExclusiveTiming: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		applyPev2ExclusiveTiming(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after applyPev2ExclusiveTiming: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+
+		// PEV2 Tier 3: exclusive cost + exclusive buffers, then CTE/InitPlan time fixes
+		if (bolShowTiming == true) { System.out.println("before applyPev2ExclusiveCostAndBuffers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		applyPev2ExclusiveCostAndBuffers(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after applyPev2ExclusiveCostAndBuffers: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		if (bolShowTiming == true) { System.out.println("before applyPev2CteAndInitPlanDurationFixes: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		applyPev2CteAndInitPlanDurationFixes(idExplainPlan);
+		if (bolShowTiming == true) { System.out.println("after applyPev2CteAndInitPlanDurationFixes: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		
+		if (bolShowTiming == true) { System.out.println("before updateStringUnitsPercentageAnnotationsTextData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		updateStringUnitsPercentageAnnotationsTextData(idExplainPlan); // 2
+		if (bolShowTiming == true) { System.out.println("after updateStringUnitsPercentageAnnotationsTextData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		return true;
 	}
 
 	public String generateExplainPlanPropertiesData(Object object, int intIDExplainPlan, int parentOperatorCount) {
@@ -1914,10 +1914,11 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 				"    cast(actual_rows as real) * coalesce(cast(case when actual_loops is null or trim(actual_loops) = '' then null else actual_loops end as real), 1)\n" +
 				"  ) as integer)\n" +
 				"end\n" +
+				// Never-executed operators (loops 0) keep the planner's estimate, like pev2
 				",total_estimated_rows = case\n" +
 				"  when plan_rows is null or trim(plan_rows) = '' then null\n" +
 				"  else cast(round(\n" +
-				"    cast(plan_rows as real) * coalesce(cast(case when actual_loops is null or trim(actual_loops) = '' then null else actual_loops end as real), 1)\n" +
+				"    cast(plan_rows as real) * coalesce(nullif(cast(case when actual_loops is null or trim(actual_loops) = '' then null else actual_loops end as real), 0), 1)\n" +
 				"  ) as integer)\n" +
 				"end\n" +
 				",total_rows_removed_by_filter = case\n" +
