@@ -124,8 +124,30 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Planning(?:\\s+Time)?:\\s*([\\d.]+)\\s*ms\\s*$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern EXECUTION_TIME = Pattern.compile(
 			"^\\s*Execution(?:\\s+Time)?:\\s*([\\d.]+)\\s*ms\\s*$", Pattern.CASE_INSENSITIVE);
+	/** Trailer section headers after the operator tree (FORMAT TEXT). */
+	private static final Pattern PLANNING_SECTION = Pattern.compile(
+			"^\\s*Planning:\\s*$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern JIT_SECTION = Pattern.compile(
+			"^\\s*JIT:\\s*$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern JIT_FUNCTIONS = Pattern.compile(
+			"^\\s*Functions:\\s*(\\d+)\\s*$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern JIT_OPTIONS = Pattern.compile(
+			"^\\s*Options:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern JIT_TIMING = Pattern.compile(
+			"^\\s*Timing:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern JIT_OPTION_PAIR = Pattern.compile(
+			"(?i)^(\\w+)\\s+(true|false|on|off)$");
+	/** {@code Generation 8.412 ms} or {@code Generation 2.450 ms (Deform 1.057 ms)}. */
+	private static final Pattern JIT_TIMING_PAIR = Pattern.compile(
+			"(?i)^(\\w+)\\s+([\\d.]+)\\s*ms(?:\\s*\\(\\s*(\\w+)\\s+([\\d.]+)\\s*ms\\s*\\))?$");
 	private static final Pattern TEXT_HINT = Pattern.compile(
 			"(?i)(->\\s+|\\(cost=|Seq Scan|Index Scan|Index Only Scan|Bitmap|Nested Loop|Hash Join|Merge Join|Sort|Limit|Append|Gather|Materialize|CTE Scan|Subquery Scan|Result|Function Scan|Values Scan|ModifyTable|Insert|Update|Delete|ProjectSet|WindowAgg|Aggregate|HashAggregate|GroupAggregate|Unique|SetOp|LockRows|WorkTable Scan|Recursive Union)");
+
+	private enum TrailerSection {
+		NONE,
+		PLANNING,
+		JIT
+	}
 
 	private ExplainTextPlanConverter() {
 	}
@@ -215,11 +237,19 @@ public final class ExplainTextPlanConverter {
 		JsonObject wrapper = new JsonObject();
 		Object planningTime = rootPlan.remove("_PlanningTime");
 		Object executionTime = rootPlan.remove("_ExecutionTime");
+		Object planning = rootPlan.remove("_Planning");
+		Object jit = rootPlan.remove("_JIT");
+		if (planning != null) {
+			wrapper.put("Planning", planning);
+		}
 		if (planningTime != null) {
 			wrapper.put("Planning Time", planningTime);
 		}
 		if (executionTime != null) {
 			wrapper.put("Execution Time", executionTime);
+		}
+		if (jit != null) {
+			wrapper.put("JIT", jit);
 		}
 		wrapper.put("Plan", rootPlan);
 		JsonArray array = new JsonArray();
@@ -235,8 +265,10 @@ public final class ExplainTextPlanConverter {
 
 		Double planningTime = null;
 		Double executionTime = null;
+		JsonObject planning = null;
+		JsonObject jit = null;
+		TrailerSection trailer = TrailerSection.NONE;
 		List<NodeLine> nodes = new ArrayList<>();
-		boolean inPlanningSection = false;
 		JsonObject currentWorker = null;
 		int workerDetailIndent = -1;
 
@@ -244,14 +276,31 @@ public final class ExplainTextPlanConverter {
 			Matcher planTime = PLANNING_TIME.matcher(raw);
 			if (planTime.matches()) {
 				planningTime = Double.valueOf(planTime.group(1));
+				trailer = TrailerSection.NONE;
 				continue;
 			}
 			Matcher execTime = EXECUTION_TIME.matcher(raw);
 			if (execTime.matches()) {
 				executionTime = Double.valueOf(execTime.group(1));
+				trailer = TrailerSection.NONE;
 				continue;
 			}
-			if (inPlanningSection) {
+			if (PLANNING_SECTION.matcher(raw).matches()) {
+				planning = new JsonObject();
+				trailer = TrailerSection.PLANNING;
+				continue;
+			}
+			if (JIT_SECTION.matcher(raw).matches()) {
+				jit = new JsonObject();
+				trailer = TrailerSection.JIT;
+				continue;
+			}
+			if (trailer == TrailerSection.PLANNING) {
+				applyPlanningTrailerLine(planning, raw.stripLeading());
+				continue;
+			}
+			if (trailer == TrailerSection.JIT) {
+				applyJitTrailerLine(jit, raw.stripLeading());
 				continue;
 			}
 
@@ -273,10 +322,6 @@ public final class ExplainTextPlanConverter {
 			}
 			currentWorker = null;
 			workerDetailIndent = -1;
-			if (body.trim().equalsIgnoreCase("Planning:")) {
-				inPlanningSection = true;
-				continue;
-			}
 			Matcher workerDetail = WORKER_DETAIL_HEADER.matcher(body);
 			if (workerDetail.matches() && !nodes.isEmpty()) {
 				currentWorker = parseWorkerHeader(workerDetail.group(1), workerDetail.group(2));
@@ -304,12 +349,81 @@ public final class ExplainTextPlanConverter {
 		}
 
 		JsonObject root = buildTree(nodes);
+		if (planning != null && !planning.isEmpty()) {
+			root.put("_Planning", planning);
+		}
+		if (jit != null && !jit.isEmpty()) {
+			root.put("_JIT", jit);
+		}
 		if (planningTime != null || executionTime != null) {
 			// Times belong on the wrapper in JSON format; callers may attach later.
 			root.put("_PlanningTime", planningTime);
 			root.put("_ExecutionTime", executionTime);
 		}
 		return root;
+	}
+
+	/** Planning trailer: {@code Buffers:} (and any future planning-only metrics). */
+	private static void applyPlanningTrailerLine(JsonObject planning, String body) {
+		if (planning == null || body == null || body.isBlank()) {
+			return;
+		}
+		Matcher buffers = BUFFERS.matcher(body);
+		if (buffers.matches()) {
+			parseBuffers(planning, buffers.group(1));
+		}
+	}
+
+	/** JIT trailer lines shaped like FORMAT JSON {@code JIT} object. */
+	private static void applyJitTrailerLine(JsonObject jit, String body) {
+		if (jit == null || body == null || body.isBlank()) {
+			return;
+		}
+		Matcher functions = JIT_FUNCTIONS.matcher(body);
+		if (functions.matches()) {
+			jit.put("Functions", Long.valueOf(functions.group(1)));
+			return;
+		}
+		Matcher options = JIT_OPTIONS.matcher(body);
+		if (options.matches()) {
+			JsonObject optionsObj = new JsonObject();
+			for (String part : splitCommaArgs(options.group(1))) {
+				Matcher pair = JIT_OPTION_PAIR.matcher(part.trim());
+				if (pair.matches()) {
+					String key = pair.group(1);
+					String raw = pair.group(2);
+					boolean value = "true".equalsIgnoreCase(raw) || "on".equalsIgnoreCase(raw);
+					optionsObj.put(key, Boolean.valueOf(value));
+				}
+			}
+			if (!optionsObj.isEmpty()) {
+				jit.put("Options", optionsObj);
+			}
+			return;
+		}
+		Matcher timing = JIT_TIMING.matcher(body);
+		if (timing.matches()) {
+			JsonObject timingObj = new JsonObject();
+			for (String part : splitCommaArgs(timing.group(1))) {
+				Matcher pair = JIT_TIMING_PAIR.matcher(part.trim());
+				if (!pair.matches()) {
+					continue;
+				}
+				String key = pair.group(1);
+				double total = Double.parseDouble(pair.group(2));
+				if (pair.group(3) != null && pair.group(4) != null) {
+					JsonObject nested = new JsonObject();
+					nested.put(pair.group(3), Double.valueOf(pair.group(4)));
+					nested.put("Total", Double.valueOf(total));
+					timingObj.put(key, nested);
+				} else {
+					timingObj.put(key, Double.valueOf(total));
+				}
+			}
+			if (!timingObj.isEmpty()) {
+				jit.put("Timing", timingObj);
+			}
+		}
 	}
 
 	private static List<String> prepareLines(String planText) {

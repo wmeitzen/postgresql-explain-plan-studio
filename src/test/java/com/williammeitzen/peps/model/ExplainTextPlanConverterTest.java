@@ -161,7 +161,17 @@ class ExplainTextPlanConverterTest {
 
 	@Test
 	void parsesWorkerDetailBlocksIntoJsonWorkersArray() throws Exception {
-		JsonObject plan = planFromFixture("explain-text/12-parallel-workers-detail-and-planning.txt");
+		String json = ExplainTextPlanConverter.convertTextToJsonArrayString(
+				loadFixture("explain-text/12-parallel-workers-detail-and-planning.txt"));
+		JsonArray array = (JsonArray) Jsoner.deserialize(json);
+		JsonObject wrapper = (JsonObject) array.get(0);
+		JsonObject planning = (JsonObject) wrapper.get("Planning");
+		assertNotNull(planning, "Planning trailer should map like FORMAT JSON");
+		assertEquals(15L, ((Number) planning.get("Shared Hit Blocks")).longValue());
+		assertEquals(0.315d, ((Number) wrapper.get("Planning Time")).doubleValue(), 0.0001);
+		assertEquals(140.635d, ((Number) wrapper.get("Execution Time")).doubleValue(), 0.0001);
+
+		JsonObject plan = (JsonObject) wrapper.get("Plan");
 		JsonObject gatherMerge = (JsonObject) ((JsonArray) plan.get("Plans")).get(0);
 		assertEquals(5L, ((Number) gatherMerge.get("Workers Planned")).longValue());
 		assertEquals(5L, ((Number) gatherMerge.get("Workers Launched")).longValue());
@@ -193,6 +203,46 @@ class ExplainTextPlanConverterTest {
 		assertEquals(1L, ((Number) scanWorker0.get("Actual Loops")).longValue());
 		assertEquals(21692L, ((Number) scanWorker0.get("Shared Hit Blocks")).longValue());
 		assertEquals(null, parallelSeqScan.get("Workers Launched"));
+	}
+
+	@Test
+	void parsesPlanningAndJitTrailersOntoWrapper() throws Exception {
+		String text = ""
+				+ "Seq Scan on t (cost=0.00..1.00 rows=1 width=4)\n"
+				+ "Planning:\n"
+				+ "  Buffers: shared hit=112 read=6\n"
+				+ "Planning Time: 12.842 ms\n"
+				+ "Execution Time: 1.500 ms\n"
+				+ "JIT:\n"
+				+ "  Functions: 84\n"
+				+ "  Options: Inlining true, Optimization false, Expressions true, Deforming true\n"
+				+ "  Timing: Generation 2.450 ms (Deform 1.057 ms), Inlining 0.000 ms,"
+				+ " Optimization 0.953 ms, Emission 13.990 ms, Total 17.393 ms\n";
+		String json = ExplainTextPlanConverter.convertTextToJsonArrayString(text);
+		JsonArray array = (JsonArray) Jsoner.deserialize(json);
+		JsonObject wrapper = (JsonObject) array.get(0);
+
+		JsonObject planning = (JsonObject) wrapper.get("Planning");
+		assertNotNull(planning);
+		assertEquals(112L, ((Number) planning.get("Shared Hit Blocks")).longValue());
+		assertEquals(6L, ((Number) planning.get("Shared Read Blocks")).longValue());
+		assertEquals(12.842d, ((Number) wrapper.get("Planning Time")).doubleValue(), 0.0001);
+		assertEquals(1.500d, ((Number) wrapper.get("Execution Time")).doubleValue(), 0.0001);
+
+		JsonObject jit = (JsonObject) wrapper.get("JIT");
+		assertNotNull(jit);
+		assertEquals(84L, ((Number) jit.get("Functions")).longValue());
+		JsonObject options = (JsonObject) jit.get("Options");
+		assertEquals(Boolean.TRUE, options.get("Inlining"));
+		assertEquals(Boolean.FALSE, options.get("Optimization"));
+		assertEquals(Boolean.TRUE, options.get("Expressions"));
+		assertEquals(Boolean.TRUE, options.get("Deforming"));
+		JsonObject timing = (JsonObject) jit.get("Timing");
+		JsonObject generation = (JsonObject) timing.get("Generation");
+		assertEquals(1.057d, ((Number) generation.get("Deform")).doubleValue(), 0.0001);
+		assertEquals(2.450d, ((Number) generation.get("Total")).doubleValue(), 0.0001);
+		assertEquals(0.000d, ((Number) timing.get("Inlining")).doubleValue(), 0.0001);
+		assertEquals(17.393d, ((Number) timing.get("Total")).doubleValue(), 0.0001);
 	}
 
 	@Test
