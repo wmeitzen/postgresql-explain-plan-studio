@@ -189,6 +189,8 @@ public class OperationPropertiesPanel extends JTable {
 	 * While dragging past the panel edge, freeze horizontal scroll — otherwise the
 	 * scroll pane autoscrolls, the header moves under the cursor, and width runaway
 	 * continues until the mouse re-enters the panel.
+	 * Do not revalidate ancestors on every margin tick during a drag: growing the
+	 * preferred width reflows the header under the cursor and Property races to max.
 	 */
 	private void installColumnResizeSupport() {
 		JTableHeader tableHeader = this.getTableHeader();
@@ -255,10 +257,10 @@ public class OperationPropertiesPanel extends JTable {
 				}
 				// Only persist while the user is dragging. Programmatic setWidth during
 				// operator refresh can report getWidth() = preferred+1 and grow forever.
+				// Skip ancestor revalidate here — it runs once on mouse release.
 				if (columnResizeDragActive) {
 					rememberColumnWidths(false);
 					restoreFrozenHorizontalScroll();
-					revalidateAncestors();
 				}
 			}
 
@@ -336,6 +338,15 @@ public class OperationPropertiesPanel extends JTable {
 		propertyColumnWidth = clampColumnWidth(rememberedColumnWidth(0), maxWidth);
 		valueColumnWidth = clampColumnWidth(rememberedColumnWidth(1), maxWidth);
 		enforceColumnMaxWidths(maxWidth);
+		// Keep preferred in sync with the drag width without reflowing ancestors mid-drag.
+		TableColumn propertyCol = getColumnModel().getColumn(0);
+		TableColumn valueCol = getColumnModel().getColumn(1);
+		if (propertyCol.getPreferredWidth() != propertyColumnWidth) {
+			propertyCol.setPreferredWidth(propertyColumnWidth);
+		}
+		if (valueCol.getPreferredWidth() != valueColumnWidth) {
+			valueCol.setPreferredWidth(valueColumnWidth);
+		}
 	}
 
 	private int rememberedColumnWidth(int column) {

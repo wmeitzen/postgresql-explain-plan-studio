@@ -8591,8 +8591,8 @@ order by id_explain_plan_property;
 				")\n" + 
 				"and EPP.operator_name not in ('Plans', 'P_CONTAINER')\n";
 		if (isRoot) {
-			// Hide empty structural shells; Environment/Settings children are unioned below
-			strSQL += "and EPP.operator_name not in ('Plan', 'Triggers', 'PostgreSQL Environment', 'Settings')\n" +
+			// Hide empty structural shells; children are unioned below
+			strSQL += "and EPP.operator_name not in ('Plan', 'Triggers', 'PostgreSQL Environment', 'Settings', 'Planning', 'JIT')\n" +
 					"and EPP.operator_value is not null\n";
 			// Flatten pg_settings / EXPLAIN Settings into the root property grid
 			strSQL += "UNION ALL\n" +
@@ -8603,6 +8603,56 @@ order by id_explain_plan_property;
 					"where ENV.id_explain_plan = " + idExplainPlan + "\n" +
 					"and ENV.parent_id_explain_plan_property = 0\n" +
 					"and ENV.operator_name in ('PostgreSQL Environment', 'Settings')\n" +
+					"and ITEM.operator_value is not null\n";
+			// Planning is a flat object of planning-phase buffers / memory (bare names; no clash on root)
+			strSQL += "UNION ALL\n" +
+					"select 0, " + propertySortKey + ", ITEM.operator_name, ITEM.operator_value\n" +
+					"from explain_plan_properties as PLN\n" +
+					"inner join explain_plan_properties as ITEM on PLN.id_explain_plan = ITEM.id_explain_plan\n" +
+					"  and PLN.id_explain_plan_property = ITEM.parent_id_explain_plan_property\n" +
+					"where PLN.id_explain_plan = " + idExplainPlan + "\n" +
+					"and PLN.parent_id_explain_plan_property = 0\n" +
+					"and PLN.operator_name = 'Planning'\n" +
+					"and ITEM.operator_value is not null\n";
+			// JIT: scalars under JIT, plus nested Options / Timing / Generation leaves
+			strSQL += "UNION ALL\n" +
+					"select 0, " + propertySortKey + ",\n" +
+					"  'JIT -> ' || ITEM.operator_name,\n" +
+					"  ITEM.operator_value\n" +
+					"from explain_plan_properties as JIT\n" +
+					"inner join explain_plan_properties as ITEM on JIT.id_explain_plan = ITEM.id_explain_plan\n" +
+					"  and JIT.id_explain_plan_property = ITEM.parent_id_explain_plan_property\n" +
+					"where JIT.id_explain_plan = " + idExplainPlan + "\n" +
+					"and JIT.parent_id_explain_plan_property = 0\n" +
+					"and JIT.operator_name = 'JIT'\n" +
+					"and ITEM.operator_value is not null\n";
+			strSQL += "UNION ALL\n" +
+					"select 0, " + propertySortKey + ",\n" +
+					"  'JIT -> ' || MID.operator_name || ' -> ' || ITEM.operator_name,\n" +
+					"  ITEM.operator_value\n" +
+					"from explain_plan_properties as JIT\n" +
+					"inner join explain_plan_properties as MID on JIT.id_explain_plan = MID.id_explain_plan\n" +
+					"  and JIT.id_explain_plan_property = MID.parent_id_explain_plan_property\n" +
+					"inner join explain_plan_properties as ITEM on MID.id_explain_plan = ITEM.id_explain_plan\n" +
+					"  and MID.id_explain_plan_property = ITEM.parent_id_explain_plan_property\n" +
+					"where JIT.id_explain_plan = " + idExplainPlan + "\n" +
+					"and JIT.parent_id_explain_plan_property = 0\n" +
+					"and JIT.operator_name = 'JIT'\n" +
+					"and ITEM.operator_value is not null\n";
+			strSQL += "UNION ALL\n" +
+					"select 0, " + propertySortKey + ",\n" +
+					"  'JIT -> ' || MID.operator_name || ' -> ' || SUB.operator_name || ' -> ' || ITEM.operator_name,\n" +
+					"  ITEM.operator_value\n" +
+					"from explain_plan_properties as JIT\n" +
+					"inner join explain_plan_properties as MID on JIT.id_explain_plan = MID.id_explain_plan\n" +
+					"  and JIT.id_explain_plan_property = MID.parent_id_explain_plan_property\n" +
+					"inner join explain_plan_properties as SUB on MID.id_explain_plan = SUB.id_explain_plan\n" +
+					"  and MID.id_explain_plan_property = SUB.parent_id_explain_plan_property\n" +
+					"inner join explain_plan_properties as ITEM on SUB.id_explain_plan = ITEM.id_explain_plan\n" +
+					"  and SUB.id_explain_plan_property = ITEM.parent_id_explain_plan_property\n" +
+					"where JIT.id_explain_plan = " + idExplainPlan + "\n" +
+					"and JIT.parent_id_explain_plan_property = 0\n" +
+					"and JIT.operator_name = 'JIT'\n" +
 					"and ITEM.operator_value is not null\n";
 		}
 		for (String listName : EXPRESSION_LIST_PROPERTIES) {
