@@ -21,6 +21,10 @@ import org.json.simple.Jsoner;
 /**
  * Conservative SQL highlighting for a selected plan operator's interesting objects
  * (relation/alias, index, key/cond text, etc.), including two-tone join input walks.
+ *
+ * <p>Within each tone, tokens are tried in specificity order and the first tier that
+ * matches wins: conditions, then relation-alias forms, then schema-qualified names,
+ * then bare names. A bare name never paints a {@code name.column} qualifier.
  */
 public final class OperatorSqlHighlighter {
 
@@ -118,6 +122,26 @@ public final class OperatorSqlHighlighter {
 	/** Matches LIMIT / OFFSET / FETCH clauses (Limit nodes have no limit count in EXPLAIN JSON). */
 	private static final Pattern LIMIT_CLAUSE = Pattern.compile(
 			"(?i)\\bLIMIT\\s+(?:ALL|\\d+)|\\bOFFSET\\s+\\d+|\\bFETCH\\s+(?:FIRST|NEXT)\\s+\\d+\\s+ROWS?\\s+ONLY");
+
+	/** Most specific: the predicate or key the operator is using. */
+	private static final int TIER_COND = 1;
+	/** {@code rel alias} / {@code rel AS alias}, including schema-qualified forms. */
+	private static final int TIER_ALIAS = 2;
+	/** Schema-qualified relation, index, or function with no separate alias form. */
+	private static final int TIER_QUALIFIED = 3;
+	/** Bare relation, index, CTE, or function name. */
+	private static final int TIER_BARE = 4;
+
+	/** Tone plus specificity tier for one emitted SQL token. */
+	private static final class TokenMark {
+		final Tone tone;
+		final int tier;
+
+		TokenMark(Tone tone, int tier) {
+			this.tone = tone == null ? Tone.PRIMARY : tone;
+			this.tier = tier;
+		}
+	}
 
 	private static final String[] COND_KEYS = {
 			"Cache Key", "Hash Key", "Index Cond", "Hash Cond", "Merge Cond",
@@ -257,7 +281,7 @@ public final class OperatorSqlHighlighter {
 			return new HighlightResult(mergeSpans(spans));
 		}
 
-		Map<String, Tone> tokens = new LinkedHashMap<>();
+		Map<String, TokenMark> tokens = new LinkedHashMap<>();
 		if (selected != null) {
 			collectInteresting(selected, Tone.PRIMARY, tokens, true);
 			if (selected.isJoin()) {
@@ -267,11 +291,31 @@ public final class OperatorSqlHighlighter {
 			}
 		}
 
-		for (Map.Entry<String, Tone> e : tokens.entrySet()) {
-			addMatches(spans, sql, masked, e.getKey(), e.getValue());
-		}
+		spans.addAll(matchFirstMatchingTier(sql, masked, tokens, Tone.PRIMARY));
+		spans.addAll(matchFirstMatchingTier(sql, masked, tokens, Tone.SECONDARY));
 		spans = mergeSpans(spans);
 		return new HighlightResult(spans);
+	}
+
+	/**
+	 * Try tiers from most specific to broadest. The first tier with any match supplies
+	 * every span for this tone; broader tiers are not painted.
+	 */
+	private static List<Span> matchFirstMatchingTier(String sql, String masked, Map<String, TokenMark> tokens,
+			Tone tone) {
+		for (int tier = TIER_COND; tier <= TIER_BARE; tier++) {
+			List<Span> tierSpans = new ArrayList<>();
+			for (Map.Entry<String, TokenMark> e : tokens.entrySet()) {
+				TokenMark mark = e.getValue();
+				if (mark.tone == tone && mark.tier == tier) {
+					addMatches(tierSpans, sql, masked, e.getKey(), tone);
+				}
+			}
+			if (!tierSpans.isEmpty()) {
+				return tierSpans;
+			}
+		}
+		return List.of();
 	}
 
 	private static boolean isLimitNode(String nodeType) {
@@ -288,7 +332,7 @@ public final class OperatorSqlHighlighter {
 		}
 	}
 
-	private static void walkJoinInputs(OpNode join, Map<String, Tone> tokens) {
+	private static void walkJoinInputs(OpNode join, Map<String, TokenMark> tokens) {
 		OpNode left = childByRelationship(join, "Outer");
 		OpNode right = childByRelationship(join, "Inner");
 		if (left == null && right == null && join.children.size() >= 1) {
@@ -303,16 +347,9 @@ public final class OperatorSqlHighlighter {
 		}
 		classifyInput(left, tokens);
 		classifyInput(right, tokens);
-		// Nested Loop: right input's Index Cond is often the ON predicate
-		if (right != null) {
-			OpNode scan = descendToScanOrJoin(right);
-			if (scan != null && !scan.isJoin()) {
-				addCondTokens(scan, Tone.PRIMARY, tokens);
-			}
-		}
 	}
 
-	private static void classifyInput(OpNode input, Map<String, Tone> tokens) {
+	private static void classifyInput(OpNode input, Map<String, TokenMark> tokens) {
 		if (input == null || isInitOrSubplan(input)) {
 			return;
 		}
@@ -324,13 +361,14 @@ public final class OperatorSqlHighlighter {
 			collectRelationsUnder(tip, Tone.SECONDARY, tokens);
 			collectCondsUnder(tip, Tone.SECONDARY, tokens);
 		} else {
-			collectInteresting(tip, Tone.PRIMARY, tokens, false);
+			// Tip scan's own predicate is a direct object of this input, same as its relation.
+			collectInteresting(tip, Tone.PRIMARY, tokens, true);
 			// Also collect key/cond from wrappers along the path (e.g. Memoize Cache Key)
 			collectWrapperCondsAlong(input, tip, Tone.PRIMARY, tokens);
 		}
 	}
 
-	private static void walkWrapperChain(OpNode wrapper, Tone tone, Map<String, Tone> tokens) {
+	private static void walkWrapperChain(OpNode wrapper, Tone tone, Map<String, TokenMark> tokens) {
 		OpNode tip = descendToScanOrJoin(wrapper);
 		if (tip == null) {
 			return;
@@ -339,12 +377,12 @@ public final class OperatorSqlHighlighter {
 			collectRelationsUnder(tip, Tone.SECONDARY, tokens);
 			collectCondsUnder(tip, Tone.SECONDARY, tokens);
 		} else {
-			collectInteresting(tip, tone, tokens, false);
+			collectInteresting(tip, tone, tokens, true);
 		}
 		collectWrapperCondsAlong(wrapper, tip, tone, tokens);
 	}
 
-	private static void collectWrapperCondsAlong(OpNode start, OpNode tip, Tone tone, Map<String, Tone> tokens) {
+	private static void collectWrapperCondsAlong(OpNode start, OpNode tip, Tone tone, Map<String, TokenMark> tokens) {
 		OpNode cur = start;
 		Set<Integer> seen = new HashSet<>();
 		while (cur != null && seen.add(cur.id)) {
@@ -387,7 +425,7 @@ public final class OperatorSqlHighlighter {
 		return cur;
 	}
 
-	private static void collectRelationsUnder(OpNode node, Tone tone, Map<String, Tone> tokens) {
+	private static void collectRelationsUnder(OpNode node, Tone tone, Map<String, TokenMark> tokens) {
 		if (node == null) {
 			return;
 		}
@@ -408,7 +446,7 @@ public final class OperatorSqlHighlighter {
 		}
 	}
 
-	private static void collectCondsUnder(OpNode node, Tone tone, Map<String, Tone> tokens) {
+	private static void collectCondsUnder(OpNode node, Tone tone, Map<String, TokenMark> tokens) {
 		if (node == null) {
 			return;
 		}
@@ -421,7 +459,7 @@ public final class OperatorSqlHighlighter {
 		}
 	}
 
-	private static void collectInteresting(OpNode node, Tone tone, Map<String, Tone> tokens, boolean includeConds) {
+	private static void collectInteresting(OpNode node, Tone tone, Map<String, TokenMark> tokens, boolean includeConds) {
 		addRelationTokens(node, tone, tokens);
 		addNameToken(node.indexName, tone, tokens);
 		addNameToken(node.functionName, tone, tokens);
@@ -430,7 +468,7 @@ public final class OperatorSqlHighlighter {
 		}
 	}
 
-	private static void addRelationTokens(OpNode node, Tone tone, Map<String, Tone> tokens) {
+	private static void addRelationTokens(OpNode node, Tone tone, Map<String, TokenMark> tokens) {
 		String relation = node.relationName;
 		String schema = node.schema;
 		if (relation != null && relation.contains(".") && schema == null) {
@@ -446,29 +484,35 @@ public final class OperatorSqlHighlighter {
 		// duplicated "rel rel" sentinel so matching anchors to FROM/INTO/UPDATE/… and
 		// highlights a single table name (see buildTokenPattern aliasEqualsTable).
 		if (relation != null && alias != null && alias.equalsIgnoreCase(relation)) {
+			// Unaliased scan / DML target: anchor to FROM/JOIN/INTO, schema form first.
 			if (schema != null) {
-				putToken(tokens, schema + "." + relation + " " + schema + "." + relation, tone);
+				putToken(tokens, schema + "." + relation + " " + schema + "." + relation, tone, TIER_QUALIFIED);
 			}
-			putToken(tokens, relation + " " + relation, tone);
+			putToken(tokens, relation + " " + relation, tone, TIER_BARE);
 		} else if (relation != null && alias != null) {
 			if (schema != null) {
-				putToken(tokens, schema + "." + relation + " " + alias, tone);
-				putToken(tokens, schema + "." + relation + " AS " + alias, tone);
+				putToken(tokens, schema + "." + relation + " " + alias, tone, TIER_ALIAS);
+				putToken(tokens, schema + "." + relation + " AS " + alias, tone, TIER_ALIAS);
 			}
-			putToken(tokens, relation + " " + alias, tone);
-			putToken(tokens, relation + " AS " + alias, tone);
+			putToken(tokens, relation + " " + alias, tone, TIER_ALIAS);
+			putToken(tokens, relation + " AS " + alias, tone, TIER_ALIAS);
+			// Used only when no alias form matches.
+			if (schema != null) {
+				putToken(tokens, schema + "." + relation, tone, TIER_QUALIFIED);
+			}
+			putToken(tokens, relation, tone, TIER_BARE);
 		} else if (relation != null) {
 			if (schema != null) {
-				putToken(tokens, schema + "." + relation, tone);
+				putToken(tokens, schema + "." + relation, tone, TIER_QUALIFIED);
 			}
-			putToken(tokens, relation, tone);
+			putToken(tokens, relation, tone, TIER_BARE);
 		}
 		if (node.cteName != null) {
-			putToken(tokens, node.cteName, tone);
+			putToken(tokens, node.cteName, tone, tierForName(node.cteName));
 		}
 	}
 
-	private static void addCondTokens(OpNode node, Tone tone, Map<String, Tone> tokens) {
+	private static void addCondTokens(OpNode node, Tone tone, Map<String, TokenMark> tokens) {
 		for (String key : COND_KEYS) {
 			String raw = node.conds.get(key);
 			if (raw == null || raw.isBlank()) {
@@ -489,20 +533,20 @@ public final class OperatorSqlHighlighter {
 			if ("Sort Key".equals(key) || "Presorted Key".equals(key)) {
 				for (String part : splitCommaTopLevel(raw)) {
 					for (String variant : sortKeyVariants(part)) {
-						putToken(tokens, variant, tone);
+						putToken(tokens, variant, tone, TIER_COND);
 					}
 				}
 				continue;
 			}
 			for (String part : splitCommaTopLevel(raw)) {
 				for (String variant : conditionVariants(part)) {
-					putToken(tokens, variant, tone);
+					putToken(tokens, variant, tone, TIER_COND);
 				}
 			}
 		}
 	}
 
-	private static void addSamplingParamTokens(OpNode node, String raw, Tone tone, Map<String, Tone> tokens) {
+	private static void addSamplingParamTokens(OpNode node, String raw, Tone tone, Map<String, TokenMark> tokens) {
 		String method = node.conds.get("Sampling Method");
 		if (method == null || method.isBlank()) {
 			return;
@@ -513,20 +557,20 @@ public final class OperatorSqlHighlighter {
 				continue;
 			}
 			// Prefer "SYSTEM (10)" / "BERNOULLI (15)" over bare numbers (too noisy in SQL).
-			putToken(tokens, method + " (" + num + ")", tone);
+			putToken(tokens, method + " (" + num + ")", tone, TIER_COND);
 		}
 	}
 
-	private static void addRepeatableSeedTokens(String raw, Tone tone, Map<String, Tone> tokens) {
+	private static void addRepeatableSeedTokens(String raw, Tone tone, Map<String, TokenMark> tokens) {
 		String num = extractNumericLiteral(raw);
 		if (num == null) {
 			for (String variant : conditionVariants(raw)) {
-				putToken(tokens, variant, tone);
+				putToken(tokens, variant, tone, TIER_COND);
 			}
 			return;
 		}
-		putToken(tokens, "REPEATABLE (" + num + ")", tone);
-		putToken(tokens, "REPEATABLE(" + num + ")", tone);
+		putToken(tokens, "REPEATABLE (" + num + ")", tone, TIER_COND);
+		putToken(tokens, "REPEATABLE(" + num + ")", tone, TIER_COND);
 	}
 
 	static List<String> sortKeyVariants(String raw) {
@@ -593,14 +637,18 @@ public final class OperatorSqlHighlighter {
 		return null;
 	}
 
-	private static void addNameToken(String name, Tone tone, Map<String, Tone> tokens) {
+	private static void addNameToken(String name, Tone tone, Map<String, TokenMark> tokens) {
 		if (name == null || name.isBlank() || isGeneratedAlias(name)) {
 			return;
 		}
-		putToken(tokens, name, tone);
+		putToken(tokens, name, tone, tierForName(name));
 	}
 
-	private static void putToken(Map<String, Tone> tokens, String token, Tone tone) {
+	private static int tierForName(String name) {
+		return name != null && name.indexOf('.') >= 0 ? TIER_QUALIFIED : TIER_BARE;
+	}
+
+	private static void putToken(Map<String, TokenMark> tokens, String token, Tone tone, int tier) {
 		if (token == null) {
 			return;
 		}
@@ -608,12 +656,20 @@ public final class OperatorSqlHighlighter {
 		if (t.isEmpty()) {
 			return;
 		}
-		Tone existing = tokens.get(t);
-		if (existing == Tone.PRIMARY) {
+		TokenMark existing = tokens.get(t);
+		if (existing == null) {
+			tokens.put(t, new TokenMark(tone, tier));
 			return;
 		}
-		if (tone == Tone.PRIMARY || existing == null) {
-			tokens.put(t, tone);
+		if (existing.tone == Tone.PRIMARY && tone != Tone.PRIMARY) {
+			return;
+		}
+		if (tone == Tone.PRIMARY && existing.tone != Tone.PRIMARY) {
+			tokens.put(t, new TokenMark(Tone.PRIMARY, Math.min(existing.tier, tier)));
+			return;
+		}
+		if (tier < existing.tier) {
+			tokens.put(t, new TokenMark(existing.tone, tier));
 		}
 	}
 
@@ -845,7 +901,7 @@ public final class OperatorSqlHighlighter {
 			// Include TABLE for PostgreSQL "TABLE rel" (SELECT * FROM rel shorthand).
 			rx.append("(?i)(?<=(?:\\bFROM|\\bJOIN|,|\\bONLY|\\bUPDATE|\\bINTO|\\bUSING|\\bTABLE)\\s+)");
 			appendIdentOrDotted(rx, bits[0]);
-			rx.append("(?!\\s*\\.)");
+			rx.append("(?![\\w$])(?!\\s*\\.)");
 			return Pattern.compile(rx.toString());
 		}
 		// "rel alias" / "rel AS alias" without schema must still match schema-qualified SQL
@@ -874,7 +930,7 @@ public final class OperatorSqlHighlighter {
 			appendIdentOrDotted(rx, bit);
 			firstAtom = false;
 		}
-		rx.append("(?![\\w$])");
+		rx.append("(?![\\w$])(?!\\s*\\.)");
 		return Pattern.compile(rx.toString());
 	}
 

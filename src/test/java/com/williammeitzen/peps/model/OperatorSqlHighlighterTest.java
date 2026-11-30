@@ -31,33 +31,29 @@ class OperatorSqlHighlighterTest {
 	}
 
 	@Test
-	void joinTwelveHighlightsDerivationAndVt1NotVt2() {
+	void joinTwelveHighlightsOnPredicateNotRelations() {
 		OpNode join12 = findJoinWithInputs("all_cellline_derivation", "voc_term", "vt1");
 		HighlightResult result = OperatorSqlHighlighter.highlight(sampleSql, roots, join12.id);
-		assertTrue(hasPrimaryCovering(result, sampleSql, "mgd.all_cellline_derivation d")
-				|| hasPrimaryCovering(result, sampleSql, "all_cellline_derivation d"),
-				"expected derivation d primary");
-		assertTrue(hasPrimaryCovering(result, sampleSql, "mgd.voc_term vt1")
-				|| hasPrimaryCovering(result, sampleSql, "voc_term vt1"),
-				"expected voc_term vt1 primary");
+		assertTrue(hasPrimaryCovering(result, sampleSql, "d._creator_key = vt1._term_key"),
+				"join predicate outranks the input relations");
+		assertFalse(hasAnyCovering(result, sampleSql, "all_cellline_derivation d")
+				|| hasAnyCovering(result, sampleSql, "voc_term vt1"),
+				"relation names are fallback when the predicate matches");
 		assertFalse(hasAnyCovering(result, sampleSql, "voc_term vt2"),
 				"vt2 should not highlight for join 12");
 	}
 
 	@Test
-	void joinElevenHighlightsVt2PrimaryAndNestedSecondary() {
+	void joinElevenHighlightsVt2PredicateAndNestedPredicate() {
 		OpNode join12 = findJoinWithInputs("all_cellline_derivation", "voc_term", "vt1");
 		OpNode join11 = parentOf(join12);
 		HighlightResult result = OperatorSqlHighlighter.highlight(sampleSql, roots, join11.id);
-		assertTrue(hasPrimaryCovering(result, sampleSql, "mgd.voc_term vt2")
-				|| hasPrimaryCovering(result, sampleSql, "voc_term vt2"),
-				"expected vt2 primary for join 11");
-		assertTrue(hasSecondaryCovering(result, sampleSql, "all_cellline_derivation d")
-				|| hasSecondaryCovering(result, sampleSql, "mgd.all_cellline_derivation d"),
-				"expected nested derivation secondary");
-		assertTrue(hasSecondaryCovering(result, sampleSql, "voc_term vt1")
-				|| hasSecondaryCovering(result, sampleSql, "mgd.voc_term vt1"),
-				"expected nested vt1 secondary");
+		assertTrue(hasPrimaryCovering(result, sampleSql, "d._vector_key = vt2._term_key"),
+				"expected vt2 predicate primary for join 11");
+		assertTrue(hasSecondaryCovering(result, sampleSql, "d._creator_key = vt1._term_key"),
+				"nested join predicate stays secondary");
+		assertFalse(hasAnyCovering(result, sampleSql, "voc_term vt2"),
+				"relation names fall back only when no predicate matches");
 	}
 
 	@Test
@@ -153,13 +149,12 @@ class OperatorSqlHighlighterTest {
 				&& n.nodeType.toLowerCase(Locale.ROOT).contains("sample"));
 		assertTrue(sample != null);
 		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, sample.id);
-		assertTrue(hasAnyCovering(result, sql, "acc_accession aa")
-				|| hasAnyCovering(result, sql, "acc_accession"),
-				"relation should highlight");
 		assertTrue(hasAnyCovering(result, sql, "SYSTEM (10)") || hasAnyCovering(result, sql, "system (10)"),
 				"Sampling Method+Parameters should highlight TABLESAMPLE clause");
 		assertTrue(hasAnyCovering(result, sql, "REPEATABLE (42)"),
 				"Repeatable Seed should highlight REPEATABLE clause");
+		assertFalse(hasAnyCovering(result, sql, "acc_accession"),
+				"sampling clauses outrank the relation");
 	}
 
 	@Test
@@ -288,6 +283,158 @@ class OperatorSqlHighlighterTest {
 				"Limit should not highlight the child scan relation");
 		assertFalse(hasAnyCovering(result, sql, "a._object_key"),
 				"Limit should not highlight Sort Key / Output columns");
+	}
+
+	@Test
+	void scanFilterOutranksRelation() {
+		String sql = "SELECT * FROM schema_a.table_b b WHERE b.column_f > 1";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Seq Scan",
+				  "Relation Name": "table_b",
+				  "Schema": "schema_a",
+				  "Alias": "b",
+				  "Filter": "(b.column_f > 1)"
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Seq Scan");
+		assertTrue(hasPrimaryCovering(result, sql, "b.column_f > 1"));
+		assertFalse(hasAnyCovering(result, sql, "schema_a.table_b"),
+				"relation is fallback when the filter matches");
+	}
+
+	@Test
+	void hashJoinPrefersHashCondOverInputRelations() {
+		String sql = "SELECT * FROM schema_a.table_a a LEFT JOIN schema_a.table_b b ON a.column_f = b.column_f";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Hash Join",
+				  "Join Type": "Left",
+				  "Hash Cond": "(a.column_f = b.column_f)",
+				  "Plans": [
+				    {"Node Type": "Seq Scan", "Parent Relationship": "Outer",
+				     "Relation Name": "table_a", "Schema": "schema_a", "Alias": "a"},
+				    {"Node Type": "Hash", "Parent Relationship": "Inner", "Plans": [
+				      {"Node Type": "Seq Scan", "Parent Relationship": "Outer",
+				       "Relation Name": "table_b", "Schema": "schema_a", "Alias": "b"}
+				    ]}
+				  ]
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Hash Join");
+		assertTrue(hasPrimaryCovering(result, sql, "a.column_f = b.column_f"));
+		assertFalse(hasAnyCovering(result, sql, "schema_a.table_a"));
+		assertFalse(hasAnyCovering(result, sql, "schema_a.table_b"));
+	}
+
+	@Test
+	void hashWrapperHighlightsTipFilter() {
+		String sql = "SELECT * FROM schema_a.table_b b WHERE b.column_f > 1";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Hash",
+				  "Plans": [{
+				    "Node Type": "Seq Scan",
+				    "Parent Relationship": "Outer",
+				    "Relation Name": "table_b",
+				    "Schema": "schema_a",
+				    "Alias": "b",
+				    "Filter": "(b.column_f > 1)"
+				  }]
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Hash");
+		assertTrue(hasPrimaryCovering(result, sql, "b.column_f > 1"),
+				"wrapper tip filter is a direct object");
+		assertFalse(hasAnyCovering(result, sql, "schema_a.table_b"));
+	}
+
+	@Test
+	void fallsBackToSchemaWhenAliasFormIsAbsent() {
+		String sql = "SELECT * FROM schema_a.table_b WHERE true";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Seq Scan",
+				  "Relation Name": "table_b",
+				  "Schema": "schema_a",
+				  "Alias": "b"
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Seq Scan");
+		assertTrue(coversRange(result, sql, "schema_a.table_b", Tone.PRIMARY));
+	}
+
+	@Test
+	void aliasEqualsRelationDoesNotPaintColumnQualifier() {
+		String sql = "SELECT table_b.column_f FROM schema_a.table_b";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Seq Scan",
+				  "Relation Name": "table_b",
+				  "Schema": "schema_a",
+				  "Alias": "table_b"
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Seq Scan");
+		assertTrue(coversRange(result, sql, "schema_a.table_b", Tone.PRIMARY));
+		assertFalse(rangeOverlapsSpan(result, sql, "table_b.column_f"),
+				"SELECT-list qualifier is not the table reference");
+	}
+
+	@Test
+	void bareRelationFallbackSkipsColumnQualifier() {
+		String sql = "SELECT table_b.column_f FROM table_b";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Seq Scan",
+				  "Relation Name": "table_b",
+				  "Schema": "schema_a",
+				  "Alias": "table_b"
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Seq Scan");
+		int fromAt = sql.lastIndexOf("table_b");
+		assertTrue(spanCovers(result, fromAt, fromAt + "table_b".length(), Tone.PRIMARY));
+		assertFalse(rangeOverlapsSpan(result, sql, "table_b.column_f"));
+	}
+
+	private static HighlightResult highlightOnly(String sql, String json, String nodeType) {
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode node = walkFind(tree, n -> n.nodeType != null && n.nodeType.equalsIgnoreCase(nodeType));
+		assertTrue(node != null, nodeType);
+		return OperatorSqlHighlighter.highlight(sql, tree, node.id);
+	}
+
+	private static boolean coversRange(HighlightResult result, String sql, String needle, Tone tone) {
+		int idx = sql.toLowerCase(Locale.ROOT).indexOf(needle.toLowerCase(Locale.ROOT));
+		assertTrue(idx >= 0, needle);
+		return spanCovers(result, idx, idx + needle.length(), tone);
+	}
+
+	private static boolean rangeOverlapsSpan(HighlightResult result, String sql, String needle) {
+		int idx = sql.toLowerCase(Locale.ROOT).indexOf(needle.toLowerCase(Locale.ROOT));
+		if (idx < 0) {
+			return false;
+		}
+		int end = idx + needle.length();
+		for (Span span : result.spans) {
+			if (span.start < end && idx < span.end) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean spanCovers(HighlightResult result, int start, int end, Tone tone) {
+		for (Span span : result.spans) {
+			if (tone != null && span.tone != tone) {
+				continue;
+			}
+			if (span.start <= start && span.end >= end) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static OpNode findFirstNestedLoop(List<OpNode> roots) {
