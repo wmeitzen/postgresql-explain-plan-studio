@@ -15,6 +15,9 @@ import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.simple.JsonArray;
 import org.json.simple.JsonObject;
 
@@ -31,8 +34,85 @@ public final class Database {
 	private static double SQLITE_DB_SCHEMA_VERSION = 4.14;
 	private static Connection objConnection = null;
 	private static Connection objPGConnection = null;
+	/** Active PostgreSQL Statement that {@link #requestQueryCancel()} may interrupt. */
+	private static final AtomicReference<Statement> activeCancellableStatement = new AtomicReference<>();
+	private static final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+	public static final String QUERY_CANCELLED_MESSAGE = "Query cancelled.";
 	
 	public Database() {
+	}
+
+	/** Clear any prior cancel flag before starting a new execute cycle. */
+	public static void beginCancellableWork() {
+		cancelRequested.set(false);
+		activeCancellableStatement.set(null);
+	}
+
+	/** Clear cancel bookkeeping after an execute cycle finishes. */
+	public static void endCancellableWork() {
+		cancelRequested.set(false);
+		activeCancellableStatement.set(null);
+	}
+
+	public static boolean isCancelRequested() {
+		return cancelRequested.get();
+	}
+
+	/**
+	 * Ask PostgreSQL to abort the in-flight statement (if any). Safe to call from the EDT
+	 * while {@code executeQuery}/{@code executeUpdate} blocks on a worker thread.
+	 */
+	public static void requestQueryCancel() {
+		cancelRequested.set(true);
+		Statement active = activeCancellableStatement.get();
+		if (active == null) {
+			return;
+		}
+		try {
+			active.cancel();
+		} catch (SQLException ignored) {
+			// Best-effort; the worker observes cancelRequested / SQLState 57014.
+		}
+	}
+
+	public static boolean isQueryCancelledMessage(String error) {
+		return error != null && error.trim().equalsIgnoreCase(QUERY_CANCELLED_MESSAGE);
+	}
+
+	private static void registerCancellableStatement(Statement statement) {
+		activeCancellableStatement.set(statement);
+		if (cancelRequested.get() && statement != null) {
+			try {
+				statement.cancel();
+			} catch (SQLException ignored) {
+				// Best-effort race: cancel pressed between createStatement and register.
+			}
+		}
+	}
+
+	private static void unregisterCancellableStatement(Statement statement) {
+		activeCancellableStatement.compareAndSet(statement, null);
+	}
+
+	private static boolean isCancelledException(SQLException e) {
+		if (cancelRequested.get()) {
+			return true;
+		}
+		if (e == null) {
+			return false;
+		}
+		if ("57014".equals(e.getSQLState())) {
+			return true;
+		}
+		String msg = e.getMessage();
+		if (msg == null) {
+			return false;
+		}
+		String lower = msg.toLowerCase(Locale.ROOT);
+		return lower.contains("canceling statement")
+				|| lower.contains("cancelling statement")
+				|| lower.contains("query cancelled")
+				|| lower.contains("query canceled");
 	}
 
 	public static double dbSchemaVersionNumber() {
@@ -98,11 +178,16 @@ public final class Database {
 
 		if (bolShowTiming == true) { System.out.println("before Database.pg_getPlan(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 
+		if (cancelRequested.get()) {
+			return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null);
+		}
+
 		if (bolShowTiming == true) { System.out.println("before Database.pg_getPlan().objPGConnection.createStatement(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 
 		if (bolExceptionOccurred == false) {
 			try {
 				objS = objPGConnection.createStatement();
+				registerCancellableStatement(objS);
 			} catch (SQLException e) {
 				strError = "Error from Database.pg_getPlan().objPGConnection.createStatement():\n" + e.getMessage() + "\n";
 				bolExceptionOccurred = true;
@@ -116,7 +201,11 @@ public final class Database {
 			try {
 	            objRS = objS.executeQuery(strSQL);
 	        } catch (SQLException e) {
-	        	strError = "Error from Database.pg_getPlan().objS.executeQuery():\n" + e.getMessage() + "\n";
+				if (isCancelledException(e)) {
+					strError = QUERY_CANCELLED_MESSAGE;
+				} else {
+					strError = "Error from Database.pg_getPlan().objS.executeQuery():\n" + e.getMessage() + "\n";
+				}
 				bolExceptionOccurred = true;
 	        }
 		}
@@ -129,6 +218,11 @@ public final class Database {
 				StringBuilder planBuilder = new StringBuilder();
 				boolean firstRow = true;
 				while (objRS.next()) {
+					if (cancelRequested.get()) {
+						strError = QUERY_CANCELLED_MESSAGE;
+						bolExceptionOccurred = true;
+						break;
+					}
 					String row = objRS.getString(1);
 					if (row == null) {
 						continue;
@@ -139,24 +233,37 @@ public final class Database {
 					planBuilder.append(row);
 					firstRow = false;
 				}
-				strJsonPlan = planBuilder.length() == 0 ? null : planBuilder.toString();
+				if (!bolExceptionOccurred) {
+					strJsonPlan = planBuilder.length() == 0 ? null : planBuilder.toString();
+				}
 			} catch (SQLException e) {
-				strError = "Error from Database.pg_getPlan().objRS.getString():\n" + e.getMessage() + "\n";
+				if (isCancelledException(e)) {
+					strError = QUERY_CANCELLED_MESSAGE;
+				} else {
+					strError = "Error from Database.pg_getPlan().objRS.getString():\n" + e.getMessage() + "\n";
+				}
 				bolExceptionOccurred = true;
 			}
 		}
 		if (bolShowTiming == true) { System.out.println("before Database.pg_getPlan().strJsonPlan = objRS.getString(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 
 		if (bolShowTiming == true) { System.out.println("before Database.pg_getPlan().objRS.close(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-		if (bolExceptionOccurred == false) {
-			if (objRS != null) {
-	            try {
-	                objRS.close();
-	            } catch (SQLException e) {
-	            	strError = "Error from Database.pg_getPlan().objRS.close():\n" + e.getMessage() + "\n";
-	    			bolExceptionOccurred = true;
-	            }
-	        }
+		if (objRS != null) {
+            try {
+                objRS.close();
+            } catch (SQLException e) {
+            	if (!bolExceptionOccurred) {
+            		strError = "Error from Database.pg_getPlan().objRS.close():\n" + e.getMessage() + "\n";
+    				bolExceptionOccurred = true;
+            	}
+            }
+        }
+		if (objS != null) {
+			unregisterCancellableStatement(objS);
+			try {
+				objS.close();
+			} catch (SQLException ignored) {
+			}
 		}
 		if (bolShowTiming == true) { System.out.println("after Database.pg_getPlan().objRS.close(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 
@@ -177,18 +284,45 @@ public final class Database {
     	StringWriter objError = new StringWriter();
     	String strError = null;
 
+		if (strSQLStrings == null || strSQLStrings.isBlank()) {
+			return Arrays.asList(false, null);
+		}
+		if (cancelRequested.get()) {
+			return Arrays.asList(true, QUERY_CANCELLED_MESSAGE);
+		}
+
         arySQLStrings = strSQLStrings.split(strSeparator);
         
         for (int intString = 0; intString < arySQLStrings.length; intString++) {
         	strSQL = arySQLStrings[intString];
         	if (strSQL.equals("") == false && strSQL.matches("^ +$") == false) { // if we get only spaces, skip
+				if (cancelRequested.get()) {
+					return Arrays.asList(true, QUERY_CANCELLED_MESSAGE);
+				}
 		        try {
 		            objStmt = objPGConnection.createStatement();
+					registerCancellableStatement(objStmt);
 		            objStmt.executeUpdate(strSQL);
 		        } catch (SQLException e) {
-		            strError = "Error from Database.pg_dml().objPGConnection.createStatement():\nSQL: " + strSQL + "\n" + e.getMessage() + "\n";
+					if (isCancelledException(e)) {
+						strError = QUERY_CANCELLED_MESSAGE;
+					} else {
+						strError = "Error from Database.pg_dml().objPGConnection.createStatement():\nSQL: " + strSQL + "\n" + e.getMessage() + "\n";
+					}
 	    			bolExceptionOccurred = true;
-		        }
+		        } finally {
+					if (objStmt != null) {
+						unregisterCancellableStatement(objStmt);
+						try {
+							objStmt.close();
+						} catch (SQLException ignored) {
+						}
+						objStmt = null;
+					}
+				}
+				if (bolExceptionOccurred) {
+					break;
+				}
 	        }
         }
         return Arrays.asList(bolExceptionOccurred, strError);

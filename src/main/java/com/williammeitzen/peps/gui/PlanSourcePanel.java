@@ -56,6 +56,7 @@ import javax.swing.JViewport;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
@@ -160,6 +161,8 @@ public class PlanSourcePanel extends JPanel {
 	private JLabel jsonPlanLabel;
 	private JScrollPane planSourceFromQuerySQLTextAreaScrollPane;
 	private JButton planSourceFromQueryButton;
+	private JButton cancelQueryButton;
+	private SwingWorker<?, ?> activeExecuteWorker;
 	private JLabel sourceModeLabel;
 	private JRadioButton sourceModePasteRadio;
 	private JRadioButton sourceModeConnectRadio;
@@ -558,54 +561,16 @@ public class PlanSourcePanel extends JPanel {
 		planSourceFromQueryButton = new JButton("Execute and Show Plan Diagram");
 		planSourceFromQueryButton.addActionListener(new ActionListener() {
 			public void actionPerformed(ActionEvent e) {
-				boolean bolShowProperties = false;
-				
-				if (bolShowProperties == true) { System.out.println("planSourceFromQueryPlanNameField.addFocusListener"); }
-				
-				// prompt for password unless Trust / empty password is selected
-				if (!isTrustAuthentication() && getPlanSourceFromQueryPasswordField().equals("")) {
+				startExecuteAndShowPlanDiagram();
+			}
+		});
 
-					JPasswordField objPasswordField = new JPasswordField();
-					int okCxl = JOptionPane.showConfirmDialog(null, objPasswordField, "Enter Password for '" + getPlanSourceFromQueryUserField() + "'", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-					
-					if (okCxl == JOptionPane.OK_OPTION) {
-						String strPassword = new String(objPasswordField.getPassword());
-						if (bolShowProperties == true) { System.out.println("strPassword: " + strPassword); }
-						setPlanSourceFromQueryPasswordField(strPassword);
-					} else if (okCxl == JOptionPane.CANCEL_OPTION) {
-						return;
-					}
-				}
-
-				// Execute fetches JSON; do not require an existing plan diagram payload.
-				if (!canExecuteAgainstServer()) {
-					return;
-				}
-
-				PlanGraphPanel graphPanel = findPlanGraphPanel();
-				if (graphPanel == null) {
-					return;
-				}
-
-				PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, true);
-				boolean ok;
-				try {
-					ok = graphPanel.executeAndBuildDiagram(PlanSourcePanel.this);
-				} finally {
-					PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, false);
-				}
-
-				if (ok) {
-					clearJsonPlanErrorStyle();
-					FormPanel formPanel = findFormPanel();
-					if (formPanel != null) {
-						formPanel.updatePlanDiagramTabEnabled();
-					}
-					selectPlanDiagramTab();
-				} else if (!isJsonPlanShowingError()) {
-					// Unexpected failure without a DB error string — keep user on Plan Source.
-					showJsonPlanExecutionError("Could not build the plan diagram. Check connection settings and SQL.");
-				}
+		cancelQueryButton = new JButton("Cancel Query");
+		cancelQueryButton.setEnabled(false);
+		cancelQueryButton.addActionListener(new ActionListener() {
+			public void actionPerformed(ActionEvent e) {
+				cancelQueryButton.setEnabled(false);
+				Database.requestQueryCancel();
 			}
 		});
 
@@ -618,6 +583,124 @@ public class PlanSourcePanel extends JPanel {
 	
 	public void setShowPlanGraphButton(boolean enable) {
 		showPlanGraphButton.setEnabled(enable);
+	}
+
+	private void setQueryExecuting(boolean executing) {
+		if (planSourceFromQueryButton != null) {
+			planSourceFromQueryButton.setEnabled(!executing);
+		}
+		if (cancelQueryButton != null) {
+			cancelQueryButton.setEnabled(executing);
+		}
+	}
+
+	private void startExecuteAndShowPlanDiagram() {
+		boolean bolShowProperties = false;
+
+		if (bolShowProperties == true) {
+			System.out.println("planSourceFromQueryPlanNameField.addFocusListener");
+		}
+
+		if (activeExecuteWorker != null && !activeExecuteWorker.isDone()) {
+			return;
+		}
+
+		// prompt for password unless Trust / empty password is selected
+		if (!isTrustAuthentication() && getPlanSourceFromQueryPasswordField().equals("")) {
+
+			JPasswordField objPasswordField = new JPasswordField();
+			int okCxl = JOptionPane.showConfirmDialog(null, objPasswordField,
+					"Enter Password for '" + getPlanSourceFromQueryUserField() + "'",
+					JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+
+			if (okCxl == JOptionPane.OK_OPTION) {
+				String strPassword = new String(objPasswordField.getPassword());
+				if (bolShowProperties == true) {
+					System.out.println("strPassword: " + strPassword);
+				}
+				setPlanSourceFromQueryPasswordField(strPassword);
+			} else if (okCxl == JOptionPane.CANCEL_OPTION) {
+				return;
+			}
+		}
+
+		// Execute fetches JSON; do not require an existing plan diagram payload.
+		if (!canExecuteAgainstServer()) {
+			return;
+		}
+
+		PlanGraphPanel graphPanel = findPlanGraphPanel();
+		if (graphPanel == null) {
+			return;
+		}
+
+		clearJsonPlanErrorStyle();
+		setQueryExecuting(true);
+		PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, true);
+
+		SwingWorker<PlanGraphPanel.ServerExplainResult, Void> worker =
+				new SwingWorker<PlanGraphPanel.ServerExplainResult, Void>() {
+			@Override
+			protected PlanGraphPanel.ServerExplainResult doInBackground() {
+				return graphPanel.fetchExplainFromServer(PlanSourcePanel.this);
+			}
+
+			@Override
+			protected void done() {
+				try {
+					PlanGraphPanel.ServerExplainResult result;
+					try {
+						result = get();
+					} catch (Exception ex) {
+						showJsonPlanExecutionError(ex.getMessage() != null
+								? ex.getMessage()
+								: "Could not execute EXPLAIN.");
+						return;
+					}
+
+					if (result == null) {
+						showJsonPlanExecutionError(
+								"Could not build the plan diagram. Check connection settings and SQL.");
+						return;
+					}
+					if (result.cancelled || Database.isQueryCancelledMessage(result.error)) {
+						showJsonPlanExecutionError(Database.QUERY_CANCELLED_MESSAGE);
+						return;
+					}
+					if (result.exceptionOccurred) {
+						showJsonPlanExecutionError(result.error != null
+								? result.error
+								: "Could not execute EXPLAIN.");
+						return;
+					}
+
+					clearJsonPlanErrorStyle();
+					setJsonPlanText(result.planText);
+					if (graphPanel.getIdExplainPlan() != null) {
+						Database.updateExplainPlanText(graphPanel.getIdExplainPlan(), getJsonPlanText());
+					}
+					setShowPlanGraphButton(true);
+
+					boolean ok = graphPanel.ensurePlanDataGenerated(PlanSourcePanel.this);
+					if (ok) {
+						FormPanel formPanel = findFormPanel();
+						if (formPanel != null) {
+							formPanel.updatePlanDiagramTabEnabled();
+						}
+						selectPlanDiagramTab();
+					} else if (!isJsonPlanShowingError()) {
+						showJsonPlanExecutionError(
+								"Could not build the plan diagram. Check connection settings and SQL.");
+					}
+				} finally {
+					activeExecuteWorker = null;
+					setQueryExecuting(false);
+					PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, false);
+				}
+			}
+		};
+		activeExecuteWorker = worker;
+		worker.execute();
 	}
 
 	private JLabel createSectionHeader(String title) {
@@ -816,9 +899,10 @@ public class PlanSourcePanel extends JPanel {
 		sqlBlock.setOpaque(false);
 		sqlBlock.add(planSourceFromQuerySQLLabel, BorderLayout.NORTH);
 		sqlBlock.add(sqlFieldHost, BorderLayout.CENTER);
-		JPanel execRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+		JPanel execRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
 		execRow.setOpaque(false);
 		execRow.add(planSourceFromQueryButton);
+		execRow.add(cancelQueryButton);
 		sqlBlock.add(execRow, BorderLayout.SOUTH);
 		sqlBlock.setMinimumSize(new Dimension(120, 100));
 

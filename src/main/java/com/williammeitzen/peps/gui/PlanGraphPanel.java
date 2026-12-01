@@ -371,36 +371,107 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	}
 
 	/**
+	 * Result of connecting and running EXPLAIN (and optional before/after commands)
+	 * on a worker thread. Does not touch Swing components.
+	 */
+	public static final class ServerExplainResult {
+		public final boolean cancelled;
+		public final boolean exceptionOccurred;
+		public final String error;
+		public final String planText;
+
+		private ServerExplainResult(boolean cancelled, boolean exceptionOccurred, String error, String planText) {
+			this.cancelled = cancelled;
+			this.exceptionOccurred = exceptionOccurred;
+			this.error = error;
+			this.planText = planText;
+		}
+
+		static ServerExplainResult ok(String planText) {
+			return new ServerExplainResult(false, false, null, planText);
+		}
+
+		static ServerExplainResult failed(String error) {
+			return new ServerExplainResult(false, true, error, null);
+		}
+
+		static ServerExplainResult cancelled() {
+			return new ServerExplainResult(true, true, Database.QUERY_CANCELLED_MESSAGE, null);
+		}
+	}
+
+	/**
+	 * Connect, run optional before-command, EXPLAIN, and optional after-command.
+	 * Intended for a background thread; uses {@link Database#requestQueryCancel()}.
+	 */
+	public ServerExplainResult fetchExplainFromServer(PlanSourcePanel source) {
+		if (source == null) {
+			return ServerExplainResult.failed("No plan source panel.");
+		}
+		Database.beginCancellableWork();
+		try {
+			List<Object> objPGInit = Database.pg_init(source.getPlanSourceFromQueryServerField(),
+					source.getPlanSourceFromQueryPortField(),
+					source.getPlanSourceFromQueryDatabaseField(),
+					source.getPlanSourceFromQueryUserField(),
+					source.getPlanSourceFromQueryPasswordField(),
+					source.getPlanSourceFromQueryPreCommandField());
+			boolean bolExceptionOccurred = (boolean) objPGInit.get(0);
+			String strError = (String) objPGInit.get(1);
+			if (Database.isCancelRequested() || Database.isQueryCancelledMessage(strError)) {
+				return ServerExplainResult.cancelled();
+			}
+			if (bolExceptionOccurred) {
+				return ServerExplainResult.failed(strError);
+			}
+
+			List<Object> objPGGetPlan = Database.pg_getPlan(source.getSQLQueryText());
+			bolExceptionOccurred = (boolean) objPGGetPlan.get(0);
+			strError = (String) objPGGetPlan.get(1);
+			String rawPlanFromServer = (String) objPGGetPlan.get(2);
+			if (Database.isCancelRequested() || Database.isQueryCancelledMessage(strError)) {
+				return ServerExplainResult.cancelled();
+			}
+			if (bolExceptionOccurred) {
+				return ServerExplainResult.failed(strError);
+			}
+
+			List<Object> objPGRunDML = Database.pg_dml(source.getPlanSourceFromQueryPostCommandField(), ";");
+			bolExceptionOccurred = (boolean) objPGRunDML.get(0);
+			strError = (String) objPGRunDML.get(1);
+			if (Database.isCancelRequested() || Database.isQueryCancelledMessage(strError)) {
+				return ServerExplainResult.cancelled();
+			}
+			if (bolExceptionOccurred) {
+				return ServerExplainResult.failed(strError);
+			}
+
+			return ServerExplainResult.ok(rawPlanFromServer);
+		} finally {
+			Database.endCancellableWork();
+		}
+	}
+
+	/**
 	 * Run EXPLAIN against the database and build the diagram without switching tabs.
 	 * On failure, {@link PlanSourcePanel#showJsonPlanExecutionError(String)} is used.
+	 * Prefer the async path in Plan Source (fetch on a worker, then
+	 * {@link #ensurePlanDataGenerated(PlanSourcePanel)}) so Cancel Query can run on the EDT.
 	 */
 	public boolean executeAndBuildDiagram(PlanSourcePanel source) {
 		if (source == null || idExplainPlan == null) {
 			return false;
 		}
-		planSourceOverride = source;
-		suppressDiagramBusyCursor = true;
-		try {
-			source.clearJsonPlanErrorStyle();
-			source.setPlanSourceButtonClicked(PlanSourcePanel.EXECUTE_AND_SHOW_PLAN_DIAGRAM);
-			source.setPlanTextIsDirty(true);
-			int w = Math.max(400, Math.max(1, getWidth()));
-			int h = Math.max(300, Math.max(1, getHeight()));
-			BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-			Graphics2D g2 = img.createGraphics();
-			try {
-				paintComponent(g2);
-			} finally {
-				g2.dispose();
-			}
-			if (source.isJsonPlanShowingError()) {
-				return false;
-			}
-			return hasGeneratedPlanValues();
-		} finally {
-			planSourceOverride = null;
-			suppressDiagramBusyCursor = false;
+		ServerExplainResult fetch = fetchExplainFromServer(source);
+		if (fetch.cancelled || fetch.exceptionOccurred) {
+			source.showJsonPlanExecutionError(fetch.error != null ? fetch.error : Database.QUERY_CANCELLED_MESSAGE);
+			return false;
 		}
+		source.clearJsonPlanErrorStyle();
+		source.setJsonPlanText(fetch.planText);
+		Database.updateExplainPlanText(idExplainPlan, source.getJsonPlanText());
+		source.setShowPlanGraphButton(true);
+		return ensurePlanDataGenerated(source);
 	}
 
 	private PlanSourcePanel resolvePlanSourcePanel() {
