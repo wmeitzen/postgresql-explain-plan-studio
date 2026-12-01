@@ -21,6 +21,7 @@ import java.net.URL;
 //import java.sql.SQLException;
 //import java.sql.Statement;
 import java.text.NumberFormat;
+import java.util.Locale;
 //import org.sqlite.SQLiteConfig;
 //import org.sqlite.SQLiteOpenMode;
 
@@ -475,13 +476,78 @@ public class Utils {
         	return ">999T";
         }
         strDictionary = dictionary[index];
-        if (index == 0 && cost == 1) {
-        	strDictionary = " row";
-        }
         if (index > 0 && cost < 9.9) {
         	digits = 1;
+        } else if (index == 0 && cost != 0 && Math.abs(cost) < 1) {
+			// Sub-1 EXPLAIN costs need significant figures so slider ticks (e.g. 0.015 vs 0.0225)
+			// do not collapse to the same rounded label.
+			digits = fractionDigitsForSignificantFigures(cost, 3);
         }
-        return String.format("%." + digits + "f", cost) + "" + strDictionary;
+		String body = String.format(Locale.ROOT, "%." + digits + "f", cost);
+		if (index == 0 && digits > 0) {
+			body = stripTrailingFractionalZeros(body);
+		}
+        return body + strDictionary;
+	}
+
+	/** Enough fraction digits so rounding does not collapse a non-zero value to 0. */
+	static int fractionDigitsForNonZero(double value, int minDigits, int maxDigits) {
+		int digits = Math.max(0, minDigits);
+		int max = Math.max(digits, maxDigits);
+		while (digits < max) {
+			String trial = String.format(Locale.ROOT, "%." + digits + "f", value);
+			if (Double.parseDouble(trial) != 0.0) {
+				return digits;
+			}
+			digits++;
+		}
+		return max;
+	}
+
+	/**
+	 * Fraction digits needed so {@code sigFigs} significant figures survive for a sub-unit
+	 * magnitude (e.g. 0.0225 with 3 sig figs → 4 fraction digits).
+	 */
+	static int fractionDigitsForSignificantFigures(double value, int sigFigs) {
+		double abs = Math.abs(value);
+		if (!(abs > 0) || !Double.isFinite(abs)) {
+			return Math.max(0, sigFigs);
+		}
+		int order = (int) Math.floor(Math.log10(abs));
+		return Math.min(6, Math.max(0, sigFigs - order - 1));
+	}
+
+	/**
+	 * Fraction digits so ~0.5% steps of {@code fullScale} stay visible on labels/thumb.
+	 * Used by the Cost Slider for tiny plan totals such as 0.03.
+	 */
+	static int fractionDigitsForScale(double fullScale) {
+		double abs = Math.abs(fullScale);
+		if (!(abs > 0) || !Double.isFinite(abs)) {
+			return 2;
+		}
+		double quantum = abs / 200.0;
+		int digits = 0;
+		while (digits < 6 && quantum < 0.5 * Math.pow(10, -digits)) {
+			digits++;
+		}
+		return Math.max(digits, fractionDigitsForSignificantFigures(abs, 3));
+	}
+
+	static String formatCostWithFractionDigits(double cost, int fractionDigits) {
+		int digits = Math.max(0, Math.min(6, fractionDigits));
+		String body = String.format(Locale.ROOT, "%." + digits + "f", cost);
+		if (digits > 0) {
+			body = stripTrailingFractionalZeros(body);
+		}
+		return body;
+	}
+
+	private static String stripTrailingFractionalZeros(String formatted) {
+		if (formatted == null || formatted.indexOf('.') < 0) {
+			return formatted;
+		}
+		return formatted.replaceAll("0+$", "").replaceAll("\\.$", "");
 	}
 
 	public static String roundValue(double value, int precision) {

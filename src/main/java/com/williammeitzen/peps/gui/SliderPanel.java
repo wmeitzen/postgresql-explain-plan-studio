@@ -108,6 +108,8 @@ public class SliderPanel extends JPanel implements Scrollable {
 	private int sliderType; // 1 = time slider, 2 = cost slider
 	public static int SLIDER_TYPE_TIME = 1;
 	public static int SLIDER_TYPE_COST = 2;
+	/** Fraction digits for cost tick/thumb labels when the plan total is sub-unit. */
+	private int costDisplayFractionDigits = 2;
 	private static final Color SPAN_BAR_TIME = new Color(0, 190, 0, 150);
 	private static final Color SPAN_BAR_COST = new Color(100, 116, 139, 170);
 	private static final Color SPAN_BAR_TIME_DARK = new Color(74, 222, 128, 180);
@@ -813,8 +815,11 @@ public class SliderPanel extends JPanel implements Scrollable {
 		return sign + threeDigitNumber(abs / 3600.0) + " hr";
 	}
 
-	private static String formatThreeDigitCost(double cost) {
+	private String formatThreeDigitCost(double cost) {
 		double abs = Math.abs(cost);
+		if (abs > 0 && abs < 1) {
+			return Utils.formatCostWithFractionDigits(cost, costDisplayFractionDigits);
+		}
 		String sign = cost < 0 ? "-" : "";
 		String[] units = { "", "k", "M", "B", "Tr" };
 		int index = 0;
@@ -838,7 +843,7 @@ public class SliderPanel extends JPanel implements Scrollable {
 		} else {
 			digits = 2;
 		}
-		return String.format("%." + digits + "f", magnitude);
+		return String.format(java.util.Locale.ROOT, "%." + digits + "f", magnitude);
 	}
 
 	@Override
@@ -1339,15 +1344,19 @@ public class SliderPanel extends JPanel implements Scrollable {
 		fltPlanTotalCost = costRow != null ? (Double) costRow.get("max_total_cost") : null;
 
 		if (fltPlanTotalCost != null) {
+			costDisplayFractionDigits = Utils.fractionDigitsForScale(fltPlanTotalCost);
 			costSlider.setMaximum(5000);
 			costSlider.setMajorTickSpacing(100);
 
 			dblPercent = 0.25;
-			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent), new JLabel(Utils.formattedCost(fltPlanTotalCost * dblPercent)));
+			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
+					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost * dblPercent, costDisplayFractionDigits)));
 			dblPercent = 0.50;
-			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent), new JLabel(Utils.formattedCost(fltPlanTotalCost * dblPercent)));
+			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
+					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost * dblPercent, costDisplayFractionDigits)));
 			dblPercent = 0.75;
-			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent), new JLabel(Utils.formattedCost(fltPlanTotalCost * dblPercent)));
+			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
+					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost * dblPercent, costDisplayFractionDigits)));
 
 			if (bolShowProperties == true) { System.out.println("costSlider.getMajorTickSpacing(): " + costSlider.getMajorTickSpacing()); }
 			costSlider.setPaintTicks(true);
@@ -1358,7 +1367,8 @@ public class SliderPanel extends JPanel implements Scrollable {
 			strElapsedCost = Double.toString(fltPlanTotalCost);
 			if (bolShowProperties == true) { System.out.println("strElapsedCost: " + strElapsedCost); }
 			//position.put(costSlider.getMaximum(), new JLabel(strElapsedCost));
-			position.put(costSlider.getMaximum(), new JLabel(Utils.formattedCost(fltPlanTotalCost)));
+			position.put(costSlider.getMaximum(),
+					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost, costDisplayFractionDigits)));
 			if (bolShowProperties == true) { System.out.println("dblRoundedToInt(" + fltPlanTotalCost + "): " + dblRoundedToInt(fltPlanTotalCost)); }
 			costSlider.setLabelTable(position);
 		}
