@@ -113,6 +113,15 @@ public final class ExplainTextPlanConverter {
 	private static final Pattern RELATION = Pattern.compile(
 			"^(?<type>.+?)\\s+on\\s+(?:(?:ONLY)\\s+)?(?<rel>(?:\"[^\"]+\"|[\\w.]+))(?:\\s+(?<alias>\"[^\"]+\"|[\\w]+))?\\s*$",
 			Pattern.CASE_INSENSITIVE);
+	/**
+	 * Text EXPLAIN may omit the index name: {@code Bitmap Index Scan on (cost=…)}.
+	 * Optional {@code on [index]} — dangling {@code on} must not become part of Node Type.
+	 */
+	private static final Pattern BITMAP_INDEX_SCAN = Pattern.compile(
+			"(?i)^Bitmap Index Scan(?:\\s+on(?:\\s+(?:ONLY\\s+)?(?<index>\"[^\"]+\"|[\\w.]+))?)?\\s*$");
+	/** Trailing {@code on} with no relation/index after costs were stripped. */
+	private static final Pattern DANGLING_ON = Pattern.compile(
+			"(?i)^(.+?)\\s+on\\s*$");
 	private static final Pattern USING_INDEX = Pattern.compile(
 			"^(?<type>.+?)\\s+using\\s+(?<index>\"[^\"]+\"|[\\w.]+)\\s+on\\s+(?<rel>(?:\"[^\"]+\"|[\\w.]+))(?:\\s+(?<alias>\"[^\"]+\"|[\\w]+))?\\s*$",
 			Pattern.CASE_INSENSITIVE);
@@ -589,6 +598,16 @@ public final class ExplainTextPlanConverter {
 			return node;
 		}
 
+		// Bitmap Index Scan on [index] — index goes to Index Name (FORMAT JSON), not Relation Name.
+		Matcher bitmapIndex = BITMAP_INDEX_SCAN.matcher(withoutCosts);
+		if (bitmapIndex.matches()) {
+			applyNormalizedNodeType(node, "Bitmap Index Scan");
+			if (bitmapIndex.group("index") != null) {
+				node.put("Index Name", stripQuotes(bitmapIndex.group("index")));
+			}
+			return node;
+		}
+
 		Matcher rel = RELATION.matcher(withoutCosts);
 		if (rel.matches()) {
 			applyNormalizedNodeType(node, rel.group("type"));
@@ -601,6 +620,10 @@ public final class ExplainTextPlanConverter {
 
 		// Plain node type (Hash Join, Limit, Sort, Nested Loop Left Join, …)
 		String type = withoutCosts.replaceAll("\\s+", " ").trim();
+		Matcher danglingOn = DANGLING_ON.matcher(type);
+		if (danglingOn.matches()) {
+			type = danglingOn.group(1).trim();
+		}
 		if (type.isEmpty()) {
 			throw new ExplainTextPlanConvertException("Empty node header: " + body);
 		}

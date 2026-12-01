@@ -490,13 +490,15 @@ public class PlanSourcePanel extends JPanel {
 						formPanel.setSelectedPlanName(oldPlanNameIndex, strNewPlanName);
 					}
 				}
-				objCurrentPlanTabs.setTitleAt(0, strNewPlanName + " - Plan Source"
-						+ (isAnonymizeEnabled() ? " (anonymized)" : ""));
 				FormPanel renameForm = findFormPanel();
-				int diagramIdx = renameForm == null ? -1 : renameForm.getPlanDiagramTabIndex();
-				if (diagramIdx >= 0) {
-					objCurrentPlanTabs.setTitleAt(diagramIdx, strNewPlanName + " - Plan Diagram"
-							+ (isAnonymizeEnabled() ? " (anonymized)" : ""));
+				if (renameForm != null) {
+					objCurrentPlanTabs.setTitleAt(0,
+							renameForm.getPlanSourceTabName(strNewPlanName, PlanSourcePanel.this));
+					int diagramIdx = renameForm.getPlanDiagramTabIndex();
+					if (diagramIdx >= 0) {
+						objCurrentPlanTabs.setTitleAt(diagramIdx,
+								renameForm.getPlanDiagramTabName(strNewPlanName, PlanSourcePanel.this));
+					}
 				}
 			}
 		});
@@ -1208,13 +1210,12 @@ public class PlanSourcePanel extends JPanel {
 		if (!finalName.equals(getPlanSourceFromQueryPlanNameField())) {
 			setPlanSourceFromQueryPlanNameField(finalName);
 			planSourceFromQueryPlanNameField.setText(finalName);
-			if (objCurrentPlanTabs != null && objCurrentPlanTabs.getTabCount() > 0) {
-				objCurrentPlanTabs.setTitleAt(0, finalName + " - Plan Source"
-						+ (isAnonymizeEnabled() ? " (anonymized)" : ""));
+			if (objCurrentPlanTabs != null && objCurrentPlanTabs.getTabCount() > 0 && formPanel != null) {
+				objCurrentPlanTabs.setTitleAt(0, formPanel.getPlanSourceTabName(finalName, this));
 				int diagramIdx = formPanel.getPlanDiagramTabIndex();
 				if (diagramIdx >= 0) {
-					objCurrentPlanTabs.setTitleAt(diagramIdx, finalName + " - Plan Diagram"
-							+ (isAnonymizeEnabled() ? " (anonymized)" : ""));
+					objCurrentPlanTabs.setTitleAt(diagramIdx,
+							formPanel.getPlanDiagramTabName(finalName, this));
 				}
 			}
 		}
@@ -1909,12 +1910,10 @@ public class PlanSourcePanel extends JPanel {
 		if (name == null || name.isBlank()) {
 			name = "Plan";
 		}
-		objCurrentPlanTabs.setTitleAt(0,
-				name + " - Plan Source" + (isAnonymizeEnabled() ? " (anonymized)" : ""));
+		objCurrentPlanTabs.setTitleAt(0, formPanel.getPlanSourceTabName(name, this));
 		int diagramIdx = formPanel.getPlanDiagramTabIndex();
 		if (diagramIdx >= 0) {
-			objCurrentPlanTabs.setTitleAt(diagramIdx,
-					name + " - Plan Diagram" + (isAnonymizeEnabled() ? " (anonymized)" : ""));
+			objCurrentPlanTabs.setTitleAt(diagramIdx, formPanel.getPlanDiagramTabName(name, this));
 		}
 	}
 

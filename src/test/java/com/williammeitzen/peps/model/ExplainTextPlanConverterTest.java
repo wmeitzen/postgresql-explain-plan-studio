@@ -206,6 +206,37 @@ class ExplainTextPlanConverterTest {
 	}
 
 	@Test
+	void bitmapIndexScanWithoutIndexNameDoesNotKeepDanglingOn() throws Exception {
+		String text = ""
+				+ "Bitmap Heap Scan on orderitemattribute a"
+				+ "  (cost=1286.88..105163.27 rows=57828 width=23)"
+				+ " (actual time=41.536..612.731 rows=16815 loops=1)\n"
+				+ "  Recheck Cond: ((attributeid)::text = 'display-album'::text)\n"
+				+ "  ->  Bitmap Index Scan on"
+				+ "  (cost=0.00..1272.43 rows=57828 width=0)"
+				+ " (actual time=25.033..25.033 rows=16815 loops=1)\n"
+				+ "        Index Cond: ((attributeid)::text = 'display-album'::text)\n";
+		JsonObject plan = planFromText(text);
+		assertEquals("Bitmap Heap Scan", plan.get("Node Type"));
+		JsonObject indexScan = (JsonObject) ((JsonArray) plan.get("Plans")).get(0);
+		assertEquals("Bitmap Index Scan", indexScan.get("Node Type"));
+		assertEquals(null, indexScan.get("Index Name"));
+		assertEquals("((attributeid) = 'display-album')", indexScan.get("Index Cond"));
+	}
+
+	@Test
+	void bitmapIndexScanWithIndexNameSetsIndexName() throws Exception {
+		String text = ""
+				+ "Bitmap Index Scan on id_orderitem_productid"
+				+ "  (cost=0.00..307.27 rows=14769 width=0)"
+				+ " (actual time=1.431..1.431 rows=1114 loops=1)\n"
+				+ "  Index Cond: ((productid)::text = 'ModernBook'::text)\n";
+		JsonObject plan = planFromText(text);
+		assertEquals("Bitmap Index Scan", plan.get("Node Type"));
+		assertEquals("id_orderitem_productid", plan.get("Index Name"));
+	}
+
+	@Test
 	void parsesPlanningAndJitTrailersOntoWrapper() throws Exception {
 		String text = ""
 				+ "Seq Scan on t (cost=0.00..1.00 rows=1 width=4)\n"
@@ -333,10 +364,14 @@ class ExplainTextPlanConverterTest {
 				((JsonObject) textChildren.get(0)).get("Relation Name"));
 	}
 
-	private static JsonObject planFromFixture(String resource) throws Exception {
-		String json = ExplainTextPlanConverter.convertTextToJsonArrayString(loadFixture(resource));
+	private static JsonObject planFromText(String text) throws Exception {
+		String json = ExplainTextPlanConverter.convertTextToJsonArrayString(text);
 		JsonArray array = (JsonArray) Jsoner.deserialize(json);
 		return (JsonObject) ((JsonObject) array.get(0)).get("Plan");
+	}
+
+	private static JsonObject planFromFixture(String resource) throws Exception {
+		return planFromText(loadFixture(resource));
 	}
 
 	private static String loadFixture(String resource) throws IOException {

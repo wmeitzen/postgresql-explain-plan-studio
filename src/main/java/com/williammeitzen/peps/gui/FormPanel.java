@@ -3547,15 +3547,26 @@ public class FormPanel extends JPanel {
 		}
 	}
 	
+	/**
+	 * Cap long plan names in document tab titles: at most 50 characters, otherwise
+	 * first 47 + ellipsis + last 3.
+	 */
+	static String abbreviatePlanNameForTab(String planName) {
+		if (planName == null || planName.length() <= 50) {
+			return planName;
+		}
+		return planName.substring(0, 47) + "\u2026" + planName.substring(planName.length() - 3);
+	}
+
 	/** Plan name only when exactly one plan is selected; null/blank → plain "Plan Source". */
-	private String getPlanSourceTabName(String planName) {
+	String getPlanSourceTabName(String planName) {
 		if (planName == null || planName.isBlank()) {
 			return "Plan Source";
 		}
-		return planName + " - Plan Source";
+		return abbreviatePlanNameForTab(planName) + " - Plan Source";
 	}
 
-	private String getPlanSourceTabName(String planName, PlanSourcePanel source) {
+	String getPlanSourceTabName(String planName, PlanSourcePanel source) {
 		String base = getPlanSourceTabName(planName);
 		return source != null && source.isAnonymizeEnabled() ? base + " (anonymized)" : base;
 	}
@@ -3565,14 +3576,14 @@ public class FormPanel extends JPanel {
 	}
 	
 	/** Plan name only when exactly one plan is selected; null/blank → plain "Plan Diagram". */
-	private String getPlanDiagramTabName(String planName) {
+	String getPlanDiagramTabName(String planName) {
 		if (planName == null || planName.isBlank()) {
 			return "Plan Diagram";
 		}
-		return planName + " - Plan Diagram";
+		return abbreviatePlanNameForTab(planName) + " - Plan Diagram";
 	}
 
-	private String getPlanDiagramTabName(String planName, PlanSourcePanel source) {
+	String getPlanDiagramTabName(String planName, PlanSourcePanel source) {
 		String base = getPlanDiagramTabName(planName);
 		return source != null && source.isAnonymizeEnabled() ? base + " (anonymized)" : base;
 	}
