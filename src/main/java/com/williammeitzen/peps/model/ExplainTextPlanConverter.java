@@ -133,6 +133,9 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Planning(?:\\s+Time)?:\\s*([\\d.]+)\\s*ms\\s*$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern EXECUTION_TIME = Pattern.compile(
 			"^\\s*Execution(?:\\s+Time)?:\\s*([\\d.]+)\\s*ms\\s*$", Pattern.CASE_INSENSITIVE);
+	/** Pre-9.4 ANALYZE trailer; same duration as Execution Time. */
+	private static final Pattern TOTAL_RUNTIME = Pattern.compile(
+			"^\\s*Total\\s+runtime:\\s*([\\d.]+)\\s*ms\\s*$", Pattern.CASE_INSENSITIVE);
 	/** Trailer section headers after the operator tree (FORMAT TEXT). */
 	private static final Pattern PLANNING_SECTION = Pattern.compile(
 			"^\\s*Planning:\\s*$", Pattern.CASE_INSENSITIVE);
@@ -291,6 +294,15 @@ public final class ExplainTextPlanConverter {
 			Matcher execTime = EXECUTION_TIME.matcher(raw);
 			if (execTime.matches()) {
 				executionTime = Double.valueOf(execTime.group(1));
+				trailer = TrailerSection.NONE;
+				continue;
+			}
+			Matcher totalRuntime = TOTAL_RUNTIME.matcher(raw);
+			if (totalRuntime.matches()) {
+				// Prefer modern "Execution Time" when both appear; otherwise map to it.
+				if (executionTime == null) {
+					executionTime = Double.valueOf(totalRuntime.group(1));
+				}
 				trailer = TrailerSection.NONE;
 				continue;
 			}

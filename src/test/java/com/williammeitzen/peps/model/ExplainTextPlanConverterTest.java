@@ -237,6 +237,32 @@ class ExplainTextPlanConverterTest {
 	}
 
 	@Test
+	void totalRuntimeMapsToExecutionTimeWhenExecutionTimeAbsent() throws Exception {
+		String text = ""
+				+ "Seq Scan on t (cost=0.00..1.00 rows=1 width=4)"
+				+ " (actual time=0.010..0.020 rows=1 loops=1)\n"
+				+ "Total runtime: 842.134 ms\n"
+				+ "(17 rows)\n";
+		String json = ExplainTextPlanConverter.convertTextToJsonArrayString(text);
+		JsonArray array = (JsonArray) Jsoner.deserialize(json);
+		JsonObject wrapper = (JsonObject) array.get(0);
+		assertEquals(842.134d, ((Number) wrapper.get("Execution Time")).doubleValue(), 0.0001);
+		assertEquals(null, wrapper.get("Total Runtime"));
+	}
+
+	@Test
+	void executionTimePreferredOverTotalRuntime() throws Exception {
+		String text = ""
+				+ "Seq Scan on t (cost=0.00..1.00 rows=1 width=4)\n"
+				+ "Execution Time: 1.500 ms\n"
+				+ "Total runtime: 842.134 ms\n";
+		String json = ExplainTextPlanConverter.convertTextToJsonArrayString(text);
+		JsonArray array = (JsonArray) Jsoner.deserialize(json);
+		JsonObject wrapper = (JsonObject) array.get(0);
+		assertEquals(1.500d, ((Number) wrapper.get("Execution Time")).doubleValue(), 0.0001);
+	}
+
+	@Test
 	void parsesPlanningAndJitTrailersOntoWrapper() throws Exception {
 		String text = ""
 				+ "Seq Scan on t (cost=0.00..1.00 rows=1 width=4)\n"
