@@ -42,7 +42,6 @@ import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JRadioButton;
@@ -195,6 +194,10 @@ public class PlanSourcePanel extends JPanel {
 	private Border jsonPlanDefaultBorder;
 	private Timer jsonErrorPulseTimer;
 	private boolean jsonPlanShowingError = false;
+	private Border userFieldDefaultBorder;
+	private Border passwordFieldDefaultBorder;
+	private Timer authCredentialPulseTimer;
+	private boolean authCredentialShowingError = false;
 
 	private static final Pattern JDBC_URL_PATTERN = Pattern.compile(
 			"(?i)^jdbc:postgresql://([^:/]+)(?::(\\d+))?/([^?]*)");
@@ -283,10 +286,28 @@ public class PlanSourcePanel extends JPanel {
 
 		planSourceFromQueryUserLabel = new JLabel("Username:");
 		planSourceFromQueryUserField = new JTextField(18);
+		userFieldDefaultBorder = planSourceFromQueryUserField.getBorder();
 
 		planSourceFromQueryPasswordLabel = new JLabel("Password:");
 		planSourceFromQueryPasswordField = new JPasswordField(18);
+		passwordFieldDefaultBorder = planSourceFromQueryPasswordField.getBorder();
 		planSourceFromQueryRememberPasswordCheckbox = new JCheckBox("Save password");
+
+		DocumentListener clearAuthCredentialErrorListener = new DocumentListener() {
+			public void insertUpdate(DocumentEvent e) {
+				clearAuthCredentialErrorStyle();
+			}
+
+			public void removeUpdate(DocumentEvent e) {
+				clearAuthCredentialErrorStyle();
+			}
+
+			public void changedUpdate(DocumentEvent e) {
+				clearAuthCredentialErrorStyle();
+			}
+		};
+		planSourceFromQueryUserField.getDocument().addDocumentListener(clearAuthCredentialErrorListener);
+		planSourceFromQueryPasswordField.getDocument().addDocumentListener(clearAuthCredentialErrorListener);
 
 		anonymizeCheckbox = new JCheckBox("Anonymize");
 		anonymizeAliasesCheckbox = new JCheckBox("Anonymize aliases");
@@ -605,23 +626,10 @@ public class PlanSourcePanel extends JPanel {
 			return;
 		}
 
-		// prompt for password unless Trust / empty password is selected
+		// Password mode with a blank password: pulse Username/Password (no dialog).
 		if (!isTrustAuthentication() && getPlanSourceFromQueryPasswordField().equals("")) {
-
-			JPasswordField objPasswordField = new JPasswordField();
-			int okCxl = JOptionPane.showConfirmDialog(null, objPasswordField,
-					"Enter Password for '" + getPlanSourceFromQueryUserField() + "'",
-					JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-
-			if (okCxl == JOptionPane.OK_OPTION) {
-				String strPassword = new String(objPasswordField.getPassword());
-				if (bolShowProperties == true) {
-					System.out.println("strPassword: " + strPassword);
-				}
-				setPlanSourceFromQueryPasswordField(strPassword);
-			} else if (okCxl == JOptionPane.CANCEL_OPTION) {
-				return;
-			}
+			pulseAuthCredentialErrorBordersOnce();
+			return;
 		}
 
 		// Execute fetches JSON; do not require an existing plan diagram payload.
@@ -1077,6 +1085,7 @@ public class PlanSourcePanel extends JPanel {
 		if (trust) {
 			planSourceFromQueryPasswordField.setText("");
 			planSourceFromQueryRememberPasswordCheckbox.setSelected(false);
+			clearAuthCredentialErrorStyle();
 		}
 	}
 
@@ -1578,23 +1587,85 @@ public class PlanSourcePanel extends JPanel {
 		if (jsonErrorPulseTimer != null) {
 			jsonErrorPulseTimer.stop();
 		}
+		jsonErrorPulseTimer = startErrorBorderPulse(new JComponent[] { jsonPlanTextAreaScrollPane }, () -> {
+			jsonErrorPulseTimer = null;
+			jsonPlanTextAreaScrollPane.setBorder(BorderFactory.createLineBorder(JSON_ERROR_BORDER, 2));
+		});
+	}
+
+	/**
+	 * Same pulse style as the plan field, applied to Username and Password when Execute
+	 * is pressed without a password (Password authentication).
+	 */
+	private void pulseAuthCredentialErrorBordersOnce() {
+		if (planSourceFromQueryUserField == null || planSourceFromQueryPasswordField == null) {
+			return;
+		}
+		if (userFieldDefaultBorder == null) {
+			userFieldDefaultBorder = planSourceFromQueryUserField.getBorder();
+		}
+		if (passwordFieldDefaultBorder == null) {
+			passwordFieldDefaultBorder = planSourceFromQueryPasswordField.getBorder();
+		}
+		authCredentialShowingError = true;
+		if (authCredentialPulseTimer != null) {
+			authCredentialPulseTimer.stop();
+		}
+		authCredentialPulseTimer = startErrorBorderPulse(
+				new JComponent[] { planSourceFromQueryUserField, planSourceFromQueryPasswordField },
+				() -> {
+					authCredentialPulseTimer = null;
+					Border settled = BorderFactory.createLineBorder(JSON_ERROR_BORDER, 2);
+					planSourceFromQueryUserField.setBorder(settled);
+					planSourceFromQueryPasswordField.setBorder(settled);
+				});
+		SwingUtilities.invokeLater(() -> planSourceFromQueryUserField.requestFocusInWindow());
+	}
+
+	private void clearAuthCredentialErrorStyle() {
+		if (!authCredentialShowingError
+				&& (authCredentialPulseTimer == null || !authCredentialPulseTimer.isRunning())) {
+			return;
+		}
+		authCredentialShowingError = false;
+		if (authCredentialPulseTimer != null) {
+			authCredentialPulseTimer.stop();
+			authCredentialPulseTimer = null;
+		}
+		if (planSourceFromQueryUserField != null && userFieldDefaultBorder != null) {
+			planSourceFromQueryUserField.setBorder(userFieldDefaultBorder);
+		}
+		if (planSourceFromQueryPasswordField != null && passwordFieldDefaultBorder != null) {
+			planSourceFromQueryPasswordField.setBorder(passwordFieldDefaultBorder);
+		}
+	}
+
+	/** Peak-then-settle red border pulse shared by plan field and auth fields. */
+	private Timer startErrorBorderPulse(JComponent[] targets, Runnable onFinished) {
 		final int steps = 10;
 		final int[] step = { 0 };
-		jsonErrorPulseTimer = new Timer(35, e -> {
+		Timer timer = new Timer(35, e -> {
 			step[0]++;
 			float t = step[0] / (float) steps;
 			float intensity = t <= 0.35f ? (t / 0.35f) : Math.max(0f, 1f - ((t - 0.35f) / 0.65f));
 			int thickness = 2 + Math.round(3f * intensity);
 			Color color = blendColors(JSON_ERROR_BORDER, JSON_ERROR_BORDER_PEAK, intensity);
-			jsonPlanTextAreaScrollPane.setBorder(BorderFactory.createLineBorder(color, thickness));
+			Border border = BorderFactory.createLineBorder(color, thickness);
+			for (JComponent target : targets) {
+				if (target != null) {
+					target.setBorder(border);
+				}
+			}
 			if (step[0] >= steps) {
 				((Timer) e.getSource()).stop();
-				jsonErrorPulseTimer = null;
-				jsonPlanTextAreaScrollPane.setBorder(BorderFactory.createLineBorder(JSON_ERROR_BORDER, 2));
+				if (onFinished != null) {
+					onFinished.run();
+				}
 			}
 		});
-		jsonErrorPulseTimer.setInitialDelay(0);
-		jsonErrorPulseTimer.start();
+		timer.setInitialDelay(0);
+		timer.start();
+		return timer;
 	}
 
 	private static Color blendColors(Color a, Color b, float bWeight) {
