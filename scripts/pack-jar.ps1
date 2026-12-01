@@ -4,7 +4,8 @@
   Build the shaded PEPS jar on Windows and zip it as a portable deliverable.
 
 .DESCRIPTION
-  Portable JAR for any OS with JDK/JRE 17+: shaded jar + packaging/mac/peps.sh helper.
+  Portable JAR for any OS with JDK/JRE 17+: shaded jar plus launch helpers
+  (peps-linux.sh, peps-mac.sh, peps-win.bat, and legacy peps.sh).
   No Mac host, no Intel/Apple/universal native build, no jpackage .app.
 
   Output: target/PostgreSQLExplainPlanStudio-<version>-jar.zip
@@ -49,9 +50,14 @@ if (-not (Test-Path -LiteralPath $jarPath)) {
 }
 
 $macDir = Join-Path $RepoRoot 'packaging\mac'
-$launcher = Join-Path $macDir 'peps.sh'
+$linuxDir = Join-Path $RepoRoot 'packaging\linux'
+$windowsDir = Join-Path $RepoRoot 'packaging\windows'
+$legacyLauncher = Join-Path $macDir 'peps.sh'
+$macLauncher = Join-Path $macDir 'peps-mac.sh'
+$linuxLauncher = Join-Path $linuxDir 'peps-linux.sh'
+$winLauncher = Join-Path $windowsDir 'peps-win.bat'
 $macReadme = Join-Path $macDir 'README.txt'
-foreach ($required in @($launcher, $macReadme)) {
+foreach ($required in @($legacyLauncher, $macLauncher, $linuxLauncher, $winLauncher, $macReadme)) {
 	if (-not (Test-Path -LiteralPath $required)) {
 		throw "Missing packaging file: $required"
 	}
@@ -67,7 +73,10 @@ if (Test-Path -LiteralPath $stage) {
 }
 New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item -LiteralPath $jarPath -Destination (Join-Path $stage $jarName)
-Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'peps.sh')
+Copy-Item -LiteralPath $legacyLauncher -Destination (Join-Path $stage 'peps.sh')
+Copy-Item -LiteralPath $macLauncher -Destination (Join-Path $stage 'peps-mac.sh')
+Copy-Item -LiteralPath $linuxLauncher -Destination (Join-Path $stage 'peps-linux.sh')
+Copy-Item -LiteralPath $winLauncher -Destination (Join-Path $stage 'peps-win.bat')
 Copy-Item -LiteralPath $macReadme -Destination (Join-Path $stage 'README.txt')
 
 # Zip entries should use LF and executable bit is lost on Windows; README notes chmod +x.
@@ -78,4 +87,4 @@ Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -Force
 
 Write-Status "Wrote $zipPath"
 Write-Host "Any OS: unzip, install JDK 17+, then java -jar postgresql-explain-plan-studio-$version.jar"
-Write-Host "macOS/Unix helper: chmod +x peps.sh && ./peps.sh"
+Write-Host "Helpers: peps-win.bat | chmod +x peps-linux.sh && ./peps-linux.sh | chmod +x peps-mac.sh && ./peps-mac.sh"

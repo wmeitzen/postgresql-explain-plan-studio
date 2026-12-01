@@ -122,7 +122,8 @@ Unzip `target/PostgreSQLExplainPlanStudio-<version>-jar.zip`, then:
 java -jar postgresql-explain-plan-studio-<version>.jar
 ```
 
-On macOS/Unix you can also `chmod +x peps.sh && ./peps.sh`.
+Helpers in the zip: `peps-win.bat`, `chmod +x peps-linux.sh && ./peps-linux.sh`,
+`chmod +x peps-mac.sh && ./peps-mac.sh` (legacy `peps.sh` still works on Unix/macOS).
 
 ### macOS -- `.app` / `.dmg` (bundled JRE)
 

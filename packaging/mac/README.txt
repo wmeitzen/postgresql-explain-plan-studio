@@ -5,14 +5,16 @@ PostgreSQL Explain Plan Studio -- portable JAR + macOS app packaging
    Built on Windows: .\scripts\pack-jar.ps1
    → target/PostgreSQLExplainPlanStudio-<ver>-jar.zip
 
-   Contents: shaded postgresql-explain-plan-studio-<ver>.jar + peps.sh + this README.
+   Contents: shaded postgresql-explain-plan-studio-<ver>.jar, launch helpers, and this README.
 
    Launch (any OS):
      java -jar postgresql-explain-plan-studio-<ver>.jar
 
-   On macOS / Unix you can also use the helper script:
-     chmod +x peps.sh
-     ./peps.sh
+   Helpers (same folder as the jar):
+     Windows:  peps-win.bat
+     Linux:    chmod +x peps-linux.sh && ./peps-linux.sh
+     macOS:    chmod +x peps-mac.sh && ./peps-mac.sh
+     (legacy)  chmod +x peps.sh && ./peps.sh   # Unix/macOS; also works on Linux
 
    Catalina 10.15: current Temurin 17 builds break the GUI (JavaRuntimeSupport).
    Install Temurin 17.0.8 Intel instead:

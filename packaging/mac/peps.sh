@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Optional Unix/macOS helper for the portable JAR zip (same folder as the shaded jar).
-# Works on Intel and Apple Silicon Macs and other Unix hosts — needs JDK/JRE 17+ on PATH.
+# Legacy Unix helper for the portable JAR zip (same folder as the shaded jar).
+# Works on macOS (Intel/Apple Silicon) and Linux — needs JDK/JRE 17+ on PATH.
+# Prefer platform-named helpers when present: peps-mac.sh / peps-linux.sh / peps-win.bat.
 # On any OS you can also run: java -jar postgresql-explain-plan-studio-*.jar
 set -euo pipefail
 

@@ -95,7 +95,7 @@ To install the portable <code>jar.zip</code>:
 </li>
 <li>Unzip the <code>jar.zip</code> file</li>
 <li>Open a terminal and navigate to the unzipped directory</li>
-<li><code>chmod +x peps.sh</code> then <code>./peps.sh</code> (or <code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code>)</li>
+<li><code>chmod +x peps-mac.sh</code> then <code>./peps-mac.sh</code> (or <code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code>)</li>
 </ul>
 </li>
 <li><strong>Other macOS</strong>
@@ -103,7 +103,7 @@ To install the portable <code>jar.zip</code>:
 <li>Install <a href="https://adoptium.net/temurin/releases/?version=17">Java 17 or later</a> (Intel or Apple Silicon)</li>
 <li>Unzip the <code>jar.zip</code> file</li>
 <li>Open a terminal and navigate to the unzipped directory</li>
-<li><code>chmod +x peps.sh</code> then <code>./peps.sh</code> (or <code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code>)</li>
+<li><code>chmod +x peps-mac.sh</code> then <code>./peps-mac.sh</code> (or <code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code>)</li>
 </ul>
 </li>
 <li><strong>Windows</strong>
@@ -111,7 +111,7 @@ To install the portable <code>jar.zip</code>:
 <li>Install <a href="https://adoptium.net/temurin/releases/?version=17">Java 17 or later</a></li>
 <li>Unzip the <code>jar.zip</code> file</li>
 <li>Open Command Prompt or PowerShell and navigate to the unzipped directory</li>
-<li><code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code></li>
+<li><code>peps-win.bat</code> (or <code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code>)</li>
 </ul>
 </li>
 <li><strong>Linux</strong>
@@ -119,7 +119,7 @@ To install the portable <code>jar.zip</code>:
 <li>Install <a href="https://adoptium.net/temurin/releases/?version=17">Java 17 or later</a></li>
 <li>Unzip the <code>jar.zip</code> file</li>
 <li>Open a terminal and navigate to the unzipped directory</li>
-<li><code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code> (or <code>chmod +x peps.sh</code> then <code>./peps.sh</code>)</li>
+<li><code>chmod +x peps-linux.sh</code> then <code>./peps-linux.sh</code> (or <code>java -jar postgresql-explain-plan-studio-1.1.0.jar</code>)</li>
 </ul>
 </li>
 </ul>
