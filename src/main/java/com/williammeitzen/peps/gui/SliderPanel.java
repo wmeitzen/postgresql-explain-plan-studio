@@ -234,10 +234,29 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (bolShowProperties == true) { System.out.println("bolEnableTimeDifference: " + bolEnableTimeDifference); }
 		timeSliderRB.setEnabled(bolEnableExclusiveTime || bolEnableTimeDifference);
 
-		int sliderType = planGraphPanel != null ? planGraphPanel.getSliderType() : SliderPanel.SLIDER_TYPE_COST;
-		if (sliderType == SliderPanel.SLIDER_TYPE_TIME && timeSliderRB.isEnabled() == true) {
+		boolean timeEnabled = timeSliderRB.isEnabled();
+		boolean costEnabled = costSliderRB.isEnabled();
+		int preferredType = planGraphPanel != null
+				? PlanGraphPanel.getPreferredSliderType()
+				: SliderPanel.SLIDER_TYPE_COST;
+		int sliderType;
+		if (preferredType == SliderPanel.SLIDER_TYPE_TIME && timeEnabled) {
+			sliderType = SliderPanel.SLIDER_TYPE_TIME;
+		} else if (preferredType == SliderPanel.SLIDER_TYPE_COST && costEnabled) {
+			sliderType = SliderPanel.SLIDER_TYPE_COST;
+		} else if (timeEnabled) {
+			sliderType = SliderPanel.SLIDER_TYPE_TIME;
+		} else if (costEnabled) {
+			sliderType = SliderPanel.SLIDER_TYPE_COST;
+		} else {
+			sliderType = preferredType;
+		}
+		if (planGraphPanel != null && planGraphPanel.getSliderType() != sliderType) {
+			planGraphPanel.applySliderTypeForPlan(sliderType);
+		}
+		if (sliderType == SliderPanel.SLIDER_TYPE_TIME && timeEnabled) {
 			timeSliderRB.setSelected(true);
-		} else if (sliderType == SliderPanel.SLIDER_TYPE_COST && costSliderRB.isEnabled() == true) {
+		} else if (sliderType == SliderPanel.SLIDER_TYPE_COST && costEnabled) {
 			costSliderRB.setSelected(true);
 		} else if (sliderType != SliderPanel.SLIDER_TYPE_TIME && sliderType != SliderPanel.SLIDER_TYPE_COST) {
 			System.out.println("Error in SliderPanel.createComponents(): Unknown slider type");

@@ -227,8 +227,8 @@ public class PlanDiagramToolbar extends JPanel {
 			percentageByCombo.addItem(value);
 		}
 		percentageByCombo.setRenderer(new EnumComboRenderer<>());
-		percentageByCombo.setSelectedItem(PercentageBy.COST);
-		percentageByCombo.putClientProperty("lastEnabledSelection", PercentageBy.COST);
+		percentageByCombo.setSelectedItem(PercentageBy.EXCLUSIVE_TIME);
+		percentageByCombo.putClientProperty("lastEnabledSelection", PercentageBy.EXCLUSIVE_TIME);
 		percentageByCombo.setPrototypeDisplayValue(PercentageBy.TIME_DIFFERENCE);
 		percentageByCombo.addActionListener(e -> {
 			if (suppressComboEvents) {
@@ -513,7 +513,12 @@ public class PlanDiagramToolbar extends JPanel {
 				}
 			}
 			if (restore == null) {
-				for (PercentageBy value : PercentageBy.values()) {
+				PercentageBy[] fallbackOrder = {
+						PercentageBy.EXCLUSIVE_TIME,
+						PercentageBy.COST,
+						PercentageBy.TIME_DIFFERENCE
+				};
+				for (PercentageBy value : fallbackOrder) {
 					if (Boolean.TRUE.equals(percentageByEnabled.get(value))) {
 						restore = value;
 						break;

@@ -700,6 +700,12 @@ public final class Database {
 		ensureConfigColumn("warning_ratio_metric",
 				"varchar(16) not null default '" + OperatorWarnings.METRIC_ROWS + "'");
 		ensureConfigColumn("diagram_zoom_percent", "int not null default 100");
+		ensureConfigColumn("diagram_percentage_by", "varchar(32) not null default 'EXCLUSIVE_TIME'");
+		ensureConfigColumn("diagram_line_thickness_by",
+				"varchar(64) not null default 'ACTUAL_DATA_MASS'");
+		ensureConfigColumn("diagram_slider_type", "int not null default 2");
+		ensureConfigColumn("expand_all_properties", "int not null default 0");
+		ensureConfigColumn("show_calculated_properties", "int not null default 1");
 
 		// 4.09: factory color scheme is Dark (was Default). Migrate only the old factory value.
 		if (dblDBConfigVersion > 0.0 && dblDBConfigVersion < 4.09) {
@@ -2128,6 +2134,108 @@ south_1_fontmetrics_width = null;
 			ps.executeUpdate();
 		} catch (SQLException ex) {
 			System.out.println("function Database.saveDiagramZoomPercent()");
+			ex.printStackTrace();
+		}
+	}
+
+	/** Percentage By mode (COST / EXCLUSIVE_TIME / TIME_DIFFERENCE); default Operator Time. */
+	public static String loadDiagramPercentageBy() {
+		return loadConfigString("diagram_percentage_by", "EXCLUSIVE_TIME");
+	}
+
+	public static void saveDiagramPercentageBy(String percentageBy) {
+		if (objConnection == null || percentageBy == null || percentageBy.isBlank()) {
+			return;
+		}
+		String sql = "update config set diagram_percentage_by = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setString(1, percentageBy.trim());
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveDiagramPercentageBy()");
+			ex.printStackTrace();
+		}
+	}
+
+	/** Line Thickness By enum name; default ACTUAL_DATA_MASS. */
+	public static String loadDiagramLineThicknessBy() {
+		return loadConfigString("diagram_line_thickness_by", "ACTUAL_DATA_MASS");
+	}
+
+	public static void saveDiagramLineThicknessBy(String lineThicknessBy) {
+		if (objConnection == null || lineThicknessBy == null || lineThicknessBy.isBlank()) {
+			return;
+		}
+		String sql = "update config set diagram_line_thickness_by = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setString(1, lineThicknessBy.trim());
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveDiagramLineThicknessBy()");
+			ex.printStackTrace();
+		}
+	}
+
+	/**
+	 * Cost vs Time Difference slider mode: 1 = TIME, 2 = COST (see SliderPanel).
+	 */
+	public static int loadDiagramSliderType() {
+		int type = (int) Math.round(loadConfigDouble("diagram_slider_type", 2.0));
+		if (type != 1 && type != 2) {
+			return 2;
+		}
+		return type;
+	}
+
+	public static void saveDiagramSliderType(int sliderType) {
+		if (objConnection == null) {
+			return;
+		}
+		int type = (sliderType == 1) ? 1 : 2;
+		String sql = "update config set diagram_slider_type = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setInt(1, type);
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveDiagramSliderType()");
+			ex.printStackTrace();
+		}
+	}
+
+	/** Expand all properties checkbox; default off. */
+	public static boolean loadExpandAllProperties() {
+		return loadConfigDouble("expand_all_properties", 0.0) != 0.0;
+	}
+
+	public static void saveExpandAllProperties(boolean expandAll) {
+		if (objConnection == null) {
+			return;
+		}
+		String sql = "update config set expand_all_properties = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setInt(1, expandAll ? 1 : 0);
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveExpandAllProperties()");
+			ex.printStackTrace();
+		}
+	}
+
+	/** Calculated properties checkbox; default on. */
+	public static boolean loadShowCalculatedProperties() {
+		return loadConfigDouble("show_calculated_properties", 1.0) != 0.0;
+	}
+
+	public static void saveShowCalculatedProperties(boolean showCalculated) {
+		if (objConnection == null) {
+			return;
+		}
+		String sql = "update config set show_calculated_properties = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setInt(1, showCalculated ? 1 : 0);
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveShowCalculatedProperties()");
 			ex.printStackTrace();
 		}
 	}

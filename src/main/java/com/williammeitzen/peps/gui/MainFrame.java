@@ -96,6 +96,8 @@ public class MainFrame extends JFrame {
 		if (bolShowProperties == true) { System.out.println("MainFrame(): Database.init()"); }
 		Database.init();
 		PlanGraphPanel.loadPreferredZoomFromConfig();
+		PlanGraphPanel.loadPreferredDiagramOptionsFromConfig();
+		OperatorDetailsPanel.loadPreferencesFromConfig();
 		UiTheme.apply(UiTheme.loadSavedScheme());
 		installApplicationIcons();
 

@@ -87,12 +87,20 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	/** Session + config preference shared across all plan diagrams. */
 	private static int preferredZoomPercentage = 100;
 	private static boolean suppressZoomPreferenceSave = false;
+	/** Shared Percentage By preference (default Operator Time / EXCLUSIVE_TIME). */
+	private static PercentageBy preferredPercentageBy = PercentageBy.EXCLUSIVE_TIME;
+	/** Shared Line Thickness By preference. */
+	private static LineThicknesses preferredLineThicknessBy = LineThicknesses.ACTUAL_DATA_MASS;
+	/** Shared Cost vs Time Difference slider preference (1=TIME, 2=COST). */
+	private static int preferredSliderType = SliderPanel.SLIDER_TYPE_COST;
+	/** Skip config writes while applying auto-fallback for a given plan. */
+	private static boolean suppressDiagramOptionSave = false;
 	private int intZoomPercentage = preferredZoomPercentage;
-	private PercentageBy percentageBy = PercentageBy.COST; // update MainFrame.java.JMenu percentageByItem, *.setSelected(true)
-	private LineThicknesses enmLineThicknessBy = LineThicknesses.ACTUAL_DATA_MASS; // update MainFrame.java.JMenu lineThicknessByItem, *.setSelected(true)
+	private PercentageBy percentageBy = preferredPercentageBy;
+	private LineThicknesses enmLineThicknessBy = preferredLineThicknessBy;
 	private Double dblPlanTimeSliderMs = 0d;
 	private Double dblPlanCostSlider = 0d;
-	private int sliderType = SliderPanel.SLIDER_TYPE_COST; // SLIDER_TYPE_TIME -or- SLIDER_TYPE_COST
+	private int sliderType = preferredSliderType; // SLIDER_TYPE_TIME -or- SLIDER_TYPE_COST
 	
 	private int maxUnitIncrement = 50;
 	private Map<Integer, List<Shape>> propertyVsShapesMap = new HashMap<>();
@@ -231,6 +239,9 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		boolean bolShowProperties = false;
 		this.objCurrentPlanTabs = objCurrentPlanTabs;
 		this.intZoomPercentage = preferredZoomPercentage;
+		this.percentageBy = preferredPercentageBy;
+		this.enmLineThicknessBy = preferredLineThicknessBy;
+		this.sliderType = preferredSliderType;
 		this.addMouseListener(this);
 		this.addMouseMotionListener(this);
 		// Empty string enables ToolTipManager without a panel-wide default tip.
@@ -244,8 +255,52 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		preferredZoomPercentage = Database.loadDiagramZoomPercent();
 	}
 
+	/**
+	 * Load Percentage By, Line Thickness By, and slider mode from config
+	 * (call once after {@link Database#init()}).
+	 */
+	public static void loadPreferredDiagramOptionsFromConfig() {
+		preferredPercentageBy = parsePercentageBy(Database.loadDiagramPercentageBy());
+		preferredLineThicknessBy = parseLineThicknessBy(Database.loadDiagramLineThicknessBy());
+		preferredSliderType = Database.loadDiagramSliderType();
+	}
+
+	private static PercentageBy parsePercentageBy(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return PercentageBy.EXCLUSIVE_TIME;
+		}
+		try {
+			return PercentageBy.valueOf(raw.trim());
+		} catch (IllegalArgumentException ex) {
+			return PercentageBy.EXCLUSIVE_TIME;
+		}
+	}
+
+	private static LineThicknesses parseLineThicknessBy(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return LineThicknesses.ACTUAL_DATA_MASS;
+		}
+		try {
+			return LineThicknesses.valueOf(raw.trim());
+		} catch (IllegalArgumentException ex) {
+			return LineThicknesses.ACTUAL_DATA_MASS;
+		}
+	}
+
 	public static int getPreferredZoomPercentage() {
 		return preferredZoomPercentage;
+	}
+
+	public static PercentageBy getPreferredPercentageBy() {
+		return preferredPercentageBy;
+	}
+
+	public static LineThicknesses getPreferredLineThicknessBy() {
+		return preferredLineThicknessBy;
+	}
+
+	public static int getPreferredSliderType() {
+		return preferredSliderType;
 	}
 
 	/**
@@ -293,11 +348,8 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 				&& (intOldIDExplainPlan == null || !intOldIDExplainPlan.equals(idExplainPlan)
 						|| needsDiagramToolbarRefresh)) {
 			if (bolShowProperties == true) { System.out.println("enableLineThicknessByAndPercentageByButtons()"); }
-			// Plan switch: prefer first enabled thickness. Same-plan rebuild (e.g. Execute
-			// ANALYZE after estimate-only): refresh enablement but keep selection if still valid.
-			boolean preferFirstEnabled = intOldIDExplainPlan == null
-					|| !intOldIDExplainPlan.equals(idExplainPlan);
-			enableLineThicknessByAndPercentageByButtons(idExplainPlan, preferFirstEnabled);
+			// Refresh enablement; keep persisted Percentage By / Line Thickness when still valid.
+			enableLineThicknessByAndPercentageByButtons(idExplainPlan);
 			intOldIDExplainPlan = idExplainPlan;
 			needsDiagramToolbarRefresh = false;
 		}
@@ -1788,7 +1840,7 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
 		if (sliderPanel != null) {
 			sliderPanel.setPlanTotalTimeMs(idExplainPlan);
-			setSliderType(sliderPanel.SLIDER_TYPE_TIME);  // SLIDER_TYPE_TIME or SLIDER_TYPE_COST
+			applySliderTypeForPlan(sliderPanel.SLIDER_TYPE_TIME);  // SLIDER_TYPE_TIME or SLIDER_TYPE_COST
 			sliderPanel.refreshComponents();
 		}
 	}
@@ -1801,7 +1853,7 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
 		if (sliderPanel != null) {
 			sliderPanel.setPlanTotalCost(idExplainPlan);
-			setSliderType(sliderPanel.SLIDER_TYPE_COST);
+			applySliderTypeForPlan(sliderPanel.SLIDER_TYPE_COST);
 			sliderPanel.refreshComponents();
 		}
 	}
@@ -7330,6 +7382,11 @@ order by id_explain_plan_property;
 	
 	public void setLineThicknessBy(LineThicknesses enmLineThicknessBy) {
 		this.enmLineThicknessBy = enmLineThicknessBy;
+		if (!suppressDiagramOptionSave && enmLineThicknessBy != null
+				&& preferredLineThicknessBy != enmLineThicknessBy) {
+			preferredLineThicknessBy = enmLineThicknessBy;
+			Database.saveDiagramLineThicknessBy(enmLineThicknessBy.name());
+		}
 
 		// plan graph needs to be repainted
 		PlanSourcePanel objComponent = (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
@@ -7745,6 +7802,11 @@ order by id_explain_plan_property;
 	public void setPercentageBy(PercentageBy percentageBy) {
 		boolean bolShowProperties = false;
 		this.percentageBy = percentageBy;
+		if (!suppressDiagramOptionSave && percentageBy != null
+				&& preferredPercentageBy != percentageBy) {
+			preferredPercentageBy = percentageBy;
+			Database.saveDiagramPercentageBy(percentageBy.name());
+		}
 
 		// plan graph needs to be repainted
 		PlanSourcePanel objComponent = (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
@@ -7879,6 +7941,26 @@ order by id_explain_plan_property;
 
 	public void setSliderType(int sliderType) {
 		this.sliderType = sliderType;
+		if (!suppressDiagramOptionSave
+				&& (sliderType == SliderPanel.SLIDER_TYPE_TIME
+						|| sliderType == SliderPanel.SLIDER_TYPE_COST)
+				&& preferredSliderType != sliderType) {
+			preferredSliderType = sliderType;
+			Database.saveDiagramSliderType(sliderType);
+		}
+	}
+
+	/**
+	 * Apply a plan-specific slider mode without overwriting the persisted preference
+	 * (e.g. temporary fallback when only Cost or only Time is available).
+	 */
+	public void applySliderTypeForPlan(int sliderType) {
+		suppressDiagramOptionSave = true;
+		try {
+			setSliderType(sliderType);
+		} finally {
+			suppressDiagramOptionSave = false;
+		}
 	}
 
 	/** EXPLAIN JSON fields that are string arrays of expressions (shown as expandable lists). */
@@ -9392,17 +9474,11 @@ order by id_explain_plan_property;
 		return false;
 	}
 
-	private void enableLineThicknessByAndPercentageByButtons(int idExplainPlan) {
-		enableLineThicknessByAndPercentageByButtons(idExplainPlan, true);
-	}
-
 	/**
-	 * @param preferFirstEnabled when true (plan switch), pick the first enabled Line
-	 *        Thickness in combo order; when false (same-plan rebuild), keep the
-	 *        current selection if it is still enabled.
+	 * Enable Line Thickness / Percentage By options for the plan and select the
+	 * persisted preference when still available (else first enabled fallback).
 	 */
-	private void enableLineThicknessByAndPercentageByButtons(int idExplainPlan,
-			boolean preferFirstEnabled) {
+	private void enableLineThicknessByAndPercentageByButtons(int idExplainPlan) {
 		String strSQL;
 		JsonObject jsnRow;
 		boolean bolShowProperties = false;
@@ -9485,37 +9561,44 @@ order by id_explain_plan_property;
 
 			boolean bolLineThicknessByIsDirty = false;
 			if (firstEnabledThickness != null) {
-				LineThicknesses current = getLineThicknessBy();
-				boolean currentStillEnabled = false;
-				if (current != null) {
-					switch (current) {
+				LineThicknesses preferredThickness = preferredLineThicknessBy;
+				boolean preferredStillEnabled = false;
+				if (preferredThickness != null) {
+					switch (preferredThickness) {
 					case ACTUAL_DATA_MASS:
-						currentStillEnabled = bolEnableActualMassButton;
+						preferredStillEnabled = bolEnableActualMassButton;
 						break;
 					case ACTUAL_ROWS:
-						currentStillEnabled = bolEnableActualRowsButton;
+						preferredStillEnabled = bolEnableActualRowsButton;
 						break;
 					case ACTUAL_VS_ESTIMATED_ROWS_RATIO:
-						currentStillEnabled = bolEnableAVsERowsButton;
+						preferredStillEnabled = bolEnableAVsERowsButton;
 						break;
 					case ACTUAL_VS_ESTIMATED_MASS_RATIO:
-						currentStillEnabled = bolEnableAVsEMassButton;
+						preferredStillEnabled = bolEnableAVsEMassButton;
 						break;
 					case ESTIMATED_DATA_MASS:
-						currentStillEnabled = bolEnableEstimatedMassButton;
+						preferredStillEnabled = bolEnableEstimatedMassButton;
 						break;
 					case ESTIMATED_ROWS:
-						currentStillEnabled = bolEnableEstimatedRowsButton;
+						preferredStillEnabled = bolEnableEstimatedRowsButton;
 						break;
 					default:
-						currentStillEnabled = false;
+						preferredStillEnabled = false;
 						break;
 					}
 				}
-				LineThicknesses chosen = (preferFirstEnabled || !currentStillEnabled)
-						? firstEnabledThickness : current;
+				// Keep the persisted preference when available; else first enabled.
+				LineThicknesses chosen = preferredStillEnabled
+						? preferredThickness : firstEnabledThickness;
+				LineThicknesses current = getLineThicknessBy();
 				if (chosen != current) {
-					setLineThicknessBy(chosen);
+					suppressDiagramOptionSave = true;
+					try {
+						setLineThicknessBy(chosen);
+					} finally {
+						suppressDiagramOptionSave = false;
+					}
 					planDiagramToolbar.selectAndFireLineThickness(chosen);
 					bolLineThicknessByIsDirty = true;
 				} else {
@@ -9532,28 +9615,34 @@ order by id_explain_plan_property;
 				// costs off + timing off: Percentage By is "(none available)"; north stays id-only
 				bolPercentageByIsDirty = true;
 			} else {
-				PercentageBy preferred = getPercentageBy();
+				PercentageBy preferred = preferredPercentageBy;
 				PercentageBy chosen = null;
-				if (preferred == PercentageBy.COST && bolEnableCostButton) {
-					chosen = PercentageBy.COST;
-				} else if (preferred == PercentageBy.EXCLUSIVE_TIME && bolEnableExclusiveTimeButton) {
+				if (preferred == PercentageBy.EXCLUSIVE_TIME && bolEnableExclusiveTimeButton) {
 					chosen = PercentageBy.EXCLUSIVE_TIME;
+				} else if (preferred == PercentageBy.COST && bolEnableCostButton) {
+					chosen = PercentageBy.COST;
 				} else if (preferred == PercentageBy.TIME_DIFFERENCE && bolEnableTimeDifferenceButton) {
 					chosen = PercentageBy.TIME_DIFFERENCE;
-				} else if (bolEnableCostButton) {
-					chosen = PercentageBy.COST;
 				} else if (bolEnableExclusiveTimeButton) {
 					chosen = PercentageBy.EXCLUSIVE_TIME;
+				} else if (bolEnableCostButton) {
+					chosen = PercentageBy.COST;
 				} else if (bolEnableTimeDifferenceButton) {
 					chosen = PercentageBy.TIME_DIFFERENCE;
 				}
 
-				if (chosen != null && chosen != preferred) {
-					setPercentageBy(chosen);
+				if (chosen != null && chosen != getPercentageBy()) {
+					suppressDiagramOptionSave = true;
+					try {
+						setPercentageBy(chosen);
+					} finally {
+						suppressDiagramOptionSave = false;
+					}
 					planDiagramToolbar.selectAndFirePercentageBy(chosen);
 					bolPercentageByIsDirty = true;
 				} else {
-					planDiagramToolbar.setSelectedPercentageBy(preferred);
+					planDiagramToolbar.setSelectedPercentageBy(
+							chosen != null ? chosen : getPercentageBy());
 				}
 			}
 

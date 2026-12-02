@@ -30,6 +30,8 @@ import javax.swing.table.JTableHeader;
 import javax.swing.text.JTextComponent;
 import javax.swing.text.View;
 
+import com.williammeitzen.peps.model.Database;
+
 /**
  * Property/Value table with Expand all / Calculated properties above, optional
  * calculated metrics below a separator, then Red Text Notes and Notes in the
@@ -42,11 +44,14 @@ public class OperatorDetailsPanel extends JPanel {
 	/** ~3× typical default unit increment so the mouse wheel moves farther. */
 	private static final int WHEEL_UNIT_INCREMENT = 48;
 
-	/** Session preference: Expand all survives plan switches and empty selection. */
+	/** Preference: Expand all survives plan switches, empty selection, and restarts. */
 	private static boolean expandAllPreference = false;
 
-	/** Session preference: show calculated metrics when the operator has any. */
+	/** Preference: show calculated metrics when the operator has any. */
 	private static boolean calculatedFieldsPreference = true;
+
+	/** Skip config writes while applying loaded preferences. */
+	private static boolean suppressPreferenceSave = false;
 
 	private final OperationPropertiesPanel propertiesPanel;
 	private final OperationPropertiesPanel calculatedPanel;
@@ -70,7 +75,13 @@ public class OperatorDetailsPanel extends JPanel {
 	}
 
 	public static void setExpandAllPreference(boolean value) {
+		if (expandAllPreference == value) {
+			return;
+		}
 		expandAllPreference = value;
+		if (!suppressPreferenceSave) {
+			Database.saveExpandAllProperties(value);
+		}
 	}
 
 	public static boolean isCalculatedFieldsPreference() {
@@ -78,7 +89,24 @@ public class OperatorDetailsPanel extends JPanel {
 	}
 
 	public static void setCalculatedFieldsPreference(boolean value) {
+		if (calculatedFieldsPreference == value) {
+			return;
+		}
 		calculatedFieldsPreference = value;
+		if (!suppressPreferenceSave) {
+			Database.saveShowCalculatedProperties(value);
+		}
+	}
+
+	/** Load Expand all / Calculated properties from config (after {@code Database.init()}). */
+	public static void loadPreferencesFromConfig() {
+		suppressPreferenceSave = true;
+		try {
+			expandAllPreference = Database.loadExpandAllProperties();
+			calculatedFieldsPreference = Database.loadShowCalculatedProperties();
+		} finally {
+			suppressPreferenceSave = false;
+		}
 	}
 
 	public OperatorDetailsPanel(PlanGraphPanel graphPanel) {
