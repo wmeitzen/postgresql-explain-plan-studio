@@ -574,7 +574,30 @@ public class DiagramDockingPanel extends JPanel {
 		dockable.setExternalizable(false); // keep repositioning inside this tab
 		dockable.setMinimizable(false);
 		dockable.setMaximizable(true);
+		javax.swing.Icon icon = iconForDockId(id);
+		if (icon != null) {
+			dockable.setTitleIcon(icon);
+		}
 		return dockable;
+	}
+
+	private static javax.swing.Icon iconForDockId(String id) {
+		if (ID_GRAPH.equals(id)) {
+			return DockPanelIcons.graph();
+		}
+		if (ID_PROPERTIES.equals(id)) {
+			return DockPanelIcons.properties();
+		}
+		if (ID_SQL.equals(id)) {
+			return DockPanelIcons.sql();
+		}
+		if (ID_SLIDERS.equals(id)) {
+			return DockPanelIcons.sliders();
+		}
+		if (ID_ZOOM.equals(id)) {
+			return DockPanelIcons.zoom();
+		}
+		return null;
 	}
 
 	private static void installShortActionTexts(CControl control) {

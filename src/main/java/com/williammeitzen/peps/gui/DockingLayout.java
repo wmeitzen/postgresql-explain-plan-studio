@@ -54,6 +54,7 @@ public class DockingLayout {
 		plansPanel.setBorder(BorderFactory.createEmptyBorder(1, 1, 1, 1));
 
 		plansDockable = createToolDockable(ID_PLANS, "Plans", plansPanel);
+		plansDockable.setTitleIcon(DockPanelIcons.plans());
 
 		// Cap shell minimum so nested diagram docks (Properties/Sliders mins) do not
 		// propagate up and lock the Plans|Documents divider when the frame is narrow.
