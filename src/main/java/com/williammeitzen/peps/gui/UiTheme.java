@@ -151,18 +151,19 @@ public final class UiTheme {
 			switch (scheme) {
 			case LIGHT:
 				UIManager.setLookAndFeel(new FlatLightLaf());
-				// Native Win11 title chrome was painting near-white File/View/Help on a light bar.
-				applyNativeWindowDecorations(false);
+				// FlatLaf title pane (not the OS light caption) so Light matches the scheme.
+				// Menu stays separate (TitlePane.menuBarEmbedded=false) to avoid Win11 washout.
 				applyLightMenuContrast();
+				applyNativeWindowDecorations(true);
 				break;
 			case DARK:
 				UIManager.setLookAndFeel(new FlatDarkLaf());
-				applyNativeWindowDecorations(false);
 				applyDarkChromeOverrides();
+				applyNativeWindowDecorations(true);
 				break;
 			case DEFAULT:
 			default:
-				// System LAF already uses the OS title bar / color scheme.
+				// Drop FlatLaf title chrome while still on FlatLaf, then use the OS title bar.
 				applyNativeWindowDecorations(false);
 				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
 				applyLightMenuContrast();
@@ -171,6 +172,7 @@ public final class UiTheme {
 		} catch (ClassNotFoundException | InstantiationException | IllegalAccessException
 				| UnsupportedLookAndFeelException e) {
 			try {
+				applyNativeWindowDecorations(false);
 				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
 				applyLightMenuContrast();
 			} catch (Exception fallback) {
@@ -190,11 +192,14 @@ public final class UiTheme {
 
 	/**
 	 * Force dark File/View/Help labels on a light menu bar (UIManager + later {@link #styleMenuBar}).
+	 * Keeps the menu bar out of the title pane so Win11 caption chrome cannot wash out menus.
 	 */
 	private static void applyLightMenuContrast() {
 		ColorUIResource menuBg = ui(new Color(0xF3, 0xF3, 0xF3));
 		ColorUIResource menuFg = ui(LIGHT_MENU_FG);
 		UIManager.put("TitlePane.menuBarEmbedded", Boolean.FALSE);
+		UIManager.put("TitlePane.background", menuBg);
+		UIManager.put("TitlePane.foreground", menuFg);
 		UIManager.put("MenuBar.background", menuBg);
 		UIManager.put("MenuBar.foreground", menuFg);
 		UIManager.put("Menu.background", menuBg);
@@ -261,11 +266,15 @@ public final class UiTheme {
 	}
 
 	/**
-	 * On Windows 10+, FlatLaf can use the native title bar so Light/Dark schemes still
-	 * pick up the user's Windows accent and caption colors instead of a custom painted bar.
+	 * On Windows 10+, FlatLaf paints its own title pane (snap/move still use OS APIs).
+	 * Enable for Light/Dark so the caption follows the PEPS scheme; disable for Default
+	 * so the system LAF keeps the normal OS title bar.
+	 * <p>
+	 * FlatLaf only installs the border on <em>displayable</em> frames, so call
+	 * {@link #syncNativeWindowDecorations()} after {@code setVisible(true)} as well.
 	 */
 	private static void applyNativeWindowDecorations(boolean enabled) {
-		if (!SystemInfo.isWindows_10_orLater) {
+		if (!SystemInfo.isWindows_10_orLater || !FlatLaf.supportsNativeWindowDecorations()) {
 			return;
 		}
 		try {
@@ -273,6 +282,18 @@ public final class UiTheme {
 		} catch (RuntimeException ignored) {
 			// Older FlatLaf / unsupported host — leave decorations alone.
 		}
+	}
+
+	/**
+	 * Re-apply FlatLaf title-bar decorations once frames are displayable.
+	 * Needed at startup: {@link #apply} runs before {@code setVisible}, and FlatLaf
+	 * skips non-displayable windows when toggling {@code useWindowDecorations}.
+	 */
+	public static void syncNativeWindowDecorations() {
+		if (!(UIManager.getLookAndFeel() instanceof FlatLaf)) {
+			return;
+		}
+		applyNativeWindowDecorations(FlatLaf.isUseNativeWindowDecorations());
 	}
 
 	/**

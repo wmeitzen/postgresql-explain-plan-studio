@@ -231,6 +231,8 @@ public class MainFrame extends JFrame {
 
 		setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
 		setVisible(true);
+		// FlatLaf installs the title pane only on displayable frames; apply() ran earlier.
+		UiTheme.syncNativeWindowDecorations();
 	}
 
 	/** Open a top-level menu with Alt+mnemonic even when LAF only underlines the letter. */
