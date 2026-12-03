@@ -20,8 +20,11 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Window;
+import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -33,6 +36,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -48,6 +52,7 @@ import java.awt.datatransfer.Transferable;
 import java.awt.datatransfer.UnsupportedFlavorException;
 import java.io.IOException;
 
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -70,6 +75,8 @@ import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTabbedPane;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.JTree;
@@ -77,6 +84,8 @@ import javax.swing.TransferHandler;
 import javax.swing.UIManager;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 import javax.swing.event.TreeSelectionEvent;
@@ -143,9 +152,33 @@ public class FormPanel extends JPanel {
 	private JTabbedPane tabPaneToLink;
 	private PlanDiagramToolbar planDiagramToolbar;
 	private JScrollPane planListScrollPane;
+	/** Inline Plans Find/filter row (not a dialog). */
+	private JPanel plansFilterRow;
+	private JTextField plansFilterField;
+	private JButton plansFilterClearBtn;
+	/** Normalized (lowercased trimmed) filter; empty = show all. */
+	private String plansFilterQuery = "";
+	/** Nodes temporarily removed from the tree while a name filter is active. */
+	private final List<PlansFilterStash> plansFilterStash = new ArrayList<>();
+	private boolean plansFilterApplying;
+	/** Nesting depth for {@link #mutateWithFullPlansTree(Runnable)}. */
+	private int plansFilterMutateDepth;
+	private String plansFilterQueryPendingRestore;
 	private String PLAN_LIST_FONT_NAME = "Arial";
 	private int PLAN_LIST_FONT_STYLE = Font.PLAIN;
 	private int PLAN_LIST_FONT_SIZE = 12;
+
+	private static final class PlansFilterStash {
+		final DefaultMutableTreeNode node;
+		final DefaultMutableTreeNode parent;
+		final int index;
+
+		PlansFilterStash(DefaultMutableTreeNode node, DefaultMutableTreeNode parent, int index) {
+			this.node = node;
+			this.parent = parent;
+			this.index = index;
+		}
+	}
 	
 	/** Keyed by id_explain_plan. */
 	public Map<Integer, PlanEvent> plansMapper = new TreeMap<Integer, PlanEvent>();
@@ -367,6 +400,7 @@ public class FormPanel extends JPanel {
 		planListScrollPane.setBorder(BorderFactory.createEmptyBorder());
 		planTree.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
 		installPlansTreeContextMenu();
+		installPlansFilterRow();
 		
 		planTree.addTreeSelectionListener(new TreeSelectionListener() {
 			public void valueChanged(TreeSelectionEvent e) {
@@ -854,36 +888,40 @@ public class FormPanel extends JPanel {
 		DefaultMutableTreeNode neighborParent = firstNode.getParent() instanceof DefaultMutableTreeNode
 				? (DefaultMutableTreeNode) firstNode.getParent() : planTreeRoot;
 		int neighborIndex = neighborParent.getIndex(firstNode);
+		final DefaultMutableTreeNode[] nextHolder = new DefaultMutableTreeNode[1];
 
-		suppressTreeSelectionEvents = true;
-		try {
-			planTree.clearSelection();
-			for (DefaultMutableTreeNode node : topLevel) {
-				List<Integer> planIds = new ArrayList<>();
-				List<Integer> folderIds = new ArrayList<>();
-				collectSubtreeIds(node, planIds, folderIds);
-				deleteItemsFromDatabase(planIds, folderIds);
-				for (Integer planId : planIds) {
-					plansMapper.remove(planId);
+		mutateWithFullPlansTree(() -> {
+			suppressTreeSelectionEvents = true;
+			try {
+				planTree.clearSelection();
+				for (DefaultMutableTreeNode node : topLevel) {
+					List<Integer> planIds = new ArrayList<>();
+					List<Integer> folderIds = new ArrayList<>();
+					collectSubtreeIds(node, planIds, folderIds);
+					deleteItemsFromDatabase(planIds, folderIds);
+					for (Integer planId : planIds) {
+						plansMapper.remove(planId);
+					}
+					if (node.getParent() != null) {
+						planTreeModel.removeNodeFromParent(node);
+					}
 				}
-				planTreeModel.removeNodeFromParent(node);
+				if (neighborParent.getChildCount() > 0) {
+					nextHolder[0] = (DefaultMutableTreeNode) neighborParent.getChildAt(
+							Math.min(Math.max(neighborIndex, 0), neighborParent.getChildCount() - 1));
+				} else if (neighborParent != planTreeRoot) {
+					nextHolder[0] = neighborParent;
+				} else if (planTreeRoot.getChildCount() > 0) {
+					nextHolder[0] = (DefaultMutableTreeNode) planTreeRoot.getChildAt(
+							planTreeRoot.getChildCount() - 1);
+				}
+			} finally {
+				suppressTreeSelectionEvents = false;
 			}
-		} finally {
-			suppressTreeSelectionEvents = false;
-		}
+		});
 
-		DefaultMutableTreeNode next = null;
-		if (neighborParent.getChildCount() > 0) {
-			next = (DefaultMutableTreeNode) neighborParent.getChildAt(
-					Math.min(Math.max(neighborIndex, 0), neighborParent.getChildCount() - 1));
-		} else if (neighborParent != planTreeRoot) {
-			next = neighborParent;
-		} else if (planTreeRoot.getChildCount() > 0) {
-			next = (DefaultMutableTreeNode) planTreeRoot.getChildAt(planTreeRoot.getChildCount() - 1);
-		}
-
-		if (next != null) {
-			selectTreeNode(next);
+		if (nextHolder[0] != null) {
+			selectTreeNode(nextHolder[0]);
 		} else {
 			// everything is gone — remove the tabs, too
 			tabPaneToLink.removeAll();
@@ -1167,6 +1205,15 @@ public class FormPanel extends JPanel {
 	 * @param forcedIndex Manual context-menu insert index, or null to append / name-sort
 	 */
 	private void insertTreeNode(DefaultMutableTreeNode parent, DefaultMutableTreeNode child, Integer forcedIndex) {
+		if (isPlansFilterActive() || !plansFilterStash.isEmpty()) {
+			mutateWithFullPlansTree(() -> insertTreeNodeUnfiltered(parent, child, forcedIndex));
+			return;
+		}
+		insertTreeNodeUnfiltered(parent, child, forcedIndex);
+	}
+
+	private void insertTreeNodeUnfiltered(DefaultMutableTreeNode parent, DefaultMutableTreeNode child,
+			Integer forcedIndex) {
 		PlansTreeNode childData = data(child);
 		int index = parent.getChildCount();
 		if (plansSortManual && forcedIndex != null) {
@@ -1277,12 +1324,14 @@ public class FormPanel extends JPanel {
 				}
 			}
 		}
-		suppressTreeSelectionEvents = true;
-		try {
-			sortTreeNodeChildren(planTreeRoot, true);
-		} finally {
-			suppressTreeSelectionEvents = false;
-		}
+		mutateWithFullPlansTree(() -> {
+			suppressTreeSelectionEvents = true;
+			try {
+				sortTreeNodeChildren(planTreeRoot, true);
+			} finally {
+				suppressTreeSelectionEvents = false;
+			}
+		});
 		if (restoreSelection) {
 			List<TreePath> paths = new ArrayList<>();
 			for (Integer planId : selectedPlanIds) {
@@ -1972,10 +2021,258 @@ public class FormPanel extends JPanel {
 		add(planToolbar, gc);
 
 		gc.gridy = 1;
+		gc.insets = new Insets(0, 0, 4, 0);
+		add(plansFilterRow, gc);
+
+		gc.gridy = 2;
 		gc.weighty = 1;
 		gc.fill = GridBagConstraints.BOTH;
 		gc.insets = new Insets(0, 0, 0, 0);
 		add(planListScrollPane, gc);
+	}
+
+	private void installPlansFilterRow() {
+		plansFilterField = new JTextField();
+		plansFilterField.setToolTipText("Filter plans by name (Ctrl+F)");
+		// Skip TextFindSupport.install — this field is the Plans filter, not a text Find host.
+		plansFilterField.putClientProperty(TextFindSupport.CLIENT_PROPERTY, Boolean.FALSE);
+		Utils.installCrossPlatformEditBindings(plansFilterField);
+
+		plansFilterClearBtn = new JButton("\u00D7");
+		plansFilterClearBtn.setToolTipText("Clear filter (Esc)");
+		plansFilterClearBtn.setMargin(new Insets(2, 8, 2, 8));
+		plansFilterClearBtn.setFocusable(false);
+		plansFilterClearBtn.setEnabled(false);
+		plansFilterClearBtn.addActionListener(e -> clearPlansFilter());
+
+		plansFilterRow = new JPanel(new BorderLayout(6, 0));
+		plansFilterRow.setOpaque(false);
+		plansFilterRow.add(new JLabel("Filter:"), BorderLayout.WEST);
+		plansFilterRow.add(plansFilterField, BorderLayout.CENTER);
+		plansFilterRow.add(plansFilterClearBtn, BorderLayout.EAST);
+
+		plansFilterField.getDocument().addDocumentListener(new DocumentListener() {
+			@Override
+			public void insertUpdate(DocumentEvent e) {
+				applyPlansFilterFromField();
+			}
+
+			@Override
+			public void removeUpdate(DocumentEvent e) {
+				applyPlansFilterFromField();
+			}
+
+			@Override
+			public void changedUpdate(DocumentEvent e) {
+				applyPlansFilterFromField();
+			}
+		});
+
+		javax.swing.InputMap fieldIm = plansFilterField.getInputMap(JComponent.WHEN_FOCUSED);
+		javax.swing.ActionMap fieldAm = plansFilterField.getActionMap();
+		fieldIm.put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "plansFilterClear");
+		fieldAm.put("plansFilterClear", new AbstractAction() {
+			@Override
+			public void actionPerformed(ActionEvent e) {
+				clearPlansFilter();
+			}
+		});
+
+		int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+		javax.swing.InputMap whenAncestor = getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+		javax.swing.ActionMap am = getActionMap();
+		whenAncestor.put(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask), "plansFilterFocus");
+		if (menuMask != InputEvent.CTRL_DOWN_MASK) {
+			whenAncestor.put(KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK),
+					"plansFilterFocus");
+		}
+		am.put("plansFilterFocus", new AbstractAction() {
+			@Override
+			public void actionPerformed(ActionEvent e) {
+				focusPlansFilterField();
+			}
+		});
+		planTree.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask), "plansFilterFocus");
+		if (menuMask != InputEvent.CTRL_DOWN_MASK) {
+			planTree.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK),
+					"plansFilterFocus");
+		}
+		planTree.getActionMap().put("plansFilterFocus", new AbstractAction() {
+			@Override
+			public void actionPerformed(ActionEvent e) {
+				focusPlansFilterField();
+			}
+		});
+	}
+
+	private void focusPlansFilterField() {
+		if (plansFilterField == null) {
+			return;
+		}
+		plansFilterField.requestFocusInWindow();
+		plansFilterField.selectAll();
+	}
+
+	private void clearPlansFilter() {
+		if (plansFilterField == null) {
+			return;
+		}
+		plansFilterField.setText("");
+		plansFilterField.requestFocusInWindow();
+	}
+
+	private boolean isPlansFilterActive() {
+		return plansFilterQuery != null && !plansFilterQuery.isEmpty();
+	}
+
+	private void applyPlansFilterFromField() {
+		if (plansFilterField == null || plansFilterApplying) {
+			return;
+		}
+		String raw = plansFilterField.getText();
+		String query = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+		applyPlansFilter(query);
+	}
+
+	/**
+	 * Show only plans whose names contain {@code query} (case-insensitive).
+	 * Ancestor folders of matches stay visible. Empty query restores the full tree.
+	 */
+	private void applyPlansFilter(String query) {
+		if (planTreeRoot == null || planTreeModel == null || plansFilterApplying) {
+			return;
+		}
+		plansFilterApplying = true;
+		suppressTreeSelectionEvents = true;
+		try {
+			List<Integer> selectedPlanIds = getSelectedPlanIds();
+			restorePlansFilterStash();
+			plansFilterQuery = query == null ? "" : query;
+			if (plansFilterClearBtn != null) {
+				plansFilterClearBtn.setEnabled(isPlansFilterActive());
+			}
+			if (isPlansFilterActive()) {
+				List<DefaultMutableTreeNode> toHide = new ArrayList<>();
+				collectPlansFilterHides(planTreeRoot, plansFilterQuery, toHide);
+				toHide.sort(Comparator.comparingInt(DefaultMutableTreeNode::getLevel).reversed());
+				for (DefaultMutableTreeNode node : toHide) {
+					DefaultMutableTreeNode parent = (DefaultMutableTreeNode) node.getParent();
+					if (parent == null) {
+						continue;
+					}
+					int index = parent.getIndex(node);
+					if (index < 0) {
+						continue;
+					}
+					plansFilterStash.add(new PlansFilterStash(node, parent, index));
+					planTreeModel.removeNodeFromParent(node);
+				}
+				expandAllPlansTreePaths(planTreeRoot);
+			}
+			ensurePlansTreeParentExpanded(planTreeRoot);
+			List<TreePath> paths = new ArrayList<>();
+			for (Integer planId : selectedPlanIds) {
+				DefaultMutableTreeNode node = findPlanNode(planId.intValue());
+				if (node != null) {
+					paths.add(new TreePath(node.getPath()));
+				}
+			}
+			if (!paths.isEmpty()) {
+				planTree.setSelectionPaths(paths.toArray(new TreePath[0]));
+				planTree.scrollPathToVisible(paths.get(0));
+			} else if (isPlansFilterActive()) {
+				planTree.clearSelection();
+			}
+		} finally {
+			suppressTreeSelectionEvents = false;
+			plansFilterApplying = false;
+		}
+		updateAddButtonsEnabled();
+		if (!suppressTreeSelectionEvents) {
+			onPlanTreeSelectionChanged();
+		}
+	}
+
+	/** @return true if this subtree should stay visible under the filter. */
+	private boolean collectPlansFilterHides(DefaultMutableTreeNode node, String query,
+			List<DefaultMutableTreeNode> toHide) {
+		PlansTreeNode d = data(node);
+		if (d != null && d.isPlan()) {
+			boolean match = d.getName() != null
+					&& d.getName().toLowerCase(Locale.ROOT).contains(query);
+			if (!match) {
+				toHide.add(node);
+			}
+			return match;
+		}
+		boolean anyVisibleChild = false;
+		List<DefaultMutableTreeNode> children = new ArrayList<>();
+		for (int i = 0; i < node.getChildCount(); i++) {
+			children.add((DefaultMutableTreeNode) node.getChildAt(i));
+		}
+		for (DefaultMutableTreeNode child : children) {
+			if (collectPlansFilterHides(child, query, toHide)) {
+				anyVisibleChild = true;
+			}
+		}
+		if (node != planTreeRoot && !anyVisibleChild) {
+			toHide.add(node);
+			return false;
+		}
+		return node == planTreeRoot || anyVisibleChild;
+	}
+
+	private void restorePlansFilterStash() {
+		if (plansFilterStash.isEmpty()) {
+			return;
+		}
+		// Re-insert in ascending index order so earlier siblings land first.
+		List<PlansFilterStash> ordered = new ArrayList<>(plansFilterStash);
+		ordered.sort(Comparator.comparingInt(s -> s.index));
+		plansFilterStash.clear();
+		for (PlansFilterStash stash : ordered) {
+			if (stash.node.getParent() != null) {
+				continue;
+			}
+			int index = Math.max(0, Math.min(stash.index, stash.parent.getChildCount()));
+			planTreeModel.insertNodeInto(stash.node, stash.parent, index);
+		}
+	}
+
+	/** Run a structural Plans-tree change on the full (unfiltered) tree, then re-apply the filter. */
+	private void mutateWithFullPlansTree(Runnable mutation) {
+		if (mutation == null) {
+			return;
+		}
+		if (plansFilterMutateDepth == 0) {
+			plansFilterQueryPendingRestore = plansFilterQuery;
+			restorePlansFilterStash();
+			plansFilterQuery = "";
+		}
+		plansFilterMutateDepth++;
+		try {
+			mutation.run();
+		} finally {
+			plansFilterMutateDepth--;
+			if (plansFilterMutateDepth == 0) {
+				String query = plansFilterQueryPendingRestore;
+				plansFilterQueryPendingRestore = null;
+				applyPlansFilter(query == null ? "" : query);
+			}
+		}
+	}
+
+	private void expandAllPlansTreePaths(DefaultMutableTreeNode node) {
+		if (planTree == null || node == null) {
+			return;
+		}
+		Enumeration<?> e = node.depthFirstEnumeration();
+		while (e.hasMoreElements()) {
+			DefaultMutableTreeNode n = (DefaultMutableTreeNode) e.nextElement();
+			if (!n.isLeaf()) {
+				planTree.expandPath(new TreePath(n.getPath()));
+			}
+		}
 	}
 
 	private static JButton createPlanToolbarButton(String iconKind, String tooltip) {
@@ -2508,19 +2805,23 @@ public class FormPanel extends JPanel {
 	}
 
 	private void reparentTreeNode(DefaultMutableTreeNode node, DefaultMutableTreeNode newParent, boolean selectAfter) {
-		suppressTreeSelectionEvents = true;
-		try {
-			planTreeModel.removeNodeFromParent(node);
-			insertTreeNode(newParent, node);
-			if (selectAfter) {
-				TreePath path = new TreePath(node.getPath());
-				planTree.setSelectionPath(path);
-				planTree.scrollPathToVisible(path);
+		mutateWithFullPlansTree(() -> {
+			suppressTreeSelectionEvents = true;
+			try {
+				if (node.getParent() != null) {
+					planTreeModel.removeNodeFromParent(node);
+				}
+				insertTreeNodeUnfiltered(newParent, node, null);
+				if (selectAfter) {
+					TreePath path = new TreePath(node.getPath());
+					planTree.setSelectionPath(path);
+					planTree.scrollPathToVisible(path);
+				}
+			} finally {
+				suppressTreeSelectionEvents = false;
 			}
-		} finally {
-			suppressTreeSelectionEvents = false;
-		}
-		planTreeModel.nodeChanged(node);
+			planTreeModel.nodeChanged(node);
+		});
 	}
 
 	private void refreshOpenPlanFolderChoosers() {
@@ -3086,43 +3387,70 @@ public class FormPanel extends JPanel {
 		if (nodes == null || nodes.isEmpty() || parent == null) {
 			return false;
 		}
-		int index = childIndex;
-		if (index < 0) {
-			index = parent.getChildCount();
+		// Drop indices are from the visible (possibly filtered) tree — capture siblings
+		// before restore so Manual placement stays correct under an active Find filter.
+		final DefaultMutableTreeNode insertBefore;
+		final DefaultMutableTreeNode insertAfter;
+		if ((isPlansFilterActive() || !plansFilterStash.isEmpty()) && childIndex >= 0) {
+			if (childIndex < parent.getChildCount()) {
+				insertBefore = (DefaultMutableTreeNode) parent.getChildAt(childIndex);
+				insertAfter = null;
+			} else if (parent.getChildCount() > 0) {
+				insertBefore = null;
+				insertAfter = (DefaultMutableTreeNode) parent.getChildAt(parent.getChildCount() - 1);
+			} else {
+				insertBefore = null;
+				insertAfter = null;
+			}
+		} else {
+			insertBefore = null;
+			insertAfter = null;
 		}
-		suppressTreeSelectionEvents = true;
-		try {
-			for (DefaultMutableTreeNode node : nodes) {
-				DefaultMutableTreeNode oldParent = (DefaultMutableTreeNode) node.getParent();
-				if (oldParent == parent) {
-					int oldIndex = parent.getIndex(node);
-					if (oldIndex >= 0 && oldIndex < index) {
-						index--;
+		final boolean[] ok = { false };
+		mutateWithFullPlansTree(() -> {
+			int index = childIndex;
+			if (insertBefore != null && insertBefore.getParent() == parent) {
+				index = parent.getIndex(insertBefore);
+			} else if (insertAfter != null && insertAfter.getParent() == parent) {
+				index = parent.getIndex(insertAfter) + 1;
+			} else if (index < 0) {
+				index = parent.getChildCount();
+			}
+			suppressTreeSelectionEvents = true;
+			try {
+				for (DefaultMutableTreeNode node : nodes) {
+					DefaultMutableTreeNode oldParent = (DefaultMutableTreeNode) node.getParent();
+					if (oldParent == parent) {
+						int oldIndex = parent.getIndex(node);
+						if (oldIndex >= 0 && oldIndex < index) {
+							index--;
+						}
 					}
 				}
-			}
-			for (DefaultMutableTreeNode node : nodes) {
-				if (node.getParent() != null) {
-					planTreeModel.removeNodeFromParent(node);
+				for (DefaultMutableTreeNode node : nodes) {
+					if (node.getParent() != null) {
+						planTreeModel.removeNodeFromParent(node);
+					}
 				}
+				for (int i = 0; i < nodes.size(); i++) {
+					int insertAt = Math.min(index + i, parent.getChildCount());
+					planTreeModel.insertNodeInto(nodes.get(i), parent, insertAt);
+				}
+				persistChildrenSortOrders(parent);
+				planTree.clearSelection();
+				TreePath[] paths = new TreePath[nodes.size()];
+				for (int i = 0; i < nodes.size(); i++) {
+					paths[i] = new TreePath(nodes.get(i).getPath());
+				}
+				planTree.setSelectionPaths(paths);
+				planTree.scrollPathToVisible(paths[paths.length - 1]);
+				ok[0] = true;
+			} finally {
+				suppressTreeSelectionEvents = false;
 			}
-			for (int i = 0; i < nodes.size(); i++) {
-				int insertAt = Math.min(index + i, parent.getChildCount());
-				planTreeModel.insertNodeInto(nodes.get(i), parent, insertAt);
-			}
-			persistChildrenSortOrders(parent);
-			planTree.clearSelection();
-			TreePath[] paths = new TreePath[nodes.size()];
-			for (int i = 0; i < nodes.size(); i++) {
-				paths[i] = new TreePath(nodes.get(i).getPath());
-			}
-			planTree.setSelectionPaths(paths);
-			planTree.scrollPathToVisible(paths[paths.length - 1]);
-		} finally {
-			suppressTreeSelectionEvents = false;
-		}
-		onPlanTreeSelectionChanged();
-		return true;
+			onPlanTreeSelectionChanged();
+		});
+		return ok[0];
 	}
 
 	private final class PlansTreeTransferHandler extends TransferHandler {
@@ -4303,14 +4631,21 @@ public class FormPanel extends JPanel {
 			if (!plansSortManual) {
 				DefaultMutableTreeNode parent = (DefaultMutableTreeNode) node.getParent();
 				if (parent != null) {
-					suppressTreeSelectionEvents = true;
-					try {
-						sortTreeNodeChildren(parent, false);
-					} finally {
-						suppressTreeSelectionEvents = false;
+					mutateWithFullPlansTree(() -> {
+						suppressTreeSelectionEvents = true;
+						try {
+							sortTreeNodeChildren(parent, false);
+						} finally {
+							suppressTreeSelectionEvents = false;
+						}
+					});
+					DefaultMutableTreeNode refreshed = findPlanNode(planId);
+					if (refreshed != null) {
+						selectTreeNode(refreshed);
 					}
-					selectTreeNode(node);
 				}
+			} else if (isPlansFilterActive()) {
+				applyPlansFilter(plansFilterQuery);
 			}
 		}
 		PlanEvent pEvent = plansMapper.get(Integer.valueOf(planId));
