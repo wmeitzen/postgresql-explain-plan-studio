@@ -159,7 +159,7 @@ Signing/notarization is still deferred.
 Interactive menu:
 
 1. **Publish Pre-release** -- GitHub Pre-release; does **not** rewrite README Download links (Latest stays on the last Stable).
-2. **Promote Pre-release (v N.N.N) to Stable** -- full Latest release; rewrites README Download links; then auto-bumps the working tree to the next patch version.
+2. **Promote Pre-release (vX.Y.Z) to Stable** -- full Latest release; rewrites README Download links; then auto-bumps the working tree to the next patch version. The menu shows the current `pom.xml` version (for example `v1.1.1`).
 3. **Publish to Stable** -- full Latest release; rewrites README Download links; **keeps** the working version (default prompt `1.0.0`, no bump).
 
 Re-publishing the same version replaces assets but **keeps existing GitHub release notes** (only the title heading is normalized for Pre-release vs Stable). New releases still start with a title-only body; add Improvements bullets afterward with `gh release edit`, or they will survive the next promote/re-upload.

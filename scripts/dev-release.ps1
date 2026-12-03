@@ -6,7 +6,7 @@
 .DESCRIPTION
   Interactive menu (unless -Action is set):
     (1) Publish Pre-release — GitHub --prerelease; README Download links unchanged
-    (2) Promote Pre-release (v N.N.N) to Stable — Latest full release; rewrite README; bump working tree to next patch
+    (2) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
     (3) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
 
   Then: bump version if needed, commit/tag/push (unless -SkipGit), build Windows + Ubuntu +
@@ -423,7 +423,10 @@ function Get-DefaultReleaseVersion {
 }
 
 function Resolve-ReleaseAction {
-	param([string]$Explicit)
+	param(
+		[string]$Explicit,
+		[string]$CurrentVersion
+	)
 	if (-not [string]::IsNullOrWhiteSpace($Explicit)) {
 		$normalized = $Explicit.Trim()
 		if ($normalized -match '^(?i)pre-?release$') { return "PreRelease" }
@@ -431,10 +434,16 @@ function Resolve-ReleaseAction {
 		if ($normalized -match '^(?i)stable$') { return "Stable" }
 		throw "Invalid -Action '$Explicit'. Use PreRelease, PromoteStable, or Stable."
 	}
+	$verLabel = if (-not [string]::IsNullOrWhiteSpace($CurrentVersion)) {
+		$v = $CurrentVersion.Trim()
+		if ($v -match '^[vV]') { $v } else { "v$v" }
+	} else {
+		"v?"
+	}
 	Write-Host ""
 	Write-Host "Release action:"
 	Write-Host "  (1) Publish Pre-release   — build/upload as GitHub Pre-release (Latest unchanged)"
-	Write-Host "  (2) Promote Pre-release (v N.N.N) to Stable — publish as official Latest; then bump to next patch"
+	Write-Host "  (2) Promote Pre-release ($verLabel) to Stable — publish as official Latest; then bump to next patch"
 	Write-Host "  (3) Publish to Stable     — publish as official Latest; keep working version (no bump)"
 	$choice = Read-Host "Choose [1/2/3]"
 	switch -Regex ($choice.Trim()) {
@@ -1058,13 +1067,13 @@ echo "Built `$ZIP_ABS"
 }
 
 # --- action + version ---
-$ReleaseAction = Resolve-ReleaseAction -Explicit $Action
+$current = Get-CurrentPomVersion
+$ReleaseAction = Resolve-ReleaseAction -Explicit $Action -CurrentVersion $current
 $IsPrerelease = ($ReleaseAction -eq "PreRelease")
 $IsStableChannel = ($ReleaseAction -eq "Stable" -or $ReleaseAction -eq "PromoteStable")
 $BumpAfterStable = ($ReleaseAction -eq "PromoteStable")
 Write-Status "Release action: $ReleaseAction"
 
-$current = Get-CurrentPomVersion
 # (3) Publish to Stable: prefer staying on 1.0.0 for the public-launch cut.
 $versionPromptDefault = if ($ReleaseAction -eq "Stable") { "1.0.0" } else { $current }
 $Version = Resolve-ReleaseVersion -Explicit $Version -PomVersion $versionPromptDefault
