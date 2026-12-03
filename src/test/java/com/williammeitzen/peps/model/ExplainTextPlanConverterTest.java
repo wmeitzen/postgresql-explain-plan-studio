@@ -59,7 +59,7 @@ class ExplainTextPlanConverterTest {
 		assertEquals("Index Scan", inner.get("Node Type"));
 		assertEquals("Inner", inner.get("Parent Relationship"));
 		assertEquals("t2_pkey", inner.get("Index Name"));
-		assertEquals("(id = t1.id)", inner.get("Index Cond"));
+		assertEquals("id = t1.id", inner.get("Index Cond"));
 	}
 
 	@Test
@@ -73,7 +73,7 @@ class ExplainTextPlanConverterTest {
 		assertEquals("Hash Join", plan.get("Node Type"));
 		assertEquals("Inner", plan.get("Join Type"));
 		assertEquals(0.050d, ((Number) plan.get("Actual Startup Time")).doubleValue(), 0.0001);
-		assertEquals("(t1.id = t2.id)", plan.get("Hash Cond"));
+		assertEquals("t1.id = t2.id", plan.get("Hash Cond"));
 		JsonArray children = (JsonArray) plan.get("Plans");
 		assertEquals(2, children.size());
 		JsonObject hash = (JsonObject) children.get(1);
@@ -95,7 +95,7 @@ class ExplainTextPlanConverterTest {
 		assertEquals("Seq Scan",
 				ExplainTextPlanConverter.resolveIconNodeType(
 						(String) child.get("Node Type"), null, null, null));
-		assertEquals("(flag = true)", child.get("Filter"));
+		assertEquals("flag = true", child.get("Filter"));
 		assertEquals(12L, ((Number) child.get("Shared Hit Blocks")).longValue());
 		assertEquals(3L, ((Number) child.get("Shared Read Blocks")).longValue());
 	}
@@ -105,12 +105,12 @@ class ExplainTextPlanConverterTest {
 		JsonObject plan = planFromFixture("explain-text/09-sample-scan-filter.txt");
 		assertEquals("Sample Scan", plan.get("Node Type"));
 		assertEquals("pg_class", plan.get("Relation Name"));
-		assertEquals("(c.relkind = 'r')", plan.get("Filter"));
+		assertEquals("c.relkind = 'r'", plan.get("Filter"));
 		assertEquals(252L, ((Number) plan.get("Rows Removed by Filter")).longValue());
 		assertEquals("bernoulli", plan.get("Sampling Method"));
 		assertEquals(7.0d, ((Number) plan.get("Repeatable Seed")).doubleValue(), 0.0001);
-		assertEquals("(c.relkind = 'r')",
-				ExplainTextPlanConverter.stripPgTypeCasts("(c.relkind = 'r'::\"char\")"));
+		assertEquals("c.relkind = 'r'",
+				ExplainTextPlanConverter.normalizePlanExpression("(c.relkind = 'r'::\"char\")"));
 	}
 
 	@Test
@@ -218,10 +218,11 @@ class ExplainTextPlanConverterTest {
 				+ "        Index Cond: ((attributeid)::text = 'display-album'::text)\n";
 		JsonObject plan = planFromText(text);
 		assertEquals("Bitmap Heap Scan", plan.get("Node Type"));
+		assertEquals("(attributeid) = 'display-album'", plan.get("Recheck Cond"));
 		JsonObject indexScan = (JsonObject) ((JsonArray) plan.get("Plans")).get(0);
 		assertEquals("Bitmap Index Scan", indexScan.get("Node Type"));
 		assertEquals(null, indexScan.get("Index Name"));
-		assertEquals("((attributeid) = 'display-album')", indexScan.get("Index Cond"));
+		assertEquals("(attributeid) = 'display-album'", indexScan.get("Index Cond"));
 	}
 
 	@Test
@@ -400,8 +401,19 @@ class ExplainTextPlanConverterTest {
 				+ "Execution Time: 0.009 ms\n";
 		JsonObject plan = planFromText(text);
 		assertEquals("Result", plan.get("Node Type"));
-		assertNotNull(plan.get("One-Time Filter"), "One-Time Filter detail must become a plan property");
-		assertTrue(String.valueOf(plan.get("One-Time Filter")).contains("CURRENT_USER"));
+		assertEquals(
+				"(CURRENT_USER = CURRENT_USER) AND ((current_setting('server_version_num')) >= 140000)",
+				plan.get("One-Time Filter"));
+	}
+
+	@Test
+	void normalizePlanExpressionStripsCastsAndOuterParensOnly() {
+		assertEquals("id = t1.id",
+				ExplainTextPlanConverter.normalizePlanExpression("(id = t1.id)"));
+		assertEquals("(attributeid) = 'x'",
+				ExplainTextPlanConverter.normalizePlanExpression("((attributeid)::text = 'x'::text)"));
+		assertEquals("(a = 1) OR (b = 2)",
+				ExplainTextPlanConverter.normalizePlanExpression("((a = 1) OR (b = 2))"));
 	}
 
 	private static JsonObject planFromText(String text) throws Exception {

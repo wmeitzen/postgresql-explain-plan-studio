@@ -696,6 +696,12 @@ public class DiagramDockingPanel extends JPanel {
 				if (!isShowing()) {
 					return;
 				}
+				// Prefer in-field Find when focus is on the SQL tab (or other text find).
+				java.awt.Component focus = java.awt.KeyboardFocusManager
+						.getCurrentKeyboardFocusManager().getFocusOwner();
+				if (TextFindSupport.tryShowFind(focus)) {
+					return;
+				}
 				showFind();
 			}
 		});
@@ -719,11 +725,26 @@ public class DiagramDockingPanel extends JPanel {
 		getActionMap().put("diagramFindNext", new AbstractAction() {
 			@Override
 			public boolean isEnabled() {
-				return isShowing() && findBar.isOpen();
+				if (!isShowing()) {
+					return false;
+				}
+				java.awt.Component focus = java.awt.KeyboardFocusManager
+						.getCurrentKeyboardFocusManager().getFocusOwner();
+				if (focus instanceof javax.swing.text.JTextComponent
+						&& ((javax.swing.text.JTextComponent) focus)
+								.getClientProperty(TextFindSupport.CLIENT_PROPERTY) != null) {
+					return true;
+				}
+				return findBar.isOpen();
 			}
 
 			@Override
 			public void actionPerformed(ActionEvent e) {
+				java.awt.Component focus = java.awt.KeyboardFocusManager
+						.getCurrentKeyboardFocusManager().getFocusOwner();
+				if (TextFindSupport.tryFindNext(focus)) {
+					return;
+				}
 				findBar.findNext();
 			}
 		});
@@ -733,11 +754,26 @@ public class DiagramDockingPanel extends JPanel {
 		getActionMap().put("diagramFindPrev", new AbstractAction() {
 			@Override
 			public boolean isEnabled() {
-				return isShowing() && findBar.isOpen();
+				if (!isShowing()) {
+					return false;
+				}
+				java.awt.Component focus = java.awt.KeyboardFocusManager
+						.getCurrentKeyboardFocusManager().getFocusOwner();
+				if (focus instanceof javax.swing.text.JTextComponent
+						&& ((javax.swing.text.JTextComponent) focus)
+								.getClientProperty(TextFindSupport.CLIENT_PROPERTY) != null) {
+					return true;
+				}
+				return findBar.isOpen();
 			}
 
 			@Override
 			public void actionPerformed(ActionEvent e) {
+				java.awt.Component focus = java.awt.KeyboardFocusManager
+						.getCurrentKeyboardFocusManager().getFocusOwner();
+				if (TextFindSupport.tryFindPrevious(focus)) {
+					return;
+				}
 				findBar.findPrevious();
 			}
 		});

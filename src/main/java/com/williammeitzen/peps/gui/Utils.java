@@ -46,7 +46,7 @@ public class Utils {
 	 * On macOS the LAF binds paste/cut/copy to Cmd (Meta); Ctrl+V does nothing.
 	 * Bind both Ctrl and Meta, use a TransferHandler that reads plain text from
 	 * more clipboard flavors (pgAdmin / browsers often put HTML first), and add
-	 * a right-click Cut/Copy/Paste menu.
+	 * a right-click Cut/Copy/Paste/Find menu. Also installs {@link TextFindSupport}.
 	 */
 	public static void installCrossPlatformEditBindings(JTextComponent text) {
 		if (text == null) {
@@ -54,6 +54,18 @@ public class Utils {
 		}
 		text.setTransferHandler(new PlainTextTransferHandler());
 
+		AbstractAction cutAction = new AbstractAction() {
+			@Override
+			public boolean isEnabled() {
+				return text.isEditable() && text.isEnabled()
+						&& text.getSelectedText() != null;
+			}
+
+			@Override
+			public void actionPerformed(java.awt.event.ActionEvent e) {
+				cutPlainTextFrom(text);
+			}
+		};
 		AbstractAction pasteAction = new AbstractAction() {
 			@Override
 			public void actionPerformed(java.awt.event.ActionEvent e) {
@@ -66,6 +78,7 @@ public class Utils {
 				text.selectAll();
 			}
 		};
+		text.getActionMap().put("peps-cut-plain", cutAction);
 		text.getActionMap().put("peps-paste-plain", pasteAction);
 		text.getActionMap().put("peps-select-all", selectAllAction);
 
@@ -80,7 +93,7 @@ public class Utils {
 						KeyStroke.getKeyStroke(KeyEvent.VK_A, InputEvent.META_DOWN_MASK) },
 		};
 		String[] actions = {
-				DefaultEditorKit.cutAction,
+				"peps-cut-plain",
 				DefaultEditorKit.copyAction,
 				"peps-paste-plain",
 				"peps-select-all",
@@ -92,7 +105,7 @@ public class Utils {
 		}
 
 		JPopupMenu popup = new JPopupMenu();
-		JMenuItem cut = new JMenuItem(new DefaultEditorKit.CutAction());
+		JMenuItem cut = new JMenuItem(cutAction);
 		cut.setText("Cut");
 		JMenuItem copy = new JMenuItem(new DefaultEditorKit.CopyAction());
 		copy.setText("Copy");
@@ -106,6 +119,28 @@ public class Utils {
 		popup.addSeparator();
 		popup.add(selectAll);
 		text.setComponentPopupMenu(popup);
+
+		TextFindSupport.install(text);
+	}
+
+	/** Copy selection to the clipboard and delete it (editable fields only). */
+	public static void cutPlainTextFrom(JTextComponent text) {
+		if (text == null || !text.isEditable() || !text.isEnabled()) {
+			return;
+		}
+		String selected = text.getSelectedText();
+		if (selected == null || selected.isEmpty()) {
+			return;
+		}
+		try {
+			Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+			if (clipboard != null) {
+				clipboard.setContents(new StringSelection(selected), null);
+			}
+		} catch (Exception ignored) {
+			return;
+		}
+		text.replaceSelection("");
 	}
 
 	/** Insert clipboard text at the caret (or replace selection), preferring plain text flavors. */
@@ -203,6 +238,17 @@ public class Utils {
 			}
 			((JTextComponent) support.getComponent()).replaceSelection(text);
 			return true;
+		}
+
+		/** Required for Cut / drag-MOVE: default TransferHandler would delete the selection. */
+		@Override
+		protected void exportDone(JComponent source, Transferable data, int action) {
+			if (action == MOVE && source instanceof JTextComponent) {
+				JTextComponent text = (JTextComponent) source;
+				if (text.isEditable() && text.isEnabled()) {
+					text.replaceSelection("");
+				}
+			}
 		}
 	}
 	

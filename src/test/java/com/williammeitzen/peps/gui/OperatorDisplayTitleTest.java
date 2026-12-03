@@ -24,4 +24,16 @@ class OperatorDisplayTitleTest {
 		assertEquals("Nested Loop Property",
 				PlanGraphPanel.propertyColumnHeaderForOperator("Nested Loop"));
 	}
+
+	@Test
+	void propertyColumnHeader_includesDisplayNumber() {
+		assertEquals("(9) Seq Scan Property",
+				PlanGraphPanel.propertyColumnHeaderForOperator(9, "Seq Scan"));
+		assertEquals("(1) Nested Loop Property",
+				PlanGraphPanel.propertyColumnHeaderForOperator(1, "Nested Loop"));
+		assertEquals("(3) Property",
+				PlanGraphPanel.propertyColumnHeaderForOperator(3, ""));
+		assertEquals("Seq Scan Property",
+				PlanGraphPanel.propertyColumnHeaderForOperator(0, "Seq Scan"));
+	}
 }

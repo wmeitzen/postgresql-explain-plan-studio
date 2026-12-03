@@ -1136,7 +1136,11 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 					strSQL += "insert into explain_plan_properties (id_explain_plan, parent_id_explain_plan_property, id_explain_plan_property, operator_name, operator_value) values (" + intIDExplainPlan + ", " + parentOperatorCount + ", " + operatorCount + ", '" + strKeyName + "', null); -- 8n\n";
 					if (bolShowSQL == true) { System.out.println(strSQL); }
 				} else {
-					strKeyValue = objKeyValue.toString().replace("'", "''"); // escape single quotes
+					String rawValue = objKeyValue.toString();
+					if (ExplainTextPlanConverter.isPlanExpressionProperty(strKeyName)) {
+						rawValue = ExplainTextPlanConverter.normalizePlanExpression(rawValue);
+					}
+					strKeyValue = rawValue.replace("'", "''"); // escape single quotes
 					if (bolShowProperties == true) { System.out.print("-(" + parentOperatorCount + ", " + operatorCount + "): " + strKeyName + " "); }
 					if (bolShowProperties == true) { System.out.println(": " + strKeyValue); }
 					strSQL += "insert into explain_plan_properties (id_explain_plan, parent_id_explain_plan_property, id_explain_plan_property, operator_name, operator_value) values (" + intIDExplainPlan + ", " + parentOperatorCount + ", " + operatorCount + ", '" + strKeyName + "', '" + strKeyValue + "'); -- 8\n";
@@ -7514,6 +7518,9 @@ order by id_explain_plan_property;
 					//if (bolShowInitPlanProperties == true && strCurrentOperatorName.equalsIgnoreCase("Sort Space Type") == true) {
 					//	System.out.println(" / strCurrentOperatorValue: " + strCurrentOperatorValue);
 					//}
+					if (ExplainTextPlanConverter.isPlanExpressionProperty(strOperatorName)) {
+						return ExplainTextPlanConverter.normalizePlanExpression(strCurrentOperatorValue);
+					}
 					return strCurrentOperatorValue;
 					//strFoundOperatorValue = strCurrentOperatorValue;
 				}
@@ -8659,17 +8666,12 @@ order by id_explain_plan_property;
 		if (expandedLists == null) {
 			expandedLists = java.util.Collections.emptySet();
 		}
-		// Root summaries (2-6) sit between Operator (1) and remaining EXPLAIN keys (10)
+		// Root: Operator + summaries (1-6), then EXPLAIN keys (10).
+		// Operators: number lives in the Property column header — not a list row.
 		int propertySortKey = isRoot ? 10 : 2;
-		String operatorValueSql = isRoot
-				? "'User or Application'"
-				: "(select coalesce(operator_display_number, id_explain_plan_property)\n"
-						+ " from explain_plan_operator_annotations\n"
-						+ " where id_explain_plan = " + idExplainPlan + "\n"
-						+ " and id_explain_plan_property = " + intIDExplainPlanProperty + ")";
-
-		strSQL = "select 0, 1, 'Operator' as operator_name, " + operatorValueSql + " as operator_value\n";
+		strSQL = "";
 		if (isRoot) {
+			strSQL = "select 0, 1, 'Operator' as operator_name, 'User or Application' as operator_value\n";
 			// Mirror the five south_* lines already drawn on the root canvas box
 			strSQL += "UNION ALL\n" +
 					"select 0, 2, 'Actual rows',\n" +
@@ -8695,10 +8697,10 @@ order by id_explain_plan_property;
 					"select 0, 6, 'Total execution time',\n" +
 					"  case when instr(south_5_text, ': ') > 0 then substr(south_5_text, instr(south_5_text, ': ') + 2) else south_5_text end\n" +
 					"from explain_plan_operator_annotations\n" +
-					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_5_text is not null\n";
+					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_5_text is not null\n" +
+					"UNION ALL\n";
 		}
-		strSQL += "UNION ALL\n" + 
-				"select 0, " + propertySortKey + ", EPP.operator_name\n" + 
+		strSQL += "select 0, " + propertySortKey + ", EPP.operator_name\n" + 
 				", case\n" + 
 				"	when EPP.operator_name = 'Workers' and WNUM.num_workers = 1 then '" + workersCaret + "(' || cast(WNUM.num_workers as varchar(10)) || ' worker)'\n" + 
 				"	when EPP.operator_name = 'Workers' then '" + workersCaret + "(' || cast(WNUM.num_workers as varchar(10)) || ' workers)'\n";
@@ -8944,6 +8946,10 @@ order by id_explain_plan_property;
 					aryReturn[intNewRow][1] = operatorValue;
 				} else {
 					aryReturn[intNewRow][0] = operatorName;
+					// Existing plans may still have Postgres outer parens from before ingest normalize.
+					if (ExplainTextPlanConverter.isPlanExpressionProperty(operatorName)) {
+						operatorValue = ExplainTextPlanConverter.normalizePlanExpression(operatorValue);
+					}
 					aryReturn[intNewRow][1] = operatorValue;
 				}
 			}
@@ -9237,11 +9243,20 @@ order by id_explain_plan_property;
 
 	/** Column header for the Property side, e.g. {@code Nested Loop Property}. */
 	public static String propertyColumnHeaderForOperator(String nodeType) {
+		return propertyColumnHeaderForOperator(-1, nodeType);
+	}
+
+	/**
+	 * Column header with dense diagram number, e.g. {@code (9) Seq Scan Property}.
+	 * {@code displayNumber} ≤ 0 omits the {@code (n)} prefix (root / unknown).
+	 */
+	public static String propertyColumnHeaderForOperator(int displayNumber, String nodeType) {
 		String title = formatOperatorDisplayTitle(nodeType);
+		String prefix = displayNumber > 0 ? "(" + displayNumber + ") " : "";
 		if (title.isEmpty()) {
-			return "Property";
+			return displayNumber > 0 ? "(" + displayNumber + ") Property" : "Property";
 		}
-		return title + " Property";
+		return prefix + title + " Property";
 	}
 
 	private static void appendCalculatedParticipant(CalculatedRowsBuilder rows, String sectionName,

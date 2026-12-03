@@ -957,30 +957,7 @@ public final class OperatorSqlHighlighter {
 	}
 
 	static String stripOuterParens(String s) {
-		String cur = s.trim();
-		while (cur.length() >= 2 && cur.charAt(0) == '(' && cur.charAt(cur.length() - 1) == ')') {
-			if (!balancedParens(cur.substring(1, cur.length() - 1))) {
-				break;
-			}
-			cur = cur.substring(1, cur.length() - 1).trim();
-		}
-		return cur;
-	}
-
-	private static boolean balancedParens(String s) {
-		int depth = 0;
-		for (int i = 0; i < s.length(); i++) {
-			char c = s.charAt(i);
-			if (c == '(') {
-				depth++;
-			} else if (c == ')') {
-				depth--;
-				if (depth < 0) {
-					return false;
-				}
-			}
-		}
-		return depth == 0;
+		return ExplainTextPlanConverter.stripOuterParens(s);
 	}
 
 	private static List<String> splitAndTopLevel(String s) {

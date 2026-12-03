@@ -1190,12 +1190,39 @@ public final class ExplainTextPlanConverter {
 		return true;
 	}
 
-	/** Store expression properties with Postgres type casts removed (including {@code ::"char"}). */
+	/** Expression keys that Postgres wraps in outer parentheses in EXPLAIN output. */
+	private static final String[] PLAN_EXPRESSION_PROPERTY_KEYS = {
+			"Filter", "Index Cond", "Hash Cond", "Merge Cond", "Join Filter",
+			"One-Time Filter", "Recheck Cond", "TID Cond"
+	};
+
+	/** Store expression properties with casts stripped and outer parentheses unwrapped. */
 	private static void putExpressionIfMatch(JsonObject node, String body, Pattern pattern, String jsonKey) {
 		Matcher m = pattern.matcher(body);
 		if (m.matches()) {
-			node.put(jsonKey, stripPgTypeCasts(m.group(1).trim()));
+			node.put(jsonKey, normalizePlanExpression(m.group(1).trim()));
 		}
+	}
+
+	/** True for Filter / Index Cond / Hash Cond and related EXPLAIN expression properties. */
+	public static boolean isPlanExpressionProperty(String operatorName) {
+		if (operatorName == null) {
+			return false;
+		}
+		for (String key : PLAN_EXPRESSION_PROPERTY_KEYS) {
+			if (key.equals(operatorName)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Normalize a plan expression for storage/display: strip {@code ::casts} and
+	 * balanced outer parentheses Postgres wraps around Filter / Index Cond / etc.
+	 */
+	public static String normalizePlanExpression(String text) {
+		return stripOuterParens(stripPgTypeCasts(text));
 	}
 
 	static String stripPgTypeCasts(String text) {
@@ -1209,6 +1236,41 @@ public final class ExplainTextPlanConverter {
 			current = PG_TYPE_CAST.matcher(current).replaceAll("");
 		} while (!current.equals(previous));
 		return current;
+	}
+
+	/**
+	 * Remove balanced wrapping parentheses only (e.g. {@code (a = b)} → {@code a = b}).
+	 * Leaves inner groups like {@code (attributeid) = 'x'} intact.
+	 */
+	public static String stripOuterParens(String text) {
+		if (text == null) {
+			return null;
+		}
+		String cur = text.trim();
+		while (cur.length() >= 2 && cur.charAt(0) == '(' && cur.charAt(cur.length() - 1) == ')') {
+			String inner = cur.substring(1, cur.length() - 1);
+			if (!balancedParens(inner)) {
+				break;
+			}
+			cur = inner.trim();
+		}
+		return cur;
+	}
+
+	private static boolean balancedParens(String s) {
+		int depth = 0;
+		for (int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			if (c == '(') {
+				depth++;
+			} else if (c == ')') {
+				depth--;
+				if (depth < 0) {
+					return false;
+				}
+			}
+		}
+		return depth == 0;
 	}
 
 	private static void putBooleanIfMatch(JsonObject node, String body, Pattern pattern, String jsonKey) {

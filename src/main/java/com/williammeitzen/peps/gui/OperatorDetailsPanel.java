@@ -368,8 +368,9 @@ public class OperatorDetailsPanel extends JPanel {
 				? new PlanGraphPanel.OperatorCalculatedProperties(new Object[0][2], new boolean[0])
 				: graph.getOperatorCalculatedProperties(operatorPropertyId);
 		hasCalculatedFields = calculated != null && calculated.rows != null && calculated.rows.length > 0;
-		String propertyHeader = PlanGraphPanel.propertyColumnHeaderForOperator(
-				graph == null ? "" : graph.getOperatorDisplayTitle(operatorPropertyId));
+		String nodeType = graph == null ? "" : graph.getOperatorDisplayTitle(operatorPropertyId);
+		int displayNumber = graph == null ? -1 : graph.resolveOperatorDisplayNumber(operatorPropertyId);
+		String propertyHeader = PlanGraphPanel.propertyColumnHeaderForOperator(displayNumber, nodeType);
 		propertiesPanel.setPropertyColumnHeader(propertyHeader);
 		if (hasCalculatedFields) {
 			calculatedPanel.setPropertyColumnHeader(propertyHeader);

@@ -3,7 +3,6 @@ package com.williammeitzen.peps.gui;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.event.HierarchyEvent;
@@ -65,8 +64,9 @@ public class DiagramSqlPanel extends JPanel {
 		sqlArea = new JTextArea();
 		sqlArea.setEditable(false);
 		sqlArea.setLineWrap(false);
-		sqlArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+		// Same LAF TextArea font as Plan Source → SQL command field (no monospaced override).
 		sqlArea.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+		Utils.installCrossPlatformEditBindings(sqlArea);
 
 		scrollPane = new JScrollPane(sqlArea,
 				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
