@@ -390,6 +390,20 @@ class ExplainTextPlanConverterTest {
 				((JsonObject) textChildren.get(0)).get("Relation Name"));
 	}
 
+	@Test
+	void parsesOneTimeFilterOnResult() throws Exception {
+		String text = ""
+				+ "Result  (cost=0.02..0.03 rows=1 width=4) (actual time=0.004..0.004 rows=1.00 loops=1)\n"
+				+ "  Output: 1\n"
+				+ "  One-Time Filter: ((CURRENT_USER = CURRENT_USER) AND ((current_setting('server_version_num'::text))::integer >= 140000))\n"
+				+ "Planning Time: 0.010 ms\n"
+				+ "Execution Time: 0.009 ms\n";
+		JsonObject plan = planFromText(text);
+		assertEquals("Result", plan.get("Node Type"));
+		assertNotNull(plan.get("One-Time Filter"), "One-Time Filter detail must become a plan property");
+		assertTrue(String.valueOf(plan.get("One-Time Filter")).contains("CURRENT_USER"));
+	}
+
 	private static JsonObject planFromText(String text) throws Exception {
 		String json = ExplainTextPlanConverter.convertTextToJsonArrayString(text);
 		JsonArray array = (JsonArray) Jsoner.deserialize(json);

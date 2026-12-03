@@ -132,8 +132,13 @@ public final class OperatorSqlHighlighter {
 	private static final int TIER_ALIAS = 2;
 	/** Schema-qualified relation, index, or function with no separate alias form. */
 	private static final int TIER_QUALIFIED = 3;
-	/** Bare relation, index, CTE, or function name. */
+	/** Bare relation, index, CTE, or function name (must not match {@code name.column}). */
 	private static final int TIER_BARE = 4;
+	/**
+	 * Column name from a condition — may match bare {@code col} or {@code alias.col}
+	 * (unlike {@link #TIER_BARE}, a preceding {@code .} is allowed).
+	 */
+	private static final int TIER_COLUMN = 5;
 
 	/** Tone plus specificity tier for one emitted SQL token. */
 	private static final class TokenMark {
@@ -355,7 +360,7 @@ public final class OperatorSqlHighlighter {
 	 */
 	private static List<Span> matchAllTiers(String sql, String masked, Map<String, TokenMark> tokens, Tone tone) {
 		List<Span> all = new ArrayList<>();
-		for (int tier = TIER_COND; tier <= TIER_BARE; tier++) {
+		for (int tier = TIER_COND; tier <= TIER_COLUMN; tier++) {
 			for (Map.Entry<String, TokenMark> e : tokens.entrySet()) {
 				TokenMark mark = e.getValue();
 				if (mark.tone == tone && mark.tier == tier) {
@@ -426,7 +431,7 @@ public final class OperatorSqlHighlighter {
 		// when Hash Cond is order_line.ol_o_id = oorder.o_id but SQL has ol_o_id = o_id.
 		for (String col : columns) {
 			if (!aliases.contains(col)) {
-				putToken(tokens, col, Tone.SECONDARY, TIER_BARE);
+				putToken(tokens, col, Tone.SECONDARY, TIER_COLUMN);
 			}
 		}
 	}
@@ -490,7 +495,9 @@ public final class OperatorSqlHighlighter {
 		}
 		for (String part : splitAndTopLevel(stripOuterParens(rawCondition.trim()))) {
 			String noCast = CAST_INLINE.matcher(stripOuterParens(part.trim())).replaceAll("");
-			Matcher m = BARE_COND_IDENT.matcher(noCast);
+			// Do not treat pieces of 'string literals' as column names.
+			String scrubbed = noCast.replaceAll("'(?:[^']|'')*'", " ");
+			Matcher m = BARE_COND_IDENT.matcher(scrubbed);
 			while (m.find()) {
 				String ident = unwrapQuotedIdent(m.group(1));
 				if (ident == null || ident.isBlank()) {
@@ -639,6 +646,16 @@ public final class OperatorSqlHighlighter {
 		addFunctionToken(node.functionName, tone, tokens);
 		if (includeConds) {
 			addCondTokens(node, tone, tokens);
+			// Bitmap Heap Scan keeps Index Cond on the child Bitmap Index Scan.
+			if (node.nodeType != null && "Bitmap Heap Scan".equalsIgnoreCase(node.nodeType.trim())) {
+				for (OpNode child : node.children) {
+					if (child != null && child.nodeType != null
+							&& "Bitmap Index Scan".equalsIgnoreCase(child.nodeType.trim())) {
+						addCondTokens(child, tone, tokens);
+						addNameToken(child.indexName, tone, tokens);
+					}
+				}
+			}
 		}
 	}
 
@@ -731,11 +748,12 @@ public final class OperatorSqlHighlighter {
 					putToken(tokens, variant, tone, TIER_COND);
 				}
 				// Planner may rewrite/qualify cols; still paint column names used in SQL.
+				// TIER_COLUMN matches bare col and alias.col (Index Cond often omits alias).
 				for (String ident : extractBareConditionIdentifiers(part)) {
-					putToken(tokens, ident, tone, TIER_BARE);
+					putToken(tokens, ident, tone, TIER_COLUMN);
 				}
 				for (String col : extractConditionColumnNames(part)) {
-					putToken(tokens, col, tone, TIER_BARE);
+					putToken(tokens, col, tone, TIER_COLUMN);
 				}
 			}
 		}
@@ -909,12 +927,13 @@ public final class OperatorSqlHighlighter {
 				}
 				Matcher m = BINARY_CMP.matcher(form);
 				if (m.matches()) {
-					String left = m.group(1).trim();
+					// Postgres Index Cond often wraps cols: (attributeid) = 'x'
+					String left = stripOuterParens(m.group(1).trim());
 					String op = m.group(2).trim();
-					String right = m.group(3).trim();
+					String right = stripOuterParens(m.group(3).trim());
 					String mirrored = mirrorOp(op);
-					out.add(right + " " + mirrored + " " + left);
 					out.add(left + " " + op + " " + right);
+					out.add(right + " " + mirrored + " " + left);
 				}
 			}
 		}
@@ -1112,6 +1131,9 @@ public final class OperatorSqlHighlighter {
 		} else if (tier == TIER_COND) {
 			// PEV expressionPattern: tolerate casts/parens/quotes/whitespace differences.
 			pattern = expressionPattern(needle);
+		} else if (tier == TIER_COLUMN && isSimpleIdentifier(needle)) {
+			// Condition columns: match bare col and the col in alias.col / table.col.
+			pattern = Pattern.compile("(?i)(?<![\\w$])" + identRx(needle) + "(?![\\w$])");
 		} else if (tone == Tone.SECONDARY && tier == TIER_BARE && isSimpleIdentifier(needle)) {
 			// Join aliases: paint standalone alias and alias.column qualifier uses.
 			pattern = Pattern.compile("(?i)(?<![\\w$.\"])" + identRx(needle) + "(?![\\w$])");

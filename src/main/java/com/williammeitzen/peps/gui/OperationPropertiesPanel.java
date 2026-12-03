@@ -662,22 +662,58 @@ public class OperationPropertiesPanel extends JTable {
 	}
 
 	/**
-	 * Do not let BorderLayout/BoxLayout stretch this table wider than its columns.
-	 * Stretching made the Property/Value divider feel capped by the other column's width.
+	 * Keep the header as wide as the Property+Value columns only. Under BoxLayout the
+	 * default header max-size is unbounded, so it stretches and paints an empty gutter
+	 * that looks like an untitled third column.
 	 */
 	@Override
-	public Dimension getPreferredSize() {
-		Dimension d = super.getPreferredSize();
+	protected JTableHeader createDefaultTableHeader() {
+		return new JTableHeader(columnModel) {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public Dimension getPreferredSize() {
+				Dimension d = super.getPreferredSize();
+				d.width = preferredColumnsWidth();
+				return d;
+			}
+
+			@Override
+			public Dimension getMaximumSize() {
+				return getPreferredSize();
+			}
+
+			@Override
+			public Dimension getMinimumSize() {
+				Dimension d = super.getMinimumSize();
+				d.width = Math.min(d.width, preferredColumnsWidth());
+				return d;
+			}
+		};
+	}
+
+	/** Pixel width of both columns (plus intercell spacing), matching {@link #getPreferredSize()}. */
+	private int preferredColumnsWidth() {
 		int width = 0;
 		TableColumnModel cols = getColumnModel();
 		for (int i = 0; i < cols.getColumnCount(); i++) {
 			width += cols.getColumn(i).getPreferredWidth();
 		}
 		width += getIntercellSpacing().width * Math.max(0, cols.getColumnCount());
-		if (getRowCount() == 0) {
+		if (getColumnCount() == 0 || getRowCount() == 0) {
 			width = Math.max(width, propertyColumnWidth + valueColumnWidth);
 		}
-		d.width = Math.max(width, MIN_COLUMN_WIDTH * 2);
+		return Math.max(width, MIN_COLUMN_WIDTH * 2);
+	}
+
+	/**
+	 * Do not let BorderLayout/BoxLayout stretch this table wider than its columns.
+	 * Stretching made the Property/Value divider feel capped by the other column's width.
+	 */
+	@Override
+	public Dimension getPreferredSize() {
+		Dimension d = super.getPreferredSize();
+		d.width = preferredColumnsWidth();
 		return d;
 	}
 

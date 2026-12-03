@@ -385,6 +385,40 @@ class OperatorSqlHighlighterTest {
 	}
 
 	@Test
+	void indexCondParenthesizedColMatchesAliasedSqlColumn() {
+		String sql = ""
+				+ "select a.attributeid, a.attributevalue, b.productid\n"
+				+ "from orderitemattribute a, orderitem b\n"
+				+ "where a.orderid = b.orderid\n"
+				+ "and a.attributeid = 'display-album'\n"
+				+ "and b.productid = 'ModernBook'";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Bitmap Heap Scan",
+				  "Relation Name": "orderitemattribute",
+				  "Alias": "a",
+				  "Plans": [{
+				    "Node Type": "Bitmap Index Scan",
+				    "Parent Relationship": "Outer",
+				    "Index Cond": "((attributeid) = 'display-album')"
+				  }]
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode bis = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.equalsIgnoreCase("Bitmap Index Scan"));
+		assertTrue(bis != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, bis.id);
+		assertTrue(hasAnyCovering(result, sql, "attributeid"),
+				"Index Cond (attributeid) should highlight a.attributeid in SQL");
+		assertTrue(OperatorSqlHighlighter.extractBareConditionIdentifiers(
+				"((attributeid) = 'display-album')").contains("attributeid"));
+		assertFalse(OperatorSqlHighlighter.extractBareConditionIdentifiers(
+				"((attributeid) = 'display-album')").contains("display"),
+				"string literal fragments must not become column tokens");
+	}
+
+	@Test
 	void indexCondBareColumnsHighlightWhenPlannerRewritesConstants() {
 		// Index Cond uses constants, but SQL still has the join columns.
 		String sql = ""

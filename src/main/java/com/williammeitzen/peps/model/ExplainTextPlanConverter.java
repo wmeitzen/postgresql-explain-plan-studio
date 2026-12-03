@@ -47,6 +47,8 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Hash Cond:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern JOIN_FILTER = Pattern.compile(
 			"^\\s*Join Filter:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern ONE_TIME_FILTER = Pattern.compile(
+			"^\\s*One-Time Filter:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern FILTER = Pattern.compile(
 			"^\\s*Filter:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern INDEX_COND = Pattern.compile(
@@ -535,7 +537,8 @@ public final class ExplainTextPlanConverter {
 		}
 		if (body.startsWith("Buffers:") || body.startsWith("Output:") || body.startsWith("Workers ")
 				|| body.startsWith("Hash Cond:") || body.startsWith("Join Filter:")
-				|| body.startsWith("Filter:") || body.startsWith("Index Cond:")
+				|| body.startsWith("One-Time Filter:") || body.startsWith("Filter:")
+				|| body.startsWith("Index Cond:")
 				|| body.startsWith("Recheck Cond:") || body.startsWith("Sort Key:")
 				|| body.startsWith("Sort Method:") || body.startsWith("Group Key:")
 				|| body.startsWith("CTE Name:") || body.startsWith("Inner Unique:")
@@ -1026,6 +1029,7 @@ public final class ExplainTextPlanConverter {
 		}
 		putExpressionIfMatch(node, body, HASH_COND, "Hash Cond");
 		putExpressionIfMatch(node, body, JOIN_FILTER, "Join Filter");
+		putExpressionIfMatch(node, body, ONE_TIME_FILTER, "One-Time Filter");
 		putExpressionIfMatch(node, body, FILTER, "Filter");
 		putExpressionIfMatch(node, body, INDEX_COND, "Index Cond");
 		putExpressionIfMatch(node, body, RECHECK_COND, "Recheck Cond");
