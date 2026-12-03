@@ -31,29 +31,33 @@ class OperatorSqlHighlighterTest {
 	}
 
 	@Test
-	void joinTwelveHighlightsOnPredicateNotRelations() {
+	void joinTwelveHighlightsPredicateAndAliasesOnly() {
 		OpNode join12 = findJoinWithInputs("all_cellline_derivation", "voc_term", "vt1");
 		HighlightResult result = OperatorSqlHighlighter.highlight(sampleSql, roots, join12.id);
 		assertTrue(hasPrimaryCovering(result, sampleSql, "d._creator_key = vt1._term_key"),
-				"join predicate outranks the input relations");
-		assertFalse(hasAnyCovering(result, sampleSql, "all_cellline_derivation d")
-				|| hasAnyCovering(result, sampleSql, "voc_term vt1"),
-				"relation names are fallback when the predicate matches");
+				"join predicate should highlight primary");
+		assertTrue(hasSecondaryCovering(result, sampleSql, "d"),
+				"alias d from join condition paints secondary");
+		assertTrue(hasSecondaryCovering(result, sampleSql, "vt1"),
+				"alias vt1 from join condition paints secondary");
+		assertFalse(coversRange(result, sampleSql, "all_cellline_derivation", Tone.PRIMARY),
+				"relation name is not a primary join highlight");
 		assertFalse(hasAnyCovering(result, sampleSql, "voc_term vt2"),
 				"vt2 should not highlight for join 12");
 	}
 
 	@Test
-	void joinElevenHighlightsVt2PredicateAndNestedPredicate() {
+	void joinElevenHighlightsOwnPredicateAndAliasesNotNestedCond() {
 		OpNode join12 = findJoinWithInputs("all_cellline_derivation", "voc_term", "vt1");
 		OpNode join11 = parentOf(join12);
 		HighlightResult result = OperatorSqlHighlighter.highlight(sampleSql, roots, join11.id);
 		assertTrue(hasPrimaryCovering(result, sampleSql, "d._vector_key = vt2._term_key"),
 				"expected vt2 predicate primary for join 11");
-		assertTrue(hasSecondaryCovering(result, sampleSql, "d._creator_key = vt1._term_key"),
-				"nested join predicate stays secondary");
-		assertFalse(hasAnyCovering(result, sampleSql, "voc_term vt2"),
-				"relation names fall back only when no predicate matches");
+		assertFalse(hasAnyCovering(result, sampleSql, "d._creator_key = vt1._term_key"),
+				"nested join predicate is not highlighted for the parent join");
+		assertTrue(hasSecondaryCovering(result, sampleSql, "d")
+				|| hasSecondaryCovering(result, sampleSql, "vt2"),
+				"aliases from this join's condition paint secondary");
 	}
 
 	@Test
@@ -101,7 +105,7 @@ class OperatorSqlHighlighterTest {
 		List<OpNode> anonRoots = OperatorSqlHighlighter.treeFromExplainJson(anon.plan);
 		OpNode nl = findFirstNestedLoop(anonRoots);
 		HighlightResult result = OperatorSqlHighlighter.highlight(anon.sql, anonRoots, nl.id);
-		assertFalse(result.spans.isEmpty(), "anonymized join should still highlight table spans");
+		assertFalse(result.spans.isEmpty(), "anonymized join should still highlight condition/aliases");
 	}
 
 	@Test
@@ -153,8 +157,8 @@ class OperatorSqlHighlighterTest {
 				"Sampling Method+Parameters should highlight TABLESAMPLE clause");
 		assertTrue(hasAnyCovering(result, sql, "REPEATABLE (42)"),
 				"Repeatable Seed should highlight REPEATABLE clause");
-		assertFalse(hasAnyCovering(result, sql, "acc_accession"),
-				"sampling clauses outrank the relation");
+		assertTrue(hasAnyCovering(result, sql, "acc_accession"),
+				"relation should still paint with sampling clauses");
 	}
 
 	@Test
@@ -286,7 +290,7 @@ class OperatorSqlHighlighterTest {
 	}
 
 	@Test
-	void scanFilterOutranksRelation() {
+	void scanFilterAndRelationBothHighlight() {
 		String sql = "SELECT * FROM schema_a.table_b b WHERE b.column_f > 1";
 		String json = """
 				[{"Plan": {
@@ -299,12 +303,13 @@ class OperatorSqlHighlighterTest {
 				""";
 		HighlightResult result = highlightOnly(sql, json, "Seq Scan");
 		assertTrue(hasPrimaryCovering(result, sql, "b.column_f > 1"));
-		assertFalse(hasAnyCovering(result, sql, "schema_a.table_b"),
-				"relation is fallback when the filter matches");
+		assertTrue(hasAnyCovering(result, sql, "schema_a.table_b")
+				|| hasAnyCovering(result, sql, "table_b b"),
+				"relation paints with the filter (PEV-style)");
 	}
 
 	@Test
-	void hashJoinPrefersHashCondOverInputRelations() {
+	void hashJoinHighlightsHashCondAndAliasesOnly() {
 		String sql = "SELECT * FROM schema_a.table_a a LEFT JOIN schema_a.table_b b ON a.column_f = b.column_f";
 		String json = """
 				[{"Plan": {
@@ -323,12 +328,103 @@ class OperatorSqlHighlighterTest {
 				""";
 		HighlightResult result = highlightOnly(sql, json, "Hash Join");
 		assertTrue(hasPrimaryCovering(result, sql, "a.column_f = b.column_f"));
-		assertFalse(hasAnyCovering(result, sql, "schema_a.table_a"));
-		assertFalse(hasAnyCovering(result, sql, "schema_a.table_b"));
+		assertTrue(hasSecondaryCovering(result, sql, "a"));
+		assertTrue(hasSecondaryCovering(result, sql, "b"));
+		assertFalse(coversRange(result, sql, "schema_a.table_a", Tone.PRIMARY));
+		assertFalse(coversRange(result, sql, "schema_a.table_b", Tone.PRIMARY));
 	}
 
 	@Test
-	void hashWrapperHighlightsTipFilter() {
+	void extractJoinAliasesFromMultiAndCondition() {
+		List<String> aliases = OperatorSqlHighlighter.extractJoinAliases(
+				"((c.oid = dsc.objoid) AND (a.attnum = dsc.objsubid))");
+		assertTrue(aliases.contains("c"));
+		assertTrue(aliases.contains("dsc"));
+		assertTrue(aliases.contains("a"));
+	}
+
+	@Test
+	void hashCondTableQualifiedMatchesBareSqlColumns() {
+		String sql = ""
+				+ "SELECT *\n"
+				+ "  FROM oorder\n"
+				+ "  JOIN order_line ON (ol_w_id = o_w_id\n"
+				+ "                      AND ol_d_id = o_w_id\n"
+				+ "                      AND ol_o_id = o_id)\n"
+				+ "WHERE o_w_id = 1";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Hash Join",
+				  "Join Type": "Inner",
+				  "Hash Cond": "(order_line.ol_o_id = oorder.o_id)",
+				  "Plans": [
+				    {"Node Type": "Seq Scan", "Parent Relationship": "Outer",
+				     "Relation Name": "order_line"},
+				    {"Node Type": "Hash", "Parent Relationship": "Inner", "Plans": [
+				      {"Node Type": "Seq Scan", "Parent Relationship": "Outer",
+				       "Relation Name": "oorder"}
+				    ]}
+				  ]
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Hash Join");
+		assertTrue(hasPrimaryCovering(result, sql, "ol_o_id = o_id")
+				|| (hasAnyCovering(result, sql, "ol_o_id") && hasAnyCovering(result, sql, "o_id")),
+				"dequalified Hash Cond or its columns should highlight in bare SQL");
+		assertTrue(hasSecondaryCovering(result, sql, "ol_o_id")
+				|| hasPrimaryCovering(result, sql, "ol_o_id = o_id"));
+		assertTrue(hasSecondaryCovering(result, sql, "o_id")
+				|| hasPrimaryCovering(result, sql, "ol_o_id = o_id"));
+		List<String> cols = OperatorSqlHighlighter.extractConditionColumnNames(
+				"(order_line.ol_o_id = oorder.o_id)");
+		assertTrue(cols.contains("ol_o_id"));
+		assertTrue(cols.contains("o_id"));
+		assertTrue(OperatorSqlHighlighter.conditionVariants("(order_line.ol_o_id = oorder.o_id)")
+				.stream().anyMatch(v -> v.replace(" ", "").equalsIgnoreCase("ol_o_id=o_id")
+						|| v.equalsIgnoreCase("ol_o_id = o_id")));
+	}
+
+	@Test
+	void indexCondBareColumnsHighlightWhenPlannerRewritesConstants() {
+		// Index Cond uses constants, but SQL still has the join columns.
+		String sql = ""
+				+ "SELECT *\n"
+				+ "  FROM oorder\n"
+				+ "  JOIN order_line ON (ol_w_id = o_w_id\n"
+				+ "                      AND ol_d_id = o_w_id\n"
+				+ "                      AND ol_o_id = o_id)\n"
+				+ "WHERE o_w_id = 1";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Bitmap Heap Scan",
+				  "Relation Name": "order_line",
+				  "Plans": [{
+				    "Node Type": "Bitmap Index Scan",
+				    "Parent Relationship": "Outer",
+				    "Index Name": "pk_order_line",
+				    "Index Cond": "((ol_w_id = 1) AND (ol_d_id = 1))"
+				  }]
+				}}]
+				""";
+		List<OpNode> tree = OperatorSqlHighlighter.treeFromExplainJson(json);
+		OpNode bis = walkFind(tree, n -> n.nodeType != null
+				&& n.nodeType.equalsIgnoreCase("Bitmap Index Scan"));
+		assertTrue(bis != null);
+		HighlightResult result = OperatorSqlHighlighter.highlight(sql, tree, bis.id);
+		assertFalse(hasAnyCovering(result, sql, "ol_w_id = 1"),
+				"full Index Cond equality should not match rewritten SQL");
+		assertTrue(hasAnyCovering(result, sql, "ol_w_id"),
+				"bare column ol_w_id from Index Cond should highlight");
+		assertTrue(hasAnyCovering(result, sql, "ol_d_id"),
+				"bare column ol_d_id from Index Cond should highlight");
+		List<String> idents = OperatorSqlHighlighter.extractBareConditionIdentifiers(
+				"((ol_w_id = 1) AND (ol_d_id = 1))");
+		assertTrue(idents.contains("ol_w_id"));
+		assertTrue(idents.contains("ol_d_id"));
+	}
+
+	@Test
+	void hashWrapperHighlightsTipFilterAndRelation() {
 		String sql = "SELECT * FROM schema_a.table_b b WHERE b.column_f > 1";
 		String json = """
 				[{"Plan": {
@@ -346,7 +442,76 @@ class OperatorSqlHighlighterTest {
 		HighlightResult result = highlightOnly(sql, json, "Hash");
 		assertTrue(hasPrimaryCovering(result, sql, "b.column_f > 1"),
 				"wrapper tip filter is a direct object");
-		assertFalse(hasAnyCovering(result, sql, "schema_a.table_b"));
+		assertTrue(hasAnyCovering(result, sql, "schema_a.table_b")
+				|| hasAnyCovering(result, sql, "table_b b"));
+	}
+
+	@Test
+	void expressionPatternMatchesUnspacedAndParenthesizedEquality() {
+		String sql = "SELECT * FROM a JOIN b ON (a.id)=(b.id)";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Hash Join",
+				  "Join Type": "Inner",
+				  "Hash Cond": "(a.id = b.id)",
+				  "Plans": [
+				    {"Node Type": "Seq Scan", "Parent Relationship": "Outer",
+				     "Relation Name": "a", "Alias": "a"},
+				    {"Node Type": "Hash", "Parent Relationship": "Inner", "Plans": [
+				      {"Node Type": "Seq Scan", "Parent Relationship": "Outer",
+				       "Relation Name": "b", "Alias": "b"}
+				    ]}
+				  ]
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Hash Join");
+		assertTrue(hasAnyCovering(result, sql, "a.id") && hasAnyCovering(result, sql, "b.id")
+				|| hasAnyCovering(result, sql, "(a.id)=(b.id)")
+				|| hasAnyCovering(result, sql, "a.id)=(b.id"),
+				"expressionPattern should bridge paren/spacing differences");
+	}
+
+	@Test
+	void aggregateGroupKeyHighlightsGroupBy() {
+		String sql = "SELECT b.column_f, count(*) FROM schema_a.table_b b GROUP BY b.column_f";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Aggregate",
+				  "Group Key": ["b.column_f"],
+				  "Plans": [{
+				    "Node Type": "Seq Scan",
+				    "Parent Relationship": "Outer",
+				    "Relation Name": "table_b",
+				    "Schema": "schema_a",
+				    "Alias": "b"
+				  }]
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Aggregate");
+		assertTrue(hasAnyCovering(result, sql, "GROUP BY") || hasAnyCovering(result, sql, "group by"),
+				"Group Key should paint GROUP BY");
+		assertTrue(hasAnyCovering(result, sql, "b.column_f"),
+				"Group Key expression should highlight");
+	}
+
+	@Test
+	void sortHighlightsOrderByKeyword() {
+		String sql = "SELECT * FROM wallet_transaction_line ORDER BY wallet_transaction_line.create_date DESC";
+		String json = """
+				[{"Plan": {
+				  "Node Type": "Sort",
+				  "Sort Key": ["wallet_transaction_line.create_date DESC"],
+				  "Plans": [{
+				    "Node Type": "Seq Scan",
+				    "Parent Relationship": "Outer",
+				    "Relation Name": "wallet_transaction_line",
+				    "Alias": "wallet_transaction_line"
+				  }]
+				}}]
+				""";
+		HighlightResult result = highlightOnly(sql, json, "Sort");
+		assertTrue(hasAnyCovering(result, sql, "ORDER BY") || hasAnyCovering(result, sql, "order by"),
+				"Sort should paint ORDER BY keyword");
 	}
 
 	@Test

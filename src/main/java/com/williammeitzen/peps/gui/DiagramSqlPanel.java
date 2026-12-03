@@ -84,17 +84,17 @@ public class DiagramSqlPanel extends JPanel {
 		footer = new JLabel(" ");
 		footer.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
 
-		// Swatches: "Direct input: cur/total" (singular, like Find's Occurrence) /
-		// "Child joins: N" (nested join *children* of the selection; not ancestors).
-		legendPrimary = new JLabel(" Direct input: 0/0 ");
+		// Swatches: primary = join/scan condition (or other direct objects);
+		// secondary = aliases taken from the join condition.
+		legendPrimary = new JLabel(" Condition: 0/0 ");
 		legendPrimary.setOpaque(true);
 		legendPrimary.setBorder(BorderFactory.createEmptyBorder(1, 4, 1, 4));
-		legendSecondary = new JLabel(" Child joins: 0 ");
+		legendSecondary = new JLabel(" Aliases: 0 ");
 		legendSecondary.setOpaque(true);
 		legendSecondary.setBorder(BorderFactory.createEmptyBorder(1, 4, 1, 4));
 
-		prevDirectBtn = createNavButton("◀ Previous", "Previous direct input");
-		nextDirectBtn = createNavButton("Next ▶", "Next direct input");
+		prevDirectBtn = createNavButton("◀ Previous", "Previous condition highlight");
+		nextDirectBtn = createNavButton("Next ▶", "Next condition highlight");
 		prevDirectBtn.addActionListener(e -> navigateDirect(-1));
 		nextDirectBtn.addActionListener(e -> navigateDirect(1));
 
@@ -226,8 +226,8 @@ public class DiagramSqlPanel extends JPanel {
 	private void updateLegendLabels() {
 		int total = primarySpans.size();
 		int current = (total == 0 || primaryIndex < 0) ? 0 : primaryIndex + 1;
-		legendPrimary.setText(" Direct input: " + current + "/" + total + " ");
-		legendSecondary.setText(" Child joins: " + secondaryCount + " ");
+		legendPrimary.setText(" Condition: " + current + "/" + total + " ");
+		legendSecondary.setText(" Aliases: " + secondaryCount + " ");
 		updateNavButtons();
 	}
 

@@ -22,9 +22,12 @@ import org.json.simple.Jsoner;
  * Conservative SQL highlighting for a selected plan operator's interesting objects
  * (relation/alias, index, key/cond text, etc.), including two-tone join input walks.
  *
- * <p>Within each tone, tokens are tried in specificity order and the first tier that
- * matches wins: conditions, then relation-alias forms, then schema-qualified names,
- * then bare names. A bare name never paints a {@code name.column} qualifier.
+ * <p>Selected-operator (primary) tokens paint every matching specificity tier so
+ * predicates and relations can highlight together, following PEV's
+ * {@code keyPatterns} behavior. Secondary (child-join) tokens still use
+ * first-tier-wins to avoid flooding. Condition/key text is matched with a PEV-style
+ * {@code expressionPattern} that tolerates casts, parentheses, quotes, and
+ * whitespace differences. A bare name never paints a {@code name.column} qualifier.
  */
 public final class OperatorSqlHighlighter {
 
@@ -146,14 +149,52 @@ public final class OperatorSqlHighlighter {
 	private static final String[] COND_KEYS = {
 			"Cache Key", "Hash Key", "Index Cond", "Hash Cond", "Merge Cond",
 			"Filter", "Join Filter", "One-Time Filter", "Recheck Cond", "TID Cond",
-			"Sort Key", "Presorted Key", "Sampling Method", "Sampling Parameters", "Repeatable Seed"
+			"Group Key", "Sort Key", "Presorted Key",
+			"Sampling Method", "Sampling Parameters", "Repeatable Seed"
 	};
+
+	/** Join-node predicates painted as primary (PEV CONDITION_PROPS join subset). */
+	private static final String[] JOIN_COND_KEYS = {
+			"Hash Cond", "Merge Cond", "Join Filter"
+	};
+
+	/** Qualifier before {@code .column} in a join condition → join alias / relation. */
+	private static final Pattern JOIN_ALIAS_QUALIFIER = Pattern.compile(
+			"(?i)(?<![\\w$.])((?:\"[^\"]+\")|[A-Za-z_][\\w$]*)\\s*\\.\\s*(?:\"[^\"]+\"|[A-Za-z_][\\w$]*)");
+
+	/** Column after {@code alias.} / {@code table.} in a condition. */
+	private static final Pattern JOIN_COLUMN_AFTER_DOT = Pattern.compile(
+			"(?i)(?:\"[^\"]+\"|[A-Za-z_][\\w$]*)\\s*\\.\\s*((?:\"[^\"]+\")|[A-Za-z_][\\w$]*)");
+
+	/** Strip {@code table.} / {@code alias.} so plan text can match bare SQL columns. */
+	private static final Pattern IDENT_QUALIFIER_PREFIX = Pattern.compile(
+			"(?i)(?<![\\w$.])(?:\"[^\"]+\"|[A-Za-z_][\\w$]*)\\s*\\.\\s*");
+
+	/**
+	 * Bare column/ident in a condition (not {@code alias.col}). Planner often rewrites
+	 * {@code ol_w_id = o_w_id} into Index Cond {@code ol_w_id = 1}; the bare name still
+	 * appears in SQL even when the full equality does not.
+	 */
+	private static final Pattern BARE_COND_IDENT = Pattern.compile(
+			"(?i)(?<![\\w$.])((?:\"[^\"]+\")|[A-Za-z_][\\w$]*)(?!\\s*\\.)");
+
+	private static final Set<String> COND_IDENT_STOPWORDS = Set.of(
+			"and", "or", "not", "is", "null", "true", "false", "between", "like", "ilike",
+			"similar", "to", "in", "any", "all", "some", "exists", "case", "when", "then",
+			"else", "end", "as", "asc", "desc", "nulls", "first", "last", "using", "distinct",
+			"coalesce", "greatest", "least", "nullif");
 
 	private static final Pattern BINARY_CMP = Pattern.compile(
 			"^(.+?)\\s*(=|<>|!=|<=|>=|<|>)\\s*(.+)$", Pattern.DOTALL);
 	/** Postgres casts may be multi-word (`double precision`, `character varying`, …). */
 	private static final Pattern CAST_SUFFIX = Pattern.compile(
 			"::[A-Za-z_][\\w$]*(?:\\s+[A-Za-z_][\\w$]*)*(?:\\s*\\[\\s*\\])?");
+	/** PEV cast strip: {@code ::type} / {@code ::type[]} before space, comma, paren, or EOS. */
+	private static final Pattern CAST_INLINE = Pattern.compile(
+			"::[\\w ]+?(?:\\[\\])?(?=[\\s),]|$)");
+	private static final Pattern EXPR_TOKEN = Pattern.compile(
+			"\"[^\"]+\"|'[^']*'|[\\w.$]+|[^\\s\\w()\"']+");
+	private static final Pattern NEVER_MATCH = Pattern.compile("(?!)");
 	private static final Pattern ORDER_SUFFIX = Pattern.compile(
 			"(?i)\\s+(ASC|DESC)(?:\\s+NULLS\\s+(?:FIRST|LAST))?\\s*$");
 	private static final Pattern NULLS_SUFFIX = Pattern.compile(
@@ -178,11 +219,13 @@ public final class OperatorSqlHighlighter {
 		}
 		Map<Integer, String> schemas = loadPropertyMap(idExplainPlan, "Schema");
 		Map<Integer, String> rechecks = loadPropertyMap(idExplainPlan, "Recheck Cond");
+		Map<Integer, String> tidConds = loadPropertyMap(idExplainPlan, "TID Cond");
 		Map<Integer, String> hashKeys = loadPropertyMap(idExplainPlan, "Hash Key");
 		Map<Integer, String> samplingMethods = loadPropertyMap(idExplainPlan, "Sampling Method");
 		Map<Integer, String> repeatableSeeds = loadPropertyMap(idExplainPlan, "Repeatable Seed");
 		Map<Integer, String> sortKeys = loadArrayPropertyJoined(idExplainPlan, "Sort Key");
 		Map<Integer, String> presortedKeys = loadArrayPropertyJoined(idExplainPlan, "Presorted Key");
+		Map<Integer, String> groupKeys = loadArrayPropertyJoined(idExplainPlan, "Group Key");
 		Map<Integer, String> samplingParams = loadArrayPropertyJoined(idExplainPlan, "Sampling Parameters");
 		Map<Integer, String> functionNames = loadPropertyMap(idExplainPlan, "Function Name");
 		if (functionNames.isEmpty()) {
@@ -208,6 +251,9 @@ public final class OperatorSqlHighlighter {
 			if (rechecks.containsKey(id)) {
 				putCond(conds, "Recheck Cond", rechecks.get(id));
 			}
+			if (tidConds.containsKey(id)) {
+				putCond(conds, "TID Cond", tidConds.get(id));
+			}
 			if (hashKeys.containsKey(id)) {
 				putCond(conds, "Hash Key", hashKeys.get(id));
 			}
@@ -216,6 +262,9 @@ public final class OperatorSqlHighlighter {
 			}
 			if (presortedKeys.containsKey(id)) {
 				putCond(conds, "Presorted Key", presortedKeys.get(id));
+			}
+			if (groupKeys.containsKey(id)) {
+				putCond(conds, "Group Key", groupKeys.get(id));
 			}
 			if (samplingMethods.containsKey(id)) {
 				putCond(conds, "Sampling Method", samplingMethods.get(id));
@@ -278,44 +327,43 @@ public final class OperatorSqlHighlighter {
 		// Limit is a SQL clause node, not a wrapper: highlight LIMIT/OFFSET/FETCH only.
 		if (selected != null && isLimitNode(selected.nodeType)) {
 			addLimitClauseSpans(spans, masked);
-			return new HighlightResult(mergeSpans(spans));
+			return new HighlightResult(mergeSpans(spans, masked));
 		}
 
 		Map<String, TokenMark> tokens = new LinkedHashMap<>();
 		if (selected != null) {
-			collectInteresting(selected, Tone.PRIMARY, tokens, true);
 			if (selected.isJoin()) {
-				walkJoinInputs(selected, tokens);
-			} else if (isWrapper(selected.nodeType)) {
-				walkWrapperChain(selected, Tone.PRIMARY, tokens);
+				// PEV-like: primary = join condition only; secondary = aliases used in it.
+				collectJoinHighlightTokens(selected, tokens);
+			} else {
+				collectInteresting(selected, Tone.PRIMARY, tokens, true);
+				if (isWrapper(selected.nodeType)) {
+					walkWrapperChain(selected, Tone.PRIMARY, tokens);
+				}
 			}
 		}
 
-		spans.addAll(matchFirstMatchingTier(sql, masked, tokens, Tone.PRIMARY));
-		spans.addAll(matchFirstMatchingTier(sql, masked, tokens, Tone.SECONDARY));
-		spans = mergeSpans(spans);
+		// Primary: paint every matching tier. Secondary (join aliases): all matches.
+		spans.addAll(matchAllTiers(sql, masked, tokens, Tone.PRIMARY));
+		spans.addAll(matchAllTiers(sql, masked, tokens, Tone.SECONDARY));
+		spans = mergeSpans(spans, masked);
 		return new HighlightResult(spans);
 	}
 
 	/**
-	 * Try tiers from most specific to broadest. The first tier with any match supplies
-	 * every span for this tone; broader tiers are not painted.
+	 * Paint every specificity tier that yields matches for this tone (PEV-style).
 	 */
-	private static List<Span> matchFirstMatchingTier(String sql, String masked, Map<String, TokenMark> tokens,
-			Tone tone) {
+	private static List<Span> matchAllTiers(String sql, String masked, Map<String, TokenMark> tokens, Tone tone) {
+		List<Span> all = new ArrayList<>();
 		for (int tier = TIER_COND; tier <= TIER_BARE; tier++) {
-			List<Span> tierSpans = new ArrayList<>();
 			for (Map.Entry<String, TokenMark> e : tokens.entrySet()) {
 				TokenMark mark = e.getValue();
 				if (mark.tone == tone && mark.tier == tier) {
-					addMatches(tierSpans, sql, masked, e.getKey(), tone);
+					addMatches(all, sql, masked, e.getKey(), tone, tier);
 				}
 			}
-			if (!tierSpans.isEmpty()) {
-				return tierSpans;
-			}
 		}
-		return List.of();
+		return all;
 	}
 
 	private static boolean isLimitNode(String nodeType) {
@@ -332,40 +380,166 @@ public final class OperatorSqlHighlighter {
 		}
 	}
 
-	private static void walkJoinInputs(OpNode join, Map<String, TokenMark> tokens) {
-		OpNode left = childByRelationship(join, "Outer");
-		OpNode right = childByRelationship(join, "Inner");
-		if (left == null && right == null && join.children.size() >= 1) {
-			// Fallback when Parent Relationship is missing
-			List<OpNode> planChildren = planInputChildren(join);
-			if (planChildren.size() >= 1) {
-				left = planChildren.get(0);
-			}
-			if (planChildren.size() >= 2) {
-				right = planChildren.get(1);
+	/**
+	 * Primary = join predicate text; secondary = aliases appearing in that predicate.
+	 * Prefer Hash/Merge/Join Filter on the join node; if none (typical Nested Loop),
+	 * use Index Cond / Recheck Cond / Filter from the inner tip scan.
+	 */
+	private static void collectJoinHighlightTokens(OpNode join, Map<String, TokenMark> tokens) {
+		List<String> condTexts = new ArrayList<>();
+		for (String key : JOIN_COND_KEYS) {
+			String raw = join.conds.get(key);
+			if (raw != null && !raw.isBlank()) {
+				condTexts.add(raw);
 			}
 		}
-		classifyInput(left, tokens);
-		classifyInput(right, tokens);
+		if (condTexts.isEmpty()) {
+			OpNode inner = joinInputTip(join, "Inner");
+			if (inner == null) {
+				inner = joinInputTip(join, "Outer");
+			}
+			if (inner != null) {
+				for (String key : new String[] { "Index Cond", "Recheck Cond", "Filter" }) {
+					String raw = inner.conds.get(key);
+					if (raw != null && !raw.isBlank()) {
+						condTexts.add(raw);
+					}
+				}
+			}
+		}
+		LinkedHashSet<String> aliases = new LinkedHashSet<>();
+		LinkedHashSet<String> columns = new LinkedHashSet<>();
+		for (String raw : condTexts) {
+			for (String part : splitCommaTopLevel(raw)) {
+				for (String variant : conditionVariants(part)) {
+					putToken(tokens, variant, Tone.PRIMARY, TIER_COND);
+				}
+			}
+			aliases.addAll(extractJoinAliases(raw));
+			columns.addAll(extractConditionColumnNames(raw));
+			columns.addAll(extractBareConditionIdentifiers(raw));
+		}
+		for (String alias : aliases) {
+			putToken(tokens, alias, Tone.SECONDARY, TIER_BARE);
+		}
+		// Columns from the predicate (bare or after table./alias.), e.g. ol_o_id / o_id
+		// when Hash Cond is order_line.ol_o_id = oorder.o_id but SQL has ol_o_id = o_id.
+		for (String col : columns) {
+			if (!aliases.contains(col)) {
+				putToken(tokens, col, Tone.SECONDARY, TIER_BARE);
+			}
+		}
 	}
 
-	private static void classifyInput(OpNode input, Map<String, TokenMark> tokens) {
-		if (input == null || isInitOrSubplan(input)) {
-			return;
+	private static OpNode joinInputTip(OpNode join, String relationship) {
+		OpNode input = childByRelationship(join, relationship);
+		if (input == null) {
+			List<OpNode> kids = planInputChildren(join);
+			if ("Outer".equalsIgnoreCase(relationship) && !kids.isEmpty()) {
+				input = kids.get(0);
+			} else if ("Inner".equalsIgnoreCase(relationship) && kids.size() >= 2) {
+				input = kids.get(1);
+			}
 		}
-		OpNode tip = descendToScanOrJoin(input);
-		if (tip == null) {
-			return;
+		return descendToScanOrJoin(input);
+	}
+
+	/**
+	 * Column names after {@code table.} / {@code alias.} — e.g.
+	 * {@code order_line.ol_o_id = oorder.o_id} → {@code ol_o_id}, {@code o_id}.
+	 */
+	static List<String> extractConditionColumnNames(String rawCondition) {
+		LinkedHashSet<String> out = new LinkedHashSet<>();
+		if (rawCondition == null || rawCondition.isBlank()) {
+			return List.of();
 		}
-		if (tip.isJoin()) {
-			collectRelationsUnder(tip, Tone.SECONDARY, tokens);
-			collectCondsUnder(tip, Tone.SECONDARY, tokens);
-		} else {
-			// Tip scan's own predicate is a direct object of this input, same as its relation.
-			collectInteresting(tip, Tone.PRIMARY, tokens, true);
-			// Also collect key/cond from wrappers along the path (e.g. Memoize Cache Key)
-			collectWrapperCondsAlong(input, tip, Tone.PRIMARY, tokens);
+		for (String part : splitAndTopLevel(stripOuterParens(rawCondition.trim()))) {
+			String noCast = CAST_INLINE.matcher(stripOuterParens(part.trim())).replaceAll("");
+			Matcher m = JOIN_COLUMN_AFTER_DOT.matcher(noCast);
+			while (m.find()) {
+				String col = unwrapQuotedIdent(m.group(1));
+				if (col == null || col.isBlank()) {
+					continue;
+				}
+				if (COND_IDENT_STOPWORDS.contains(col.toLowerCase(Locale.ROOT))) {
+					continue;
+				}
+				out.add(col);
+			}
 		}
+		return new ArrayList<>(out);
+	}
+
+	/** Drop {@code rel.} / {@code alias.} prefixes so plan quals can match bare SQL columns. */
+	static String stripIdentQualifiers(String expr) {
+		if (expr == null || expr.isBlank()) {
+			return expr;
+		}
+		return IDENT_QUALIFIER_PREFIX.matcher(expr).replaceAll("");
+	}
+
+	/**
+	 * Bare identifiers in a condition (not qualifiers of {@code ident.col}), excluding
+	 * SQL keywords — e.g. {@code ((ol_w_id = 1) AND (ol_d_id = 1))} → {@code ol_w_id},
+	 * {@code ol_d_id}.
+	 */
+	static List<String> extractBareConditionIdentifiers(String rawCondition) {
+		LinkedHashSet<String> out = new LinkedHashSet<>();
+		if (rawCondition == null || rawCondition.isBlank()) {
+			return List.of();
+		}
+		for (String part : splitAndTopLevel(stripOuterParens(rawCondition.trim()))) {
+			String noCast = CAST_INLINE.matcher(stripOuterParens(part.trim())).replaceAll("");
+			Matcher m = BARE_COND_IDENT.matcher(noCast);
+			while (m.find()) {
+				String ident = unwrapQuotedIdent(m.group(1));
+				if (ident == null || ident.isBlank()) {
+					continue;
+				}
+				if (COND_IDENT_STOPWORDS.contains(ident.toLowerCase(Locale.ROOT))) {
+					continue;
+				}
+				if (ident.chars().allMatch(Character::isDigit)) {
+					continue;
+				}
+				out.add(ident);
+			}
+		}
+		return new ArrayList<>(out);
+	}
+
+	private static String unwrapQuotedIdent(String ident) {
+		if (ident == null) {
+			return null;
+		}
+		String a = ident.trim();
+		if (a.length() >= 2 && a.startsWith("\"") && a.endsWith("\"")) {
+			a = a.substring(1, a.length() - 1);
+		}
+		return a.isBlank() ? null : a;
+	}
+
+	/**
+	 * Collect {@code alias} from {@code alias.column} (and quoted forms) in a join
+	 * condition — e.g. {@code c.oid = dsc.objoid AND a.attnum = dsc.objsubid}
+	 * → {@code c}, {@code dsc}, {@code a}.
+	 */
+	static List<String> extractJoinAliases(String rawCondition) {
+		LinkedHashSet<String> out = new LinkedHashSet<>();
+		if (rawCondition == null || rawCondition.isBlank()) {
+			return List.of();
+		}
+		for (String part : splitAndTopLevel(stripOuterParens(rawCondition.trim()))) {
+			String noCast = CAST_INLINE.matcher(stripOuterParens(part.trim())).replaceAll("");
+			Matcher m = JOIN_ALIAS_QUALIFIER.matcher(noCast);
+			while (m.find()) {
+				String alias = unwrapQuotedIdent(m.group(1));
+				if (alias != null && !isGeneratedAlias(alias)) {
+					out.add(alias);
+				}
+			}
+		}
+		return new ArrayList<>(out);
 	}
 
 	private static void walkWrapperChain(OpNode wrapper, Tone tone, Map<String, TokenMark> tokens) {
@@ -373,9 +547,9 @@ public final class OperatorSqlHighlighter {
 		if (tip == null) {
 			return;
 		}
-		if (tip.isJoin()) {
-			collectRelationsUnder(tip, Tone.SECONDARY, tokens);
-			collectCondsUnder(tip, Tone.SECONDARY, tokens);
+		if (tip != null && tip.isJoin()) {
+			// Wrapper over a join: same as selecting the join (condition + aliases).
+			collectJoinHighlightTokens(tip, tokens);
 		} else {
 			collectInteresting(tip, tone, tokens, true);
 		}
@@ -432,7 +606,7 @@ public final class OperatorSqlHighlighter {
 		if (node.hasRelationOrCte()) {
 			addRelationTokens(node, tone, tokens);
 			addNameToken(node.indexName, tone, tokens);
-			addNameToken(node.functionName, tone, tokens);
+			addFunctionToken(node.functionName, tone, tokens);
 		}
 		for (OpNode child : node.children) {
 			if (isInitOrSubplan(child)) {
@@ -462,7 +636,7 @@ public final class OperatorSqlHighlighter {
 	private static void collectInteresting(OpNode node, Tone tone, Map<String, TokenMark> tokens, boolean includeConds) {
 		addRelationTokens(node, tone, tokens);
 		addNameToken(node.indexName, tone, tokens);
-		addNameToken(node.functionName, tone, tokens);
+		addFunctionToken(node.functionName, tone, tokens);
 		if (includeConds) {
 			addCondTokens(node, tone, tokens);
 		}
@@ -513,6 +687,8 @@ public final class OperatorSqlHighlighter {
 	}
 
 	private static void addCondTokens(OpNode node, Tone tone, Map<String, TokenMark> tokens) {
+		boolean addedGroupKey = false;
+		boolean addedSortKey = false;
 		for (String key : COND_KEYS) {
 			String raw = node.conds.get(key);
 			if (raw == null || raw.isBlank()) {
@@ -530,7 +706,19 @@ public final class OperatorSqlHighlighter {
 				addRepeatableSeedTokens(raw, tone, tokens);
 				continue;
 			}
+			if ("Group Key".equals(key)) {
+				addedGroupKey = true;
+				for (String part : splitCommaTopLevel(raw)) {
+					for (String variant : conditionVariants(part)) {
+						putToken(tokens, variant, tone, TIER_COND);
+					}
+				}
+				continue;
+			}
 			if ("Sort Key".equals(key) || "Presorted Key".equals(key)) {
+				if ("Sort Key".equals(key)) {
+					addedSortKey = true;
+				}
 				for (String part : splitCommaTopLevel(raw)) {
 					for (String variant : sortKeyVariants(part)) {
 						putToken(tokens, variant, tone, TIER_COND);
@@ -542,7 +730,22 @@ public final class OperatorSqlHighlighter {
 				for (String variant : conditionVariants(part)) {
 					putToken(tokens, variant, tone, TIER_COND);
 				}
+				// Planner may rewrite/qualify cols; still paint column names used in SQL.
+				for (String ident : extractBareConditionIdentifiers(part)) {
+					putToken(tokens, ident, tone, TIER_BARE);
+				}
+				for (String col : extractConditionColumnNames(part)) {
+					putToken(tokens, col, tone, TIER_BARE);
+				}
 			}
+		}
+		if (addedGroupKey) {
+			putToken(tokens, "GROUP BY", tone, TIER_COND);
+		}
+		// PEV paints ORDER BY for Sort, but not Incremental Sort.
+		if (addedSortKey && node.nodeType != null
+				&& "Sort".equalsIgnoreCase(node.nodeType.trim())) {
+			putToken(tokens, "ORDER BY", tone, TIER_COND);
 		}
 	}
 
@@ -644,6 +847,14 @@ public final class OperatorSqlHighlighter {
 		putToken(tokens, name, tone, tierForName(name));
 	}
 
+	/** PEV matches {@code Function Name} as {@code name\s*(}. */
+	private static void addFunctionToken(String name, Tone tone, Map<String, TokenMark> tokens) {
+		if (name == null || name.isBlank() || isGeneratedAlias(name)) {
+			return;
+		}
+		putToken(tokens, name.trim() + "(", tone, tierForName(name));
+	}
+
 	private static int tierForName(String name) {
 		return name != null && name.indexOf('.') >= 0 ? TIER_QUALIFIED : TIER_BARE;
 	}
@@ -687,14 +898,24 @@ public final class OperatorSqlHighlighter {
 			String noCast = CAST_SUFFIX.matcher(c).replaceAll("");
 			out.add(c);
 			out.add(noCast);
-			Matcher m = BINARY_CMP.matcher(noCast);
-			if (m.matches()) {
-				String left = m.group(1).trim();
-				String op = m.group(2).trim();
-				String right = m.group(3).trim();
-				String mirrored = mirrorOp(op);
-				out.add(right + " " + mirrored + " " + left);
-				out.add(left + " " + op + " " + right);
+			// Plan often qualifies cols (order_line.ol_o_id); SQL may use bare ol_o_id.
+			String dequalified = stripIdentQualifiers(noCast).trim();
+			if (!dequalified.isEmpty() && !dequalified.equals(noCast)) {
+				out.add(dequalified);
+			}
+			for (String form : new String[] { noCast, dequalified }) {
+				if (form == null || form.isBlank()) {
+					continue;
+				}
+				Matcher m = BINARY_CMP.matcher(form);
+				if (m.matches()) {
+					String left = m.group(1).trim();
+					String op = m.group(2).trim();
+					String right = m.group(3).trim();
+					String mirrored = mirrorOp(op);
+					out.add(right + " " + mirrored + " " + left);
+					out.add(left + " " + op + " " + right);
+				}
 			}
 		}
 		out.removeIf(s -> s == null || s.isBlank());
@@ -874,21 +1095,118 @@ public final class OperatorSqlHighlighter {
 		return new String(chars);
 	}
 
-	private static void addMatches(List<Span> spans, String sql, String masked, String token, Tone tone) {
+	private static void addMatches(List<Span> spans, String sql, String masked, String token, Tone tone,
+			int tier) {
 		if (token == null || token.isBlank()) {
 			return;
 		}
 		String needle = token.trim();
-		boolean aliasEqualsTable = false;
-		String[] parts = needle.split("\\s+");
-		if (parts.length == 2 && parts[0].equalsIgnoreCase(parts[1])) {
-			aliasEqualsTable = true;
+		Pattern pattern;
+		if (tier == TIER_COND && needle.endsWith("(") && needle.length() > 1) {
+			// Function Name: require the opening paren like PEV (`name\s*\(`).
+			String fn = needle.substring(0, needle.length() - 1).trim();
+			pattern = Pattern.compile("(?i)\\b" + identRx(fn) + "\\s*\\(");
+		} else if (tier == TIER_COND && needle.indexOf('(') >= 0) {
+			// Structured clauses we emit with parens (SYSTEM (10), REPEATABLE (42)).
+			pattern = buildTokenPattern(needle, false);
+		} else if (tier == TIER_COND) {
+			// PEV expressionPattern: tolerate casts/parens/quotes/whitespace differences.
+			pattern = expressionPattern(needle);
+		} else if (tone == Tone.SECONDARY && tier == TIER_BARE && isSimpleIdentifier(needle)) {
+			// Join aliases: paint standalone alias and alias.column qualifier uses.
+			pattern = Pattern.compile("(?i)(?<![\\w$.\"])" + identRx(needle) + "(?![\\w$])");
+		} else {
+			boolean aliasEqualsTable = false;
+			String[] parts = needle.split("\\s+");
+			if (parts.length == 2 && parts[0].equalsIgnoreCase(parts[1])) {
+				aliasEqualsTable = true;
+			}
+			pattern = buildTokenPattern(needle, aliasEqualsTable);
 		}
-		Pattern pattern = buildTokenPattern(needle, aliasEqualsTable);
 		Matcher m = pattern.matcher(masked);
 		while (m.find()) {
+			if (m.start() == m.end()) {
+				continue;
+			}
 			spans.add(new Span(m.start(), m.end(), tone));
 		}
+	}
+
+	/**
+	 * PEV-faithful expression matcher: strip casts, tokenize, join with flexible
+	 * {@code [\s()"]*} so plan text can match user SQL despite formatting differences.
+	 */
+	static Pattern expressionPattern(String expr) {
+		if (expr == null || expr.isBlank()) {
+			return NEVER_MATCH;
+		}
+		String stripped = CAST_INLINE.matcher(expr).replaceAll("");
+		List<String> tokens = tokenizeExpression(stripped);
+		if (tokens.isEmpty() || tokens.size() > 40) {
+			return NEVER_MATCH;
+		}
+		StringBuilder body = new StringBuilder();
+		for (int i = 0; i < tokens.size(); i++) {
+			if (i > 0) {
+				body.append("[\\s()\"]*");
+			}
+			String t = tokens.get(i);
+			if (t.length() >= 2 && t.startsWith("\"") && t.endsWith("\"")) {
+				t = t.substring(1, t.length() - 1);
+			}
+			body.append(Pattern.quote(t));
+		}
+		String first = tokens.get(0);
+		String last = tokens.get(tokens.size() - 1);
+		String start = startsWithWordChar(first) ? "\\b" : "";
+		String end = endsWithWordChar(last) ? "\\b" : "";
+		return Pattern.compile("(?i)" + start + body + end);
+	}
+
+	static List<String> tokenizeExpression(String expr) {
+		List<String> tokens = new ArrayList<>();
+		if (expr == null || expr.isBlank()) {
+			return tokens;
+		}
+		Matcher m = EXPR_TOKEN.matcher(expr);
+		while (m.find()) {
+			tokens.add(m.group());
+		}
+		return tokens;
+	}
+
+	private static boolean isSimpleIdentifier(String token) {
+		if (token == null || token.isBlank()) {
+			return false;
+		}
+		String t = token.trim();
+		if (t.indexOf('.') >= 0 || t.indexOf(' ') >= 0 || t.indexOf('(') >= 0) {
+			return false;
+		}
+		return t.matches("(?:\"[^\"]+\"|[A-Za-z_][\\w$]*)");
+	}
+
+	private static boolean startsWithWordChar(String token) {
+		if (token == null || token.isEmpty()) {
+			return false;
+		}
+		char c = token.charAt(0);
+		return Character.isLetterOrDigit(c) || c == '_' || c == '"';
+	}
+
+	private static boolean endsWithWordChar(String token) {
+		if (token == null || token.isEmpty()) {
+			return false;
+		}
+		String bare = token;
+		if (bare.length() >= 2 && bare.startsWith("\"") && bare.endsWith("\"")) {
+			bare = bare.substring(1, bare.length() - 1);
+		}
+		if (bare.isEmpty()) {
+			return false;
+		}
+		char c = bare.charAt(bare.length() - 1);
+		return Character.isLetterOrDigit(c) || c == '_' || c == '"';
 	}
 
 	private static Pattern buildTokenPattern(String token, boolean aliasEqualsTable) {
@@ -968,6 +1286,14 @@ public final class OperatorSqlHighlighter {
 	}
 
 	private static List<Span> mergeSpans(List<Span> spans) {
+		return mergeSpans(spans, null);
+	}
+
+	/**
+	 * Merge overlapping spans; when {@code sqlOrMasked} is provided, also merge
+	 * adjacent spans separated only by whitespace (PEV: GROUP BY + key reads as one).
+	 */
+	private static List<Span> mergeSpans(List<Span> spans, String sqlOrMasked) {
 		if (spans.isEmpty()) {
 			return spans;
 		}
@@ -981,7 +1307,7 @@ public final class OperatorSqlHighlighter {
 			boolean absorbed = false;
 			for (int i = 0; i < out.size(); i++) {
 				Span e = out.get(i);
-				if (overlaps(e, s)) {
+				if (overlapsOrWhitespaceAdjacent(e, s, sqlOrMasked)) {
 					Tone tone = e.tone == Tone.PRIMARY || s.tone == Tone.PRIMARY ? Tone.PRIMARY : Tone.SECONDARY;
 					out.set(i, new Span(Math.min(e.start, s.start), Math.max(e.end, s.end), tone));
 					absorbed = true;
@@ -998,6 +1324,26 @@ public final class OperatorSqlHighlighter {
 
 	private static boolean overlaps(Span a, Span b) {
 		return a.start < b.end && b.start < a.end;
+	}
+
+	private static boolean overlapsOrWhitespaceAdjacent(Span a, Span b, String text) {
+		if (overlaps(a, b) || a.end == b.start || b.end == a.start) {
+			return true;
+		}
+		if (text == null || text.isEmpty()) {
+			return false;
+		}
+		Span earlier = a.start <= b.start ? a : b;
+		Span later = a.start <= b.start ? b : a;
+		if (earlier.end > later.start || later.start > text.length()) {
+			return false;
+		}
+		for (int i = earlier.end; i < later.start; i++) {
+			if (!Character.isWhitespace(text.charAt(i))) {
+				return false;
+			}
+		}
+		return earlier.end < later.start;
 	}
 
 	private static OpNode childByRelationship(OpNode parent, String rel) {
