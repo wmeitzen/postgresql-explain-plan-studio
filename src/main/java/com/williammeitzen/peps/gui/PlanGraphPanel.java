@@ -5008,9 +5008,8 @@ from explain_plan_operator_annotations order by id_explain_plan_property, worker
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		Database.dml(strSQL);
 
-		// Font metrics for the replacement arrow label
-		FontMetrics neverFm = getFontMetrics(new Font(
-				ACTUAL_MASS_ARROW_FONT_NAME, ACTUAL_MASS_ARROW_FONT_STYLE, withZoom(ACTUAL_MASS_ARROW_FONT_SIZE)));
+		// Font metrics for the replacement arrow label (same font family drawArrowAndText uses).
+		FontMetrics neverFm = arrowTextFontMetrics();
 		int neverWidth = neverFm.stringWidth("Never executed");
 		int neverHeight = neverFm.getAscent();
 		Database.dml("update explain_plan_operator_annotations set\n"
@@ -6533,11 +6532,21 @@ order by id_explain_plan_property;
 			if (plan_width_is_zero == true)
 				arrowTextColor = PLAN_WIDTH_0_ARROW_FONT_COLOR;
 
+			if (arrowTextFont == null) {
+				// Ratio line-thickness modes have no mass/rows arrow font — still style Never executed.
+				arrowTextFont = new Font(ACTUAL_MASS_ARROW_FONT_NAME, ACTUAL_MASS_ARROW_FONT_STYLE,
+						withZoom(ACTUAL_MASS_ARROW_FONT_SIZE));
+				if (arrowTextColor == null) {
+					arrowTextColor = ACTUAL_MASS_ARROW_FONT_COLOR;
+				}
+			}
 			g.setFont(arrowTextFont);
 			FontMetrics arrowFm = g.getFontMetrics();
-			int arrowWidth = arrowTextFont != null
-					? Math.max(arrowFm.stringWidth(arrow_text), arrow_text_fontmetrics_width)
-					: arrow_text_fontmetrics_width;
+			// Right-justify against the operator box using the painted string width.
+			// Stored arrow_text_fontmetrics_width is for column layout only; using max()
+			// here left a visible gap when the reserved width was larger than the string
+			// (common for "Never executed").
+			int arrowWidth = arrowFm.stringWidth(arrow_text);
 			// Sit just above this arrow's stroke (thickness varies per operator).
 			int shaftCenterY = GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2;
 			int shaftTopY = shaftCenterY - Math.max(1, arrow_line_thickness) / 2;
@@ -7782,9 +7791,13 @@ order by id_explain_plan_property;
 		}
 
 		String arrowText = row.getString("arrow_text");
+		Integer operatorId = row.getInteger("id_explain_plan_property");
+		if (operatorId != null && isNeverExecutedOperator(operatorId.intValue())) {
+			arrowText = "Never executed";
+		}
 		if (arrowText != null && !arrowText.isEmpty()) {
-			int arrowW = Math.max(arrowFm.stringWidth(arrowText),
-					row.getInteger("arrow_text_fontmetrics_width"));
+			// Match drawArrowAndText: flush to the box using the painted string width.
+			int arrowW = arrowFm.stringWidth(arrowText);
 			int arrowBottomMargin = row.getInteger("arrow_text_bottom_margin");
 			int arrowThickness = 1;
 			if (row.get("arrow_line_thickness") != null) {
