@@ -36,9 +36,12 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URL;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,6 +67,7 @@ import org.json.simple.JsonObject;
 import org.json.simple.Jsoner;
 import com.williammeitzen.peps.gui.Utils.LineThicknesses;
 import com.williammeitzen.peps.gui.Utils.PercentageBy;
+import com.williammeitzen.peps.gui.Utils.PlanLayoutOrientation;
 import com.williammeitzen.peps.model.Database;
 import com.williammeitzen.peps.model.ExplainTextPlanConverter;
 import com.williammeitzen.peps.model.OperatorWarnings;
@@ -93,11 +97,14 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private static LineThicknesses preferredLineThicknessBy = LineThicknesses.ACTUAL_DATA_MASS;
 	/** Shared Cost vs Time Difference slider preference (1=TIME, 2=COST). */
 	private static int preferredSliderType = SliderPanel.SLIDER_TYPE_COST;
+	/** Shared Plan Diagram layout orientation (root edge / cross packing). */
+	private static PlanLayoutOrientation preferredPlanLayout = PlanLayoutOrientation.LEFT_TOP;
 	/** Skip config writes while applying auto-fallback for a given plan. */
 	private static boolean suppressDiagramOptionSave = false;
 	private int intZoomPercentage = preferredZoomPercentage;
 	private PercentageBy percentageBy = preferredPercentageBy;
 	private LineThicknesses enmLineThicknessBy = preferredLineThicknessBy;
+	private PlanLayoutOrientation planLayoutOrientation = preferredPlanLayout;
 	private Double dblPlanTimeSliderMs = 0d;
 	private Double dblPlanCostSlider = 0d;
 	private int sliderType = preferredSliderType; // SLIDER_TYPE_TIME -or- SLIDER_TYPE_COST
@@ -241,6 +248,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		this.intZoomPercentage = preferredZoomPercentage;
 		this.percentageBy = preferredPercentageBy;
 		this.enmLineThicknessBy = preferredLineThicknessBy;
+		this.planLayoutOrientation = preferredPlanLayout;
 		this.sliderType = preferredSliderType;
 		this.addMouseListener(this);
 		this.addMouseMotionListener(this);
@@ -256,13 +264,14 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	}
 
 	/**
-	 * Load Percentage By, Line Thickness By, and slider mode from config
+	 * Load Percentage By, Line Thickness By, slider mode, and plan layout from config
 	 * (call once after {@link Database#init()}).
 	 */
 	public static void loadPreferredDiagramOptionsFromConfig() {
 		preferredPercentageBy = parsePercentageBy(Database.loadDiagramPercentageBy());
 		preferredLineThicknessBy = parseLineThicknessBy(Database.loadDiagramLineThicknessBy());
 		preferredSliderType = Database.loadDiagramSliderType();
+		preferredPlanLayout = parsePlanLayoutOrientation(Database.loadDiagramPlanLayout());
 	}
 
 	private static PercentageBy parsePercentageBy(String raw) {
@@ -287,6 +296,17 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		}
 	}
 
+	private static PlanLayoutOrientation parsePlanLayoutOrientation(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return PlanLayoutOrientation.LEFT_TOP;
+		}
+		try {
+			return PlanLayoutOrientation.valueOf(raw.trim());
+		} catch (IllegalArgumentException ex) {
+			return PlanLayoutOrientation.LEFT_TOP;
+		}
+	}
+
 	public static int getPreferredZoomPercentage() {
 		return preferredZoomPercentage;
 	}
@@ -301,6 +321,29 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 
 	public static int getPreferredSliderType() {
 		return preferredSliderType;
+	}
+
+	public static PlanLayoutOrientation getPreferredPlanLayout() {
+		return preferredPlanLayout;
+	}
+
+	public PlanLayoutOrientation getPlanLayoutOrientation() {
+		return planLayoutOrientation;
+	}
+
+	/**
+	 * Apply a shared plan-layout preference: persist, mark open diagrams dirty, and
+	 * rebuild geometry on next paint.
+	 */
+	public static void setPreferredPlanLayout(PlanLayoutOrientation orientation) {
+		if (orientation == null) {
+			orientation = PlanLayoutOrientation.LEFT_TOP;
+		}
+		if (preferredPlanLayout == orientation) {
+			return;
+		}
+		preferredPlanLayout = orientation;
+		Database.saveDiagramPlanLayout(orientation.name());
 	}
 
 	/**
@@ -890,7 +933,16 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 			if (bolShowTiming == true) { System.out.println("after copyLineThicknessByForArrow: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 		}
 		
-		if (objComponent.getLineThicknessByIsDirty() == true || objComponent.getPercentageByIsDirty() == true || objComponent.getPlanTextIsDirty() == true || objComponent.getWorkerIsDirty() == true || objComponent.getZoomPercentageIsDirty() == true) {
+		boolean layoutOnlyDirty = objComponent.getPlanLayoutIsDirty() == true
+				&& objComponent.getPlanTextIsDirty() == false;
+		if (layoutOnlyDirty) {
+			relayoutPlanGeometry(idExplainPlan);
+		}
+
+		if (objComponent.getLineThicknessByIsDirty() == true || objComponent.getPercentageByIsDirty() == true
+				|| objComponent.getPlanTextIsDirty() == true || objComponent.getWorkerIsDirty() == true
+				|| objComponent.getZoomPercentageIsDirty() == true
+				|| objComponent.getPlanLayoutIsDirty() == true) {
 
 			// Zoom-only rebuilds skip plan-text paths that normally refresh warning chips.
 			// Stale chip width/height (e.g. left over from 400%) leave a huge top gap when
@@ -917,6 +969,8 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 			if (bolShowTiming == true) { System.out.println("before updatePerRowOperatorAndWorkerHeights: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 			updatePerRowOperatorAndWorkerHeights(idExplainPlan);
 			if (bolShowTiming == true) { System.out.println("after updatePerRowOperatorAndWorkerHeights: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+
+			applyPixelPlanLayoutOrientation(idExplainPlan);
 			
 			// reset clickable areas (to show properties or expand workers)
 			// otherwise zooming in or out may show properties of the wrong operator
@@ -941,6 +995,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		objComponent.setZoomPercentageIsDirty(false);
 		objComponent.setWorkerIsDirty(false);
 		objComponent.setPercentageByIsDirty(false);
+		objComponent.setPlanLayoutIsDirty(false);
 
 		repairMissingNorthLabelsIfNeeded(idExplainPlan);
 
@@ -1038,6 +1093,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		if (bolShowTiming == true) { System.out.println("before updateLayout: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 		updateLayout(idExplainPlan);
 		if (bolShowTiming == true) { System.out.println("after updateLayout: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
+		applyAbstractPlanLayoutPacking(idExplainPlan);
 		
 		// update explain_plan data, like total cost, total time, ram used, disk used
 		if (bolShowTiming == true) { System.out.println("before updateExplainPlanNumericData: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
@@ -1817,6 +1873,1220 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 				}
 			}
 		}
+	}
+
+	/**
+	 * After asymmetric {@link #updateLayout}, optionally tidy-pack the cross axis so
+	 * centered branches nest compactly. Depth remains {@code x_cart}.
+	 */
+	private void applyAbstractPlanLayoutPacking(int intIDExplainPlan) {
+		this.planLayoutOrientation = preferredPlanLayout;
+		if (!planLayoutOrientation.isCenterPacking()) {
+			return;
+		}
+		centerCrossAxisPacking(intIDExplainPlan);
+	}
+
+	/**
+	 * Reassign {@code y_cart} with a tidy (Reingold–Tilford style) pack on the cross
+	 * axis. Sibling subtrees nest into each other's alcoves — e.g. a leaf sibling of a
+	 * Nested Loop can sit in the same cross slot as that loop's deeper child — instead
+	 * of reserving a solid block as wide as every descendant.
+	 */
+	private void centerCrossAxisPacking(int intIDExplainPlan) {
+		JsonArray rows = Database.rows(
+				"select id_explain_plan_property, parent_id_explain_plan_property, y_cart\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + intIDExplainPlan + "\n"
+						+ "order by y_cart, id_explain_plan_property;");
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		Map<Integer, Integer> orderY = new HashMap<>();
+		Map<Integer, Integer> parentById = new HashMap<>();
+		Map<Integer, List<Integer>> childrenByParent = new HashMap<>();
+		Integer rootId = null;
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			int id = row.getInteger("id_explain_plan_property");
+			Integer parent = row.get("parent_id_explain_plan_property") == null
+					? null : row.getInteger("parent_id_explain_plan_property");
+			orderY.put(id, row.getInteger("y_cart"));
+			if (parent == null) {
+				rootId = id;
+			} else {
+				parentById.put(id, parent);
+				childrenByParent.computeIfAbsent(parent, k -> new ArrayList<>()).add(id);
+			}
+		}
+		if (rootId == null) {
+			return;
+		}
+		for (List<Integer> kids : childrenByParent.values()) {
+			kids.sort((a, b) -> {
+				int cmp = Integer.compare(orderY.get(a), orderY.get(b));
+				return cmp != 0 ? cmp : Integer.compare(a, b);
+			});
+		}
+		Map<Integer, TidyNode> tidy = new HashMap<>();
+		buildTidyTree(rootId, null, childrenByParent, tidy);
+		TidyNode root = tidy.get(rootId);
+		firstTidyWalk(root);
+		secondTidyWalk(root, -root.prelim);
+		Map<Integer, Integer> newY = densifyTidyPositions(tidy);
+
+		StringBuilder sql = new StringBuilder("begin transaction;\n");
+		for (Map.Entry<Integer, Integer> e : newY.entrySet()) {
+			int id = e.getKey();
+			int y = e.getValue();
+			Integer parent = parentById.get(id);
+			sql.append("update explain_plan_operator_annotations set y_cart = ").append(y);
+			if (parent != null && newY.containsKey(parent)) {
+				sql.append(", parent_y_cart = ").append(newY.get(parent));
+			}
+			sql.append(" where id_explain_plan = ").append(intIDExplainPlan)
+					.append(" and id_explain_plan_property = ").append(id).append(";\n");
+		}
+		sql.append("commit;\n");
+		Database.dml(sql.toString());
+	}
+
+	/** Working state for Buchheim–Jung–Mehlhorn tidy packing on the cross axis. */
+	private static final class TidyNode {
+		final int id;
+		final TidyNode parent;
+		final List<TidyNode> children = new ArrayList<>();
+		int siblingIndex;
+		double prelim;
+		double modifier;
+		double shift;
+		double change;
+		double x;
+		TidyNode thread;
+		TidyNode ancestor;
+
+		TidyNode(int id, TidyNode parent) {
+			this.id = id;
+			this.parent = parent;
+			this.ancestor = this;
+		}
+
+		TidyNode leftSibling() {
+			return siblingIndex > 0 ? parent.children.get(siblingIndex - 1) : null;
+		}
+
+		TidyNode leftmostChild() {
+			return children.isEmpty() ? null : children.get(0);
+		}
+
+		TidyNode rightmostChild() {
+			return children.isEmpty() ? null : children.get(children.size() - 1);
+		}
+	}
+
+	private void buildTidyTree(int id, TidyNode parent, Map<Integer, List<Integer>> childrenByParent,
+			Map<Integer, TidyNode> tidy) {
+		TidyNode node = new TidyNode(id, parent);
+		tidy.put(id, node);
+		if (parent != null) {
+			node.siblingIndex = parent.children.size();
+			parent.children.add(node);
+		}
+		List<Integer> kids = childrenByParent.get(id);
+		if (kids == null) {
+			return;
+		}
+		for (Integer kid : kids) {
+			buildTidyTree(kid, node, childrenByParent, tidy);
+		}
+	}
+
+	private void firstTidyWalk(TidyNode v) {
+		if (v.children.isEmpty()) {
+			TidyNode left = v.leftSibling();
+			v.prelim = left == null ? 0 : left.prelim + 1;
+			return;
+		}
+		TidyNode defaultAncestor = v.children.get(0);
+		for (TidyNode child : v.children) {
+			firstTidyWalk(child);
+			defaultAncestor = apportionTidy(child, defaultAncestor);
+		}
+		executeTidyShifts(v);
+		double midpoint = (v.leftmostChild().prelim + v.rightmostChild().prelim) / 2.0;
+		TidyNode left = v.leftSibling();
+		if (left != null) {
+			v.prelim = left.prelim + 1;
+			v.modifier = v.prelim - midpoint;
+		} else {
+			v.prelim = midpoint;
+		}
+	}
+
+	private TidyNode apportionTidy(TidyNode v, TidyNode defaultAncestor) {
+		TidyNode leftSibling = v.leftSibling();
+		if (leftSibling == null) {
+			return defaultAncestor;
+		}
+		TidyNode vip = v;
+		TidyNode vop = v;
+		TidyNode vim = leftSibling;
+		TidyNode vom = vip.parent.leftmostChild();
+		double sip = vip.modifier;
+		double sop = vop.modifier;
+		double sim = vim.modifier;
+		double som = vom.modifier;
+		while (nextRightTidy(vim) != null && nextLeftTidy(vip) != null) {
+			vim = nextRightTidy(vim);
+			vip = nextLeftTidy(vip);
+			vom = nextLeftTidy(vom);
+			vop = nextRightTidy(vop);
+			vop.ancestor = v;
+			double shift = (vim.prelim + sim) - (vip.prelim + sip) + 1;
+			if (shift > 0) {
+				moveTidySubtree(ancestorTidy(vim, v, defaultAncestor), v, shift);
+				sip += shift;
+				sop += shift;
+			}
+			sim += vim.modifier;
+			sip += vip.modifier;
+			som += vom.modifier;
+			sop += vop.modifier;
+		}
+		if (nextRightTidy(vim) != null && nextRightTidy(vop) == null) {
+			vop.thread = nextRightTidy(vim);
+			vop.modifier += sim - sop;
+		}
+		if (nextLeftTidy(vip) != null && nextLeftTidy(vom) == null) {
+			vom.thread = nextLeftTidy(vip);
+			vom.modifier += sip - som;
+			defaultAncestor = v;
+		}
+		return defaultAncestor;
+	}
+
+	private static TidyNode nextLeftTidy(TidyNode v) {
+		return !v.children.isEmpty() ? v.leftmostChild() : v.thread;
+	}
+
+	private static TidyNode nextRightTidy(TidyNode v) {
+		return !v.children.isEmpty() ? v.rightmostChild() : v.thread;
+	}
+
+	private static TidyNode ancestorTidy(TidyNode vim, TidyNode v, TidyNode defaultAncestor) {
+		return vim.ancestor.parent == v.parent ? vim.ancestor : defaultAncestor;
+	}
+
+	private void moveTidySubtree(TidyNode wm, TidyNode wp, double shift) {
+		int subtrees = wp.siblingIndex - wm.siblingIndex;
+		wp.change -= shift / subtrees;
+		wp.shift += shift;
+		wm.change += shift / subtrees;
+		wp.prelim += shift;
+		wp.modifier += shift;
+	}
+
+	private void executeTidyShifts(TidyNode v) {
+		double shift = 0;
+		double change = 0;
+		for (int i = v.children.size() - 1; i >= 0; i--) {
+			TidyNode w = v.children.get(i);
+			w.prelim += shift;
+			w.modifier += shift;
+			change += w.change;
+			shift += w.shift + change;
+		}
+	}
+
+	private void secondTidyWalk(TidyNode v, double m) {
+		v.x = v.prelim + m;
+		for (TidyNode child : v.children) {
+			secondTidyWalk(child, m + v.modifier);
+		}
+	}
+
+	/** Map tidy floating positions to dense integer {@code y_cart} ranks (ties share a rank). */
+	private Map<Integer, Integer> densifyTidyPositions(Map<Integer, TidyNode> tidy) {
+		List<TidyNode> nodes = new ArrayList<>(tidy.values());
+		nodes.sort((a, b) -> {
+			int cmp = Double.compare(a.x, b.x);
+			return cmp != 0 ? cmp : Integer.compare(a.id, b.id);
+		});
+		Map<Integer, Integer> newY = new HashMap<>();
+		final double eps = 1e-6;
+		int rank = 0;
+		double prev = Double.NaN;
+		for (TidyNode node : nodes) {
+			if (Double.isNaN(prev) || node.x - prev > eps) {
+				rank++;
+				prev = node.x;
+			}
+			newY.put(node.id, rank);
+		}
+		return newY;
+	}
+
+	/**
+	 * After left-rooted pixel layout, map boxes to top-rooted geometry (depth grows
+	 * down; cross axis left→right).
+	 * <p>
+	 * Uses a 90° <em>counter</em>-clockwise remap so the former left edge (root)
+	 * becomes the top — clockwise had parked the root at the bottom. Then mirrors
+	 * horizontally so pack-from-top becomes pack-from-left (Top / Left).
+	 */
+	private void applyPixelPlanLayoutOrientation(int intIDExplainPlan) {
+		this.planLayoutOrientation = preferredPlanLayout;
+		if (!planLayoutOrientation.isTopRoot()) {
+			return;
+		}
+		remapBoxesLeftRootToTopRoot(intIDExplainPlan);
+	}
+
+	private void remapBoxesLeftRootToTopRoot(int intIDExplainPlan) {
+		JsonArray rows = Database.rows(
+				"select id_explain_plan_property, box_left, box_right, box_top, box_bottom\n"
+						+ ", column_boundary_left, column_boundary_right\n"
+						+ ", row_boundary_top, row_boundary_bottom\n"
+						+ ", box_width, box_height\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + intIDExplainPlan + ";");
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		int contentMaxBottom = 0;
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			contentMaxBottom = Math.max(contentMaxBottom, row.getInteger("box_bottom"));
+			if (row.get("row_boundary_bottom") != null) {
+				contentMaxBottom = Math.max(contentMaxBottom, row.getInteger("row_boundary_bottom"));
+			}
+		}
+		// First pass: CCW 90° — (x,y) → (maxBottom - y, x) so left-root → top-root.
+		int[] ids = new int[rows.size()];
+		int[] lefts = new int[rows.size()];
+		int[] rights = new int[rows.size()];
+		int[] tops = new int[rows.size()];
+		int[] bottoms = new int[rows.size()];
+		int[] colLs = new int[rows.size()];
+		int[] colRs = new int[rows.size()];
+		int[] rowTs = new int[rows.size()];
+		int[] rowBs = new int[rows.size()];
+		int contentMaxRight = 0;
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			ids[i] = row.getInteger("id_explain_plan_property");
+			int oldLeft = row.getInteger("box_left");
+			int oldRight = row.getInteger("box_right");
+			int oldTop = row.getInteger("box_top");
+			int oldBottom = row.getInteger("box_bottom");
+			int colL = row.get("column_boundary_left") == null ? oldLeft : row.getInteger("column_boundary_left");
+			int colR = row.get("column_boundary_right") == null ? oldRight : row.getInteger("column_boundary_right");
+			int rowT = row.get("row_boundary_top") == null ? oldTop : row.getInteger("row_boundary_top");
+			int rowB = row.get("row_boundary_bottom") == null ? oldBottom : row.getInteger("row_boundary_bottom");
+			// CCW: x' = maxBottom - y, y' = x
+			lefts[i] = contentMaxBottom - oldBottom;
+			rights[i] = contentMaxBottom - oldTop;
+			tops[i] = oldLeft;
+			bottoms[i] = oldRight;
+			colLs[i] = contentMaxBottom - rowB;
+			colRs[i] = contentMaxBottom - rowT;
+			rowTs[i] = colL;
+			rowBs[i] = colR;
+			contentMaxRight = Math.max(contentMaxRight, rights[i]);
+			contentMaxRight = Math.max(contentMaxRight, colRs[i]);
+		}
+		// Mirror horizontally so former pack-from-top becomes pack-from-left.
+		StringBuilder sql = new StringBuilder("begin transaction;\n");
+		for (int i = 0; i < rows.size(); i++) {
+			int newLeft = contentMaxRight - rights[i];
+			int newRight = contentMaxRight - lefts[i];
+			int newTop = tops[i];
+			int newBottom = bottoms[i];
+			int newColL = contentMaxRight - colRs[i];
+			int newColR = contentMaxRight - colLs[i];
+			int newRowT = rowTs[i];
+			int newRowB = rowBs[i];
+			sql.append("update explain_plan_operator_annotations set\n")
+					.append("box_left = ").append(newLeft)
+					.append(", box_right = ").append(newRight)
+					.append(", box_top = ").append(newTop)
+					.append(", box_bottom = ").append(newBottom)
+					.append(", box_width = ").append(newRight - newLeft)
+					.append(", box_height = ").append(newBottom - newTop)
+					.append(", column_boundary_left = ").append(newColL)
+					.append(", column_boundary_right = ").append(newColR)
+					.append(", row_boundary_top = ").append(newRowT)
+					.append(", row_boundary_bottom = ").append(newRowB)
+					.append("\nwhere id_explain_plan = ").append(intIDExplainPlan)
+					.append(" and id_explain_plan_property = ").append(ids[i]).append(";\n");
+		}
+		sql.append("commit;\n");
+		Database.dml(sql.toString());
+		// Remap turns left-layout row heights into horizontal pitch. Top/Left keeps
+		// one column per cross-axis rank. Top/Center places by depth band instead,
+		// so a sibling is not pushed out by the other child's whole subtree.
+		if (planLayoutOrientation != null && planLayoutOrientation.isCenterPacking()) {
+			layoutTopCenterHorizontally(intIDExplainPlan);
+		} else {
+			packTopRootColumnsByLabelWidth(intIDExplainPlan);
+		}
+		separateTopRootRowsVertically(intIDExplainPlan);
+	}
+
+	/**
+	 * Depth spacing comes from the left-rooted layout, which sized columns for
+	 * horizontal text. Where painted text of one depth still touches the next depth
+	 * (low zoom, tall worker boxes), push that depth and everything below it down.
+	 */
+	private void separateTopRootRowsVertically(int planId) {
+		int gap = Math.max(2, withZoom(2));
+		for (int pass = 0; pass < 64; pass++) {
+			List<PaintedOp> ops = loadPaintedOperators(planId);
+			Map<Integer, Integer> depthById = new HashMap<>();
+			JsonArray depthRows = Database.rows("select id_explain_plan_property, x_cart\n"
+					+ "from explain_plan_operator_annotations where id_explain_plan = " + planId + ";");
+			if (depthRows == null) {
+				return;
+			}
+			for (int i = 0; i < depthRows.size(); i++) {
+				JsonObject row = (JsonObject) depthRows.get(i);
+				depthById.put(row.getInteger("id_explain_plan_property"), row.getInteger("x_cart"));
+			}
+			int pushDepth = Integer.MIN_VALUE;
+			int delta = 0;
+			for (PaintedOp a : ops) {
+				for (PaintedOp b : ops) {
+					int depthA = depthById.getOrDefault(a.id, 0);
+					int depthB = depthById.getOrDefault(b.id, 0);
+					if (depthB <= depthA) {
+						continue;
+					}
+					Rectangle hit = a.bounds.intersection(b.bounds);
+					if (hit.width <= 1 || hit.height <= 0) {
+						continue;
+					}
+					int need = a.bounds.y + a.bounds.height + gap - b.bounds.y;
+					if (need > delta) {
+						delta = need;
+						pushDepth = depthB;
+					}
+				}
+			}
+			if (pushDepth == Integer.MIN_VALUE || delta <= 0) {
+				return;
+			}
+			Database.dml("update explain_plan_operator_annotations set\n"
+					+ "box_top = box_top + " + delta + ", box_bottom = box_bottom + " + delta + "\n"
+					+ ", row_boundary_top = row_boundary_top + " + delta
+					+ ", row_boundary_bottom = row_boundary_bottom + " + delta + "\n"
+					+ "where id_explain_plan = " + planId + " and x_cart >= " + pushDepth + ";");
+		}
+	}
+
+	/**
+	 * Top/Center horizontal positions. Children fan around the parent by their own
+	 * label widths. Nodes at different depths may share an x (a leaf can sit above
+	 * a cousin). Nodes at the same depth are pushed apart only when their own
+	 * labels would overlap — not by subtree width.
+	 */
+	private void layoutTopCenterHorizontally(int intIDExplainPlan) {
+		// First pass uses estimated extents; the second uses the exact painted bounds
+		// measured from the first pass so spacing matches what is drawn.
+		layoutTopCenterHorizontally(intIDExplainPlan, null);
+		Map<Integer, int[]> exact = new HashMap<>();
+		JsonArray boxRows = Database.rows("select id_explain_plan_property, box_left, box_right, box_top\n"
+				+ "from explain_plan_operator_annotations where id_explain_plan = " + intIDExplainPlan + ";");
+		if (boxRows == null) {
+			return;
+		}
+		Map<Integer, JsonObject> boxById = new HashMap<>();
+		for (int i = 0; i < boxRows.size(); i++) {
+			JsonObject row = (JsonObject) boxRows.get(i);
+			boxById.put(row.getInteger("id_explain_plan_property"), row);
+		}
+		for (PaintedOp op : loadPaintedOperators(intIDExplainPlan)) {
+			JsonObject box = boxById.get(op.id);
+			if (box == null) {
+				continue;
+			}
+			double center = GRAPH_LEFT_MARGIN + (box.getInteger("box_left") + box.getInteger("box_right")) / 2.0;
+			int boxTop = GRAPH_TOP_MARGIN + box.getInteger("box_top");
+			exact.put(op.id, new int[] {
+					(int) Math.ceil(center - op.bounds.x),
+					(int) Math.ceil(op.bounds.x + op.bounds.width - center),
+					Math.max(0, boxTop - op.bounds.y),
+					Math.max(1, op.bounds.y + op.bounds.height - boxTop) });
+		}
+		layoutTopCenterHorizontally(intIDExplainPlan, exact);
+		separatePaintedOverlaps(intIDExplainPlan);
+	}
+
+	private void layoutTopCenterHorizontally(int intIDExplainPlan, Map<Integer, int[]> exact) {
+		JsonArray rows = Database.rows(
+				"select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart\n"
+						+ ", box_left, box_right, box_top, box_width, box_height\n"
+						+ ", north_1_fontmetrics_width, north_1_fontmetrics_height\n"
+						+ ", south_1_fontmetrics_width, south_1_fontmetrics_height\n"
+						+ ", south_2_fontmetrics_width, south_2_fontmetrics_height\n"
+						+ ", south_3_fontmetrics_width, south_3_fontmetrics_height\n"
+						+ ", south_4_fontmetrics_width, south_4_fontmetrics_height\n"
+						+ ", south_5_fontmetrics_width, south_5_fontmetrics_height\n"
+						+ ", arrow_text_fontmetrics_width\n"
+						+ ", warning_tags_fontmetrics_width, warning_tags_fontmetrics_height\n"
+						+ ", workers_fontmetrics_width\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + intIDExplainPlan + ";");
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		final int arrowGap = Math.max(2, withZoom(2));
+		final int gap = Math.max(Math.max(8, withZoom(8)), withZoomSpacing(HORIZONTAL_SPACE) / 2);
+		final int pad = Math.max(8, withZoom(8));
+
+		class BandNode {
+			final int id;
+			final int depth;
+			final int order;
+			final int boxTop;
+			/** Pre-rotation width (includes worker text). Remap stored that in box_height. */
+			final int displayWidth;
+			/** Pre-rotation height (worker lines stacked). Remap stored that in box_width. */
+			final int displayHeight;
+			int halfLeft;
+			int halfRight;
+			int extentAbove;
+			int extentBelow;
+			BandNode parent;
+			final List<BandNode> children = new ArrayList<>();
+			double x;
+
+			BandNode(JsonObject row) {
+				id = row.getInteger("id_explain_plan_property");
+				depth = row.getInteger("x_cart");
+				order = row.getInteger("y_cart");
+				boxTop = row.getInteger("box_top");
+				int swappedWidth = metric(row, "box_width");
+				if (swappedWidth <= 0) {
+					swappedWidth = Math.max(1, row.getInteger("box_right") - row.getInteger("box_left"));
+				}
+				int swappedHeight = metric(row, "box_height");
+				if (swappedHeight <= 0) {
+					swappedHeight = swappedWidth;
+				}
+				// Remap stored the pre-rotation height in box_width and the width in box_height.
+				if (exact == null) {
+					displayWidth = swappedHeight;
+					displayHeight = swappedWidth;
+				} else {
+					// The first pass already stored display sizes.
+					displayWidth = swappedWidth;
+					displayHeight = swappedHeight;
+				}
+				int labelW = Math.max(metric(row, "north_1_fontmetrics_width"),
+						Math.max(metric(row, "south_1_fontmetrics_width"),
+								Math.max(metric(row, "south_2_fontmetrics_width"),
+										Math.max(metric(row, "south_3_fontmetrics_width"),
+												Math.max(metric(row, "south_4_fontmetrics_width"),
+														metric(row, "south_5_fontmetrics_width"))))));
+				labelW = Math.max(labelW, metric(row, "warning_tags_fontmetrics_width"));
+				int workerW = metric(row, "workers_fontmetrics_width");
+				int arrowW = metric(row, "arrow_text_fontmetrics_width");
+				int halfBox = displayWidth / 2;
+				int halfLabel = (labelW + 1) / 2;
+				halfLeft = Math.max(halfBox, halfLabel);
+				// Worker lines are left-aligned in the box and can run past a centered label.
+				int workerRight = workerW > 0 ? Math.max(halfBox, workerW - halfBox) : halfBox;
+				halfRight = Math.max(halfLabel, Math.max(workerRight, halfBox + arrowGap + arrowW));
+				extentAbove = metric(row, "north_1_fontmetrics_height")
+						+ metric(row, "warning_tags_fontmetrics_height")
+						+ pad;
+				extentBelow = displayHeight
+						+ metric(row, "south_1_fontmetrics_height")
+						+ metric(row, "south_2_fontmetrics_height")
+						+ metric(row, "south_3_fontmetrics_height")
+						+ metric(row, "south_4_fontmetrics_height")
+						+ metric(row, "south_5_fontmetrics_height");
+				int[] measured = exact == null ? null : exact.get(id);
+				if (measured != null) {
+					halfLeft = Math.max(1, measured[0]);
+					halfRight = Math.max(1, measured[1]);
+					extentAbove = measured[2];
+					extentBelow = measured[3];
+				}
+			}
+
+			double leftEdge() {
+				return x - halfLeft;
+			}
+
+			double rightEdge() {
+				return x + halfRight;
+			}
+
+			int topEdge() {
+				return boxTop - extentAbove;
+			}
+
+			int bottomEdge() {
+				return boxTop + extentBelow;
+			}
+
+			int contentWidth() {
+				return Math.max(1, halfLeft + halfRight);
+			}
+		}
+
+		Map<Integer, BandNode> byId = new HashMap<>();
+		List<BandNode> all = new ArrayList<>(rows.size());
+		for (int i = 0; i < rows.size(); i++) {
+			BandNode node = new BandNode((JsonObject) rows.get(i));
+			byId.put(node.id, node);
+			all.add(node);
+		}
+		List<BandNode> roots = new ArrayList<>();
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			BandNode node = byId.get(row.getInteger("id_explain_plan_property"));
+			Integer parentId = row.get("parent_id_explain_plan_property") == null
+					? null : row.getInteger("parent_id_explain_plan_property");
+			BandNode parent = parentId == null ? null : byId.get(parentId);
+			if (parent == null) {
+				roots.add(node);
+			} else {
+				node.parent = parent;
+				parent.children.add(node);
+			}
+		}
+		Comparator<BandNode> byOrder = (a, b) -> {
+			int cmp = Integer.compare(a.order, b.order);
+			return cmp != 0 ? cmp : Integer.compare(a.id, b.id);
+		};
+		for (BandNode node : all) {
+			node.children.sort(byOrder);
+		}
+		roots.sort(byOrder);
+
+		// Fan each parent's children around it using only those children's own widths.
+		class Placer {
+			void placeChildren(BandNode parent) {
+				if (parent.children.isEmpty()) {
+					return;
+				}
+				// x is the box center; painted content spans x-halfLeft .. x+halfRight.
+				double cursor = 0;
+				for (BandNode child : parent.children) {
+					child.x = cursor + child.halfLeft;
+					cursor += child.contentWidth() + gap;
+				}
+				BandNode first = parent.children.get(0);
+				BandNode last = parent.children.get(parent.children.size() - 1);
+				double shift = parent.x - (first.x + last.x) / 2.0;
+				for (BandNode child : parent.children) {
+					child.x += shift;
+				}
+				for (BandNode child : parent.children) {
+					placeChildren(child);
+				}
+			}
+		}
+		Placer placer = new Placer();
+		if (roots.size() == 1) {
+			roots.get(0).x = 0;
+			placer.placeChildren(roots.get(0));
+		} else if (!roots.isEmpty()) {
+			double cursor = 0;
+			for (BandNode root : roots) {
+				root.x = cursor + root.halfLeft;
+				cursor += root.contentWidth() + gap;
+			}
+			for (BandNode root : roots) {
+				placer.placeChildren(root);
+			}
+		}
+
+		Map<Integer, List<BandNode>> byDepth = new HashMap<>();
+		List<Integer> depths = new ArrayList<>();
+		for (BandNode node : all) {
+			List<BandNode> band = byDepth.get(node.depth);
+			if (band == null) {
+				band = new ArrayList<>();
+				byDepth.put(node.depth, band);
+				depths.add(node.depth);
+			}
+			band.add(node);
+		}
+		depths.sort(Integer::compareTo);
+
+		class Adjust {
+			void shiftSubtree(BandNode node, double delta) {
+				node.x += delta;
+				for (BandNode child : node.children) {
+					shiftSubtree(child, delta);
+				}
+			}
+
+			/**
+			 * Keep each parent's children in one contiguous block, ordered with the
+			 * parent. A later block slides right with its parent so arrows cannot cross.
+			 */
+			void keepSiblingGroupsApart() {
+				for (int depth : depths) {
+					List<BandNode> band = byDepth.get(depth);
+					band.sort(byOrder);
+					Map<BandNode, List<BandNode>> groups = new HashMap<>();
+					List<BandNode> parentOrder = new ArrayList<>();
+					for (BandNode node : band) {
+						List<BandNode> kids = groups.get(node.parent);
+						if (kids == null) {
+							kids = new ArrayList<>();
+							groups.put(node.parent, kids);
+							parentOrder.add(node.parent);
+						}
+						kids.add(node);
+					}
+					parentOrder.sort((a, b) -> {
+						if (a == b) {
+							return 0;
+						}
+						if (a == null) {
+							return -1;
+						}
+						if (b == null) {
+							return 1;
+						}
+						int cmp = Double.compare(a.x, b.x);
+						return cmp != 0 ? cmp : Integer.compare(a.id, b.id);
+					});
+					double cursor = Double.NEGATIVE_INFINITY;
+					for (BandNode parent : parentOrder) {
+						List<BandNode> kids = groups.get(parent);
+						double groupLeft = Double.POSITIVE_INFINITY;
+						for (BandNode kid : kids) {
+							groupLeft = Math.min(groupLeft, kid.x - kid.halfLeft);
+						}
+						if (groupLeft < cursor) {
+							double delta = cursor - groupLeft;
+							if (parent != null) {
+								shiftSubtree(parent, delta);
+							} else {
+								for (BandNode kid : kids) {
+									shiftSubtree(kid, delta);
+								}
+							}
+						}
+						double groupRight = Double.NEGATIVE_INFINITY;
+						for (BandNode kid : kids) {
+							groupRight = Math.max(groupRight, kid.x + kid.halfRight);
+						}
+						cursor = groupRight + gap;
+					}
+				}
+			}
+
+			/**
+			 * Push the right-hand operator until painted text no longer intersects.
+			 * Same-depth neighbors and a tall expanded worker above a cousin both qualify.
+			 */
+			void separateWhereTextOverlaps() {
+				for (int pass = 0; pass < 8; pass++) {
+					all.sort((a, b) -> {
+						int cmp = Double.compare(a.x, b.x);
+						return cmp != 0 ? cmp : Integer.compare(a.id, b.id);
+					});
+					boolean moved = false;
+					for (int i = 0; i < all.size() && !moved; i++) {
+						BandNode left = all.get(i);
+						for (int j = i + 1; j < all.size(); j++) {
+							BandNode right = all.get(j);
+							if (right.topEdge() >= left.bottomEdge() || left.topEdge() >= right.bottomEdge()) {
+								continue;
+							}
+							double minLeft = left.rightEdge() + gap;
+							if (right.leftEdge() < minLeft - 0.5) {
+								shiftSubtree(right, minLeft - right.leftEdge());
+								moved = true;
+								break;
+							}
+						}
+					}
+					if (!moved) {
+						break;
+					}
+				}
+			}
+		}
+		Adjust adjust = new Adjust();
+		adjust.keepSiblingGroupsApart();
+		adjust.separateWhereTextOverlaps();
+
+		double minLeft = Double.POSITIVE_INFINITY;
+		double maxRight = 0;
+		for (BandNode node : all) {
+			minLeft = Math.min(minLeft, node.x - node.halfLeft);
+			maxRight = Math.max(maxRight, node.x + node.halfRight);
+		}
+		double edgeShift = minLeft < pad ? pad - minLeft : 0;
+		maxRight += edgeShift;
+
+		StringBuilder update = new StringBuilder("begin transaction;\n");
+		for (BandNode node : all) {
+			double center = node.x + edgeShift;
+			int boxLeft = (int) Math.round(center - node.displayWidth / 2.0);
+			int boxRight = boxLeft + node.displayWidth;
+			int boxBottom = node.boxTop + node.displayHeight;
+			int colLeft = (int) Math.round(center - node.halfLeft);
+			int colRight = (int) Math.round(center + node.halfRight);
+			update.append("update explain_plan_operator_annotations set\n")
+					.append("box_left = ").append(boxLeft)
+					.append(", box_right = ").append(boxRight)
+					.append(", box_top = ").append(node.boxTop)
+					.append(", box_bottom = ").append(boxBottom)
+					.append(", box_width = ").append(node.displayWidth)
+					.append(", box_height = ").append(node.displayHeight)
+					.append(", column_boundary_left = ").append(colLeft)
+					.append(", column_boundary_right = ").append(colRight)
+					.append("\nwhere id_explain_plan = ").append(intIDExplainPlan)
+					.append(" and id_explain_plan_property = ").append(node.id).append(";\n");
+		}
+		update.append("update explain_plan_operator_annotations set\n")
+				.append("column_boundary_right = max(column_boundary_right, ")
+				.append((int) Math.ceil(maxRight) + pad).append(")\n")
+				.append("where id_explain_plan = ").append(intIDExplainPlan).append(";\n");
+		update.append("commit;\n");
+		Database.dml(update.toString());
+	}
+
+	/**
+	 * After coordinates are stored, separate operators whose drawn labels, arrow
+	 * text, or expanded worker blocks still intersect.
+	 */
+	private void separatePaintedOverlaps(int planId) {
+		int gap = Math.max(8, withZoom(8));
+		for (int pass = 0; pass < 24; pass++) {
+			List<PaintedOp> ops = loadPaintedOperators(planId);
+			PaintedOp left = null;
+			PaintedOp right = null;
+			int delta = 0;
+			for (int i = 0; i < ops.size() && left == null; i++) {
+				for (int j = i + 1; j < ops.size(); j++) {
+					Rectangle a = ops.get(i).bounds;
+					Rectangle b = ops.get(j).bounds;
+					if (!a.intersects(b)) {
+						continue;
+					}
+					Rectangle hit = a.intersection(b);
+					if (hit.width <= 1 || hit.height <= 1) {
+						continue;
+					}
+					PaintedOp first = ops.get(i).bounds.x <= ops.get(j).bounds.x ? ops.get(i) : ops.get(j);
+					PaintedOp second = first == ops.get(i) ? ops.get(j) : ops.get(i);
+					if (first.bounds.x == second.bounds.x && first.id > second.id) {
+						PaintedOp swap = first;
+						first = second;
+						second = swap;
+					}
+					int need = first.bounds.x + first.bounds.width + gap - second.bounds.x;
+					if (need <= 1) {
+						continue;
+					}
+					left = first;
+					right = second;
+					delta = need;
+					break;
+				}
+			}
+			if (right == null) {
+				return;
+			}
+			StringBuilder sql = new StringBuilder("begin transaction;\n");
+			for (PaintedOp op : ops) {
+				boolean move = op.id != left.id && op.center + 0.5 >= right.center;
+				if (!move) {
+					continue;
+				}
+				sql.append("update explain_plan_operator_annotations set\n")
+						.append("box_left = box_left + ").append(delta)
+						.append(", box_right = box_right + ").append(delta)
+						.append(", column_boundary_left = column_boundary_left + ").append(delta)
+						.append(", column_boundary_right = column_boundary_right + ").append(delta)
+						.append("\nwhere id_explain_plan = ").append(planId)
+						.append(" and id_explain_plan_property = ").append(op.id).append(";\n");
+			}
+			sql.append("commit;\n");
+			Database.dml(sql.toString());
+		}
+	}
+
+	private static final class PaintedOp {
+		final int id;
+		final int displayNumber;
+		final double center;
+		final Rectangle bounds;
+
+		PaintedOp(int id, int displayNumber, double center, Rectangle bounds) {
+			this.id = id;
+			this.displayNumber = displayNumber;
+			this.center = center;
+			this.bounds = bounds;
+		}
+	}
+
+	private List<PaintedOp> loadPaintedOperators(int planId) {
+		Integer previous = idExplainPlan;
+		idExplainPlan = planId;
+		try {
+			FontMetrics labelFm = getFontMetrics(operatorLabelFont());
+			FontMetrics arrowFm = arrowTextFontMetrics();
+			String sql = operatorContentBoundsSql(null).replace(
+					"select id_explain_plan_property,",
+					"select id_explain_plan_property, coalesce(operator_display_number, id_explain_plan_property) as operator_display_number,");
+			sql = sql.replace("from explain_plan_operator_annotations\n",
+					", coalesce(workers_fontmetrics_width, 0) as workers_fontmetrics_width\n"
+							+ ", coalesce(workers_fontmetrics_height, 0) as workers_fontmetrics_height\n"
+							+ ", case when exists (select 1 from explain_plan_operator_show_workers as EPOSW\n"
+							+ "    where EPOSW.id_explain_plan = explain_plan_operator_annotations.id_explain_plan\n"
+							+ "    and EPOSW.id_explain_plan_property = explain_plan_operator_annotations.id_explain_plan_property)\n"
+							+ "  then 1 else 0 end as workers_expanded\n"
+							+ "from explain_plan_operator_annotations\n");
+			JsonArray rows = Database.rows(sql);
+			List<PaintedOp> ops = new ArrayList<>();
+			if (rows == null) {
+				return ops;
+			}
+			for (int i = 0; i < rows.size(); i++) {
+				JsonObject row = (JsonObject) rows.get(i);
+				Rectangle bounds = computeOperatorContentBounds(row, labelFm, arrowFm);
+				if (bounds == null) {
+					continue;
+				}
+				if (metric(row, "workers_expanded") == 1) {
+					int workerW = metric(row, "workers_fontmetrics_width");
+					int workerH = metric(row, "workers_fontmetrics_height");
+					if (workerW > 0 && workerH > 0) {
+						int wx = GRAPH_LEFT_MARGIN + row.getInteger("box_left");
+						int wy = GRAPH_TOP_MARGIN + row.getInteger("box_top");
+						bounds = bounds.union(new Rectangle(wx, wy, workerW, workerH));
+					}
+				}
+				int id = row.getInteger("id_explain_plan_property");
+				int display = metric(row, "operator_display_number");
+				if (display <= 0) {
+					display = id;
+				}
+				double center = row.getInteger("box_left") + (row.getInteger("box_right") - row.getInteger("box_left")) / 2.0;
+				ops.add(new PaintedOp(id, display, center, bounds));
+			}
+			return ops;
+		} finally {
+			idExplainPlan = previous;
+		}
+	}
+
+	/** One line per operator: number, parent number, depth, painted bounds, box bounds. */
+	List<String> topCenterLayoutDump(int planId) {
+		List<PaintedOp> ops = loadPaintedOperators(planId);
+		Map<Integer, Integer> display = new HashMap<>();
+		for (PaintedOp op : ops) {
+			display.put(op.id, op.displayNumber);
+		}
+		JsonArray rows = Database.rows("select id_explain_plan_property, parent_id_explain_plan_property, x_cart\n"
+				+ ", box_left, box_right, box_top, box_bottom, column_boundary_left, column_boundary_right\n"
+				+ "from explain_plan_operator_annotations where id_explain_plan = " + planId + ";");
+		Map<Integer, JsonObject> byId = new HashMap<>();
+		if (rows != null) {
+			for (int i = 0; i < rows.size(); i++) {
+				JsonObject row = (JsonObject) rows.get(i);
+				byId.put(row.getInteger("id_explain_plan_property"), row);
+			}
+		}
+		List<String> lines = new ArrayList<>();
+		for (PaintedOp op : ops) {
+			JsonObject row = byId.get(op.id);
+			Integer parent = row == null || row.get("parent_id_explain_plan_property") == null
+					? null : row.getInteger("parent_id_explain_plan_property");
+			lines.add("op " + op.displayNumber + " parent " + (parent == null ? "-" : display.get(parent))
+					+ " depth " + (row == null ? -1 : row.getInteger("x_cart"))
+					+ " painted x " + op.bounds.x + ".." + (op.bounds.x + op.bounds.width)
+					+ " y " + op.bounds.y + ".." + (op.bounds.y + op.bounds.height)
+					+ " box x " + (row == null ? -1 : row.getInteger("box_left")) + ".."
+					+ (row == null ? -1 : row.getInteger("box_right"))
+					+ " col x " + (row == null ? -1 : row.getInteger("column_boundary_left")) + ".."
+					+ (row == null ? -1 : row.getInteger("column_boundary_right")));
+		}
+		return lines;
+	}
+
+	/**
+	 * Adjacent leaf siblings (same parent, consecutive) whose painted bounds are
+	 * further apart than {@code maxGap} pixels.
+	 */
+	List<String> topCenterSiblingGapMessages(int planId, int maxGap) {
+		List<PaintedOp> ops = loadPaintedOperators(planId);
+		Map<Integer, PaintedOp> byId = new HashMap<>();
+		for (PaintedOp op : ops) {
+			byId.put(op.id, op);
+		}
+		JsonArray rows = Database.rows("select id_explain_plan_property, parent_id_explain_plan_property, y_cart\n"
+				+ ", (select count(*) from explain_plan_operator_annotations as C\n"
+				+ "   where C.id_explain_plan = P.id_explain_plan\n"
+				+ "   and C.parent_id_explain_plan_property = P.id_explain_plan_property) as child_count\n"
+				+ "from explain_plan_operator_annotations as P where id_explain_plan = " + planId
+				+ " order by parent_id_explain_plan_property, y_cart;");
+		List<String> messages = new ArrayList<>();
+		if (rows == null) {
+			return messages;
+		}
+		JsonObject previous = null;
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			if (row.get("parent_id_explain_plan_property") == null) {
+				previous = null;
+				continue;
+			}
+			if (previous != null
+					&& previous.get("parent_id_explain_plan_property") != null
+					&& previous.getInteger("parent_id_explain_plan_property")
+							== row.getInteger("parent_id_explain_plan_property")
+					&& metric(previous, "child_count") == 0 && metric(row, "child_count") == 0) {
+				PaintedOp a = byId.get(previous.getInteger("id_explain_plan_property"));
+				PaintedOp b = byId.get(row.getInteger("id_explain_plan_property"));
+				if (a != null && b != null) {
+					int space = b.bounds.x - (a.bounds.x + a.bounds.width);
+					if (space > maxGap) {
+						messages.add("operators " + a.displayNumber + " and " + b.displayNumber
+								+ " are " + space + "px apart (max " + maxGap + ")");
+					}
+				}
+			}
+			previous = row;
+		}
+		return messages;
+	}
+
+	/** Overlap descriptions for the current top/center geometry, empty when none. */
+	List<String> topCenterOverlapMessages(int planId) {
+		List<PaintedOp> ops = loadPaintedOperators(planId);
+		List<String> messages = new ArrayList<>();
+		for (int i = 0; i < ops.size(); i++) {
+			for (int j = i + 1; j < ops.size(); j++) {
+				Rectangle hit = ops.get(i).bounds.intersection(ops.get(j).bounds);
+				if (hit.width <= 1 || hit.height <= 1) {
+					continue;
+				}
+				messages.add("operators " + ops.get(i).displayNumber + " and " + ops.get(j).displayNumber
+						+ " overlap by " + hit.width + "x" + hit.height);
+			}
+		}
+		return messages;
+	}
+
+	/**
+	 * Font metrics, box sizes, and orientation remap for a plan already ingested
+	 * by {@link #buildPlanData(int, String)}.
+	 */
+	void layoutIngestedPlan(int planId) {
+		layoutIngestedPlan(planId, PlanLayoutOrientation.TOP_CENTER);
+	}
+
+	void layoutIngestedPlan(int planId, PlanLayoutOrientation orientation) {
+		setIDExplainPlan(planId);
+		preferredPlanLayout = orientation;
+		this.planLayoutOrientation = preferredPlanLayout;
+		relayoutPlanGeometry(planId);
+		updateButtonsToEnable(planId);
+		generateParallelLeadersAnnotationsData(planId);
+		updateLineThicknessTextData(planId);
+		copyPropertiesForSouth(planId);
+		copyPropertiesForWorkers(planId);
+		copyPropertiesForParallelLeaders(planId);
+		calculatePercentagesBetweenWorkersAndParallelLeaders(planId);
+		setHighlightFlagsFromWorkerAndParallelLeaderPercentageStrings(planId);
+		updateWorkerLabelStrings(planId);
+		updateParallelLeaderLabelStrings(planId);
+		updateFontMetricsNorthOptionsWidthAndHeight(planId);
+		updateFontMetricsSouthWidthAndHeight(planId);
+		updateFontMetricsArrowOptionsWidthAndHeight(planId);
+		updateFontMetricWorkersWidthAndHeight(planId);
+		updateFontMetricParallelLeadersWidthAndHeight(planId);
+		copyPercentageByForNorth1(planId);
+		copyLineThicknessByForArrow(planId);
+		updateOperatorWarningTags(planId);
+		updatePerColumnOperatorAndWorkerWidths(planId);
+		updatePerRowOperatorAndWorkerHeights(planId);
+		applyPixelPlanLayoutOrientation(planId);
+	}
+
+	/** Test hook: set the zoom used by withZoom() without touching tabs or preferences. */
+	void setZoomPercentageForTest(int percent) {
+		this.intZoomPercentage = percent;
+	}
+
+	int graphLeftMarginForTest() {
+		return GRAPH_LEFT_MARGIN;
+	}
+
+	int graphTopMarginForTest() {
+		return GRAPH_TOP_MARGIN;
+	}
+
+	/** Test hook: paint the operators of a laid-out plan onto the given graphics. */
+	void paintOperatorsForTest(Graphics2D g, int planId) {
+		drawOperations(g, planId);
+	}
+
+	/** Show every operator that has worker rows, then lay the diagram out again. */
+	void expandWorkersAndLayout(int planId) {
+		Database.dml("insert into explain_plan_operator_show_workers (id_explain_plan, id_explain_plan_property)\n"
+				+ "select distinct W.id_explain_plan, W.id_explain_plan_property\n"
+				+ "from explain_plan_operator_workers as W\n"
+				+ "where W.id_explain_plan = " + planId + "\n"
+				+ "and not exists (\n"
+				+ "  select 1 from explain_plan_operator_show_workers as S\n"
+				+ "  where S.id_explain_plan = W.id_explain_plan\n"
+				+ "  and S.id_explain_plan_property = W.id_explain_plan_property\n"
+				+ ");");
+		updateFontMetricWorkersWidthAndHeight(planId);
+		updateFontMetricParallelLeadersWidthAndHeight(planId);
+		updatePerColumnOperatorAndWorkerWidths(planId);
+		updatePerRowOperatorAndWorkerHeights(planId);
+		applyPixelPlanLayoutOrientation(planId);
+	}
+
+	/** Font-metric column, or 0 when the cell is null. */
+	private static int metric(JsonObject row, String key) {
+		Object value = row.get(key);
+		if (value instanceof Number) {
+			return Math.max(0, ((Number) value).intValue());
+		}
+		return 0;
+	}
+
+	/**
+	 * After top-root remap, lay out each {@code y_cart} column at the max north/south
+	 * /arrow width of operators in that column only — not remapped row heights (stacked
+	 * line counts) and not a plan-wide max.
+	 */
+	private void packTopRootColumnsByLabelWidth(int intIDExplainPlan) {
+		JsonArray rows = Database.rows(
+				"select id_explain_plan_property, y_cart, box_left, box_right, box_top\n"
+						+ ", coalesce(box_width, 0) as stored_box_width, coalesce(box_height, 0) as stored_box_height\n"
+						+ ", coalesce(north_1_fontmetrics_width, 0) as north_w\n"
+						+ ", coalesce(south_1_fontmetrics_width, 0) as s1\n"
+						+ ", coalesce(south_2_fontmetrics_width, 0) as s2\n"
+						+ ", coalesce(south_3_fontmetrics_width, 0) as s3\n"
+						+ ", coalesce(south_4_fontmetrics_width, 0) as s4\n"
+						+ ", coalesce(south_5_fontmetrics_width, 0) as s5\n"
+						+ ", coalesce(arrow_text_fontmetrics_width, 0) as arrow_w\n"
+						+ ", coalesce(warning_tags_fontmetrics_width, 0) as warn_w\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + intIDExplainPlan + "\n"
+						+ "order by y_cart, id_explain_plan_property;");
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		int pad = Math.max(8, withZoom(8));
+		int arrowGap = Math.max(2, withZoom(2));
+		int columnGap = Math.max(pad, withZoomSpacing(HORIZONTAL_SPACE) / 2);
+
+		class ColOp {
+			final int id;
+			final int yCart;
+			final int boxLeft;
+			final int boxRight;
+			final int boxTop;
+			final int boxWidth;
+			final int boxHeight;
+			final int labelW;
+			final int arrowW;
+
+			ColOp(JsonObject row) {
+				id = row.getInteger("id_explain_plan_property");
+				yCart = row.getInteger("y_cart");
+				boxLeft = row.getInteger("box_left");
+				boxRight = row.getInteger("box_right");
+				boxTop = row.getInteger("box_top");
+				// The 90-degree remap stored the pre-rotation height in box_width and the
+				// pre-rotation width (worker text included) in box_height. Swap them back.
+				int storedW = row.getInteger("stored_box_width");
+				int storedH = row.getInteger("stored_box_height");
+				boxWidth = Math.max(1, storedH > 0 ? storedH : boxRight - boxLeft);
+				boxHeight = Math.max(1, storedW > 0 ? storedW : boxWidth);
+				int w = Math.max(row.getInteger("north_w"),
+						Math.max(row.getInteger("s1"),
+								Math.max(row.getInteger("s2"),
+										Math.max(row.getInteger("s3"),
+												Math.max(row.getInteger("s4"), row.getInteger("s5"))))));
+				labelW = Math.max(w, row.getInteger("warn_w"));
+				arrowW = row.getInteger("arrow_w");
+			}
+
+			/** Content width needed when this operator is centered in its column. */
+			int contentWidth() {
+				int halfBox = boxWidth / 2;
+				int halfLabel = (labelW + 1) / 2;
+				int left = Math.max(halfBox, halfLabel);
+				// Arrow mass/rows text sits to the right of the box in top-root layouts.
+				int right = Math.max(halfLabel, halfBox + arrowGap + arrowW);
+				return Math.max(1, left + right);
+			}
+		}
+
+		Map<Integer, List<ColOp>> byColumn = new HashMap<>();
+		List<Integer> columnOrder = new ArrayList<>();
+		for (int i = 0; i < rows.size(); i++) {
+			ColOp op = new ColOp((JsonObject) rows.get(i));
+			List<ColOp> band = byColumn.get(op.yCart);
+			if (band == null) {
+				band = new ArrayList<>();
+				byColumn.put(op.yCart, band);
+				columnOrder.add(op.yCart);
+			}
+			band.add(op);
+		}
+		columnOrder.sort(Integer::compareTo);
+
+		StringBuilder sql = new StringBuilder("begin transaction;\n");
+		int cursor = pad;
+		int maxRight = pad;
+		for (int yCart : columnOrder) {
+			List<ColOp> band = byColumn.get(yCart);
+			int colWidth = 0;
+			for (ColOp op : band) {
+				colWidth = Math.max(colWidth, op.contentWidth());
+			}
+			colWidth = Math.max(colWidth, 1);
+			int colLeft = cursor;
+			int colRight = cursor + colWidth;
+			int center = colLeft + colWidth / 2;
+			for (ColOp op : band) {
+				int newLeft = center - op.boxWidth / 2;
+				int newRight = newLeft + op.boxWidth;
+				sql.append("update explain_plan_operator_annotations set\n")
+						.append("box_left = ").append(newLeft)
+						.append(", box_right = ").append(newRight)
+						.append(", box_bottom = ").append(op.boxTop + op.boxHeight)
+						.append(", box_width = ").append(op.boxWidth)
+						.append(", box_height = ").append(op.boxHeight)
+						.append(", column_boundary_left = ").append(colLeft)
+						.append(", column_boundary_right = ").append(colRight)
+						.append("\nwhere id_explain_plan = ").append(intIDExplainPlan)
+						.append(" and id_explain_plan_property = ").append(op.id).append(";\n");
+			}
+			maxRight = colRight;
+			cursor = colRight + columnGap;
+		}
+		sql.append("update explain_plan_operator_annotations set\n")
+				.append("column_boundary_right = max(column_boundary_right, ").append(maxRight + pad).append(")\n")
+				.append("where id_explain_plan = ").append(intIDExplainPlan).append(";\n");
+		sql.append("commit;\n");
+		Database.dml(sql.toString());
+	}
+
+	/** Recompute abstract carts for the current preferred orientation (no JSON rebuild). */
+	private void relayoutPlanGeometry(int intIDExplainPlan) {
+		generateInitialCartesianData(intIDExplainPlan);
+		updateLayout(intIDExplainPlan);
+		applyAbstractPlanLayoutPacking(intIDExplainPlan);
 	}
 
 	// Update explain_plan data, like
@@ -5380,6 +6650,21 @@ order by id_explain_plan_property;
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		Database.dml(strSQL);		
 
+		// Each worker block above reserved a trailing spacer (WORKER_TEXT_FONT_SIZE) for the
+		// gap before the next block. The last block has no next block, so the box would leave
+		// that spacer (growing with zoom) under the final line. End the box just below the
+		// last line's descent instead.
+		FontMetrics workerBottomFm = getFontMetrics(
+				new Font(WORKER_TEXT_FONT_NAME, WORKER_TEXT_FONT_STYLE, withZoom(WORKER_TEXT_FONT_SIZE)));
+		int workerBottomPad = workerBottomFm.getDescent() + Math.max(2, withZoom(2));
+		strSQL = "update explain_plan_operator_annotations set\n"
+				+ "workers_fontmetrics_height = max(1, workers_fontmetrics_height - "
+				+ withZoom(WORKER_TEXT_FONT_SIZE) + " + " + workerBottomPad + ")\n"
+				+ "where id_explain_plan = " + intIDExplainPlan + "\n"
+				+ "and workers_fontmetrics_height > 0;\n";
+		if (bolShowSQL == true) { System.out.println(strSQL); }
+		Database.dml(strSQL);
+
 		/*
 select id_explain_plan_property, workers_fontmetrics_height
 from explain_plan_operator_annotations
@@ -6422,94 +7707,138 @@ order by id_explain_plan_property;
 	}
 
 	public void drawArrowAndText(Graphics2D g, int id_explain_plan_property, int arrow_line_thickness, int column_boundary_left
-			, int column_boundary_right, int box_top, int box_bottom, int box_left
+			, int column_boundary_right, int box_top, int box_bottom, int box_left, int box_right
 			, String arrow_text, int arrow_text_fontmetrics_width, int arrow_text_fontmetrics_height, int arrow_text_bottom_margin
 			, boolean total_actual_rows_is_exact, boolean total_actual_mass_is_exact, boolean plan_width_is_zero
 			, int previous_column_boundary_right, int previous_box_top, int previous_box_right
+			, int previous_box_left, int previous_box_bottom, int row_boundary_top, int previous_row_boundary_bottom
+		) {
+		drawArrowAndText(g, id_explain_plan_property, arrow_line_thickness, column_boundary_left, column_boundary_right,
+				box_top, box_bottom, box_left, box_right, arrow_text, arrow_text_fontmetrics_width,
+				arrow_text_fontmetrics_height, arrow_text_bottom_margin, total_actual_rows_is_exact,
+				total_actual_mass_is_exact, plan_width_is_zero, previous_column_boundary_right, previous_box_top,
+				previous_box_right, previous_box_left, previous_box_bottom, row_boundary_top,
+				previous_row_boundary_bottom, true, true);
+	}
+
+	private void drawArrowAndText(Graphics2D g, int id_explain_plan_property, int arrow_line_thickness, int column_boundary_left
+			, int column_boundary_right, int box_top, int box_bottom, int box_left, int box_right
+			, String arrow_text, int arrow_text_fontmetrics_width, int arrow_text_fontmetrics_height, int arrow_text_bottom_margin
+			, boolean total_actual_rows_is_exact, boolean total_actual_mass_is_exact, boolean plan_width_is_zero
+			, int previous_column_boundary_right, int previous_box_top, int previous_box_right
+			, int previous_box_left, int previous_box_bottom, int row_boundary_top, int previous_row_boundary_bottom
+			, boolean drawShaft, boolean drawLabel
 		) {
 
-		boolean bolShowProperties = false;
-
-		if (bolShowProperties == true) { System.out.print("arrow_text: " + arrow_text); }
-		if (bolShowProperties == true) { System.out.print(" / box_top: " + box_top); }
-		if (bolShowProperties == true) { System.out.print(" / box_bottom: " + box_bottom); }
-		if (bolShowProperties == true) { System.out.println(" / box_bottom - box_top: " + (box_bottom - box_top)); }
-		
 		LineThicknesses enmLineThickness = getLineThicknessBy();
 		Font arrowTextFont = null;
 		Color arrowTextColor = null;
 
-        // to keep from seeing more than one arrow, make sure the point is at a
-        // 60 degree angle
-        //double xDelta = 0.866025 * withZoom(OPERATOR_BOX_HEIGHT) / 2.5; // cos(30) * length; was "/ 2.5"
-        //double yDelta = 0.5 * withZoom(OPERATOR_BOX_HEIGHT) / 2.5; // sin(30) * length; was "/ 2.5"
 		double xDelta = 0.866025 * Math.max(withZoom(OPERATOR_BOX_HEIGHT) / 1.8, arrow_line_thickness * 1.9);
-        double yDelta = 0.5 * Math.max(withZoom(OPERATOR_BOX_HEIGHT) / 2.0, arrow_line_thickness * 1.9);
+		double yDelta = 0.5 * Math.max(withZoom(OPERATOR_BOX_HEIGHT) / 2.0, arrow_line_thickness * 1.9);
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-		// Flat shaft end at the child; tip against the parent. Use one integer head length
-		// for both shaft and triangle so zoom rounding cannot open a gap. Tuck the shaft
-		// several pixels into the head (not nearly to the tip — that caused shoulder bumps).
 		int headLength = Math.max(1, (int) Math.round(xDelta));
 		int headHalfHeight = Math.max(1, (int) Math.round(yDelta));
 		int shaftIntoHead = Math.max(5, Math.min(headLength / 3, Math.max(5, arrow_line_thickness / 3)));
-		int[] xLines = {
-			GRAPH_LEFT_MARGIN + box_left
-			, GRAPH_LEFT_MARGIN + column_boundary_left
-			, GRAPH_LEFT_MARGIN + previous_column_boundary_right
-			, GRAPH_LEFT_MARGIN + previous_box_right + headLength - shaftIntoHead
-		};
-		int[] yLines = {
-			GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2
-			, GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2
-			, GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2
-			, GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2
-		};
-		// Fillet elbows so connectors read as curves (JOIN_ROUND alone is not enough when
-		// Linux falls back to per-segment drawLine — that path never joins corners).
-		float cornerRadius = Math.max(10f, Math.max(arrow_line_thickness * 1.25f, withZoom(12)));
-		Path2D shaft = roundedPolyline(xLines, yLines, cornerRadius);
-		// Light near the flat (operator) end; dark at the arrow tip.
-		// Ubuntu OpenJDK often drops LinearGradientPaint and thick Path2D.draw — stroke a
-		// flattened polyline as short CAP_BUTT segments with interior overlap (curves from
-		// fillets; flat ends at the operator; no hairline gaps between segments).
-		Color arrowFlatEnd = UiTheme.isDark() ? new Color(0x93, 0xC5, 0xFD) : ARROW_LINE_COLOR_END;
-		Color arrowTip = UiTheme.isDark() ? new Color(0x1D, 0x4E, 0xD8) : ARROW_LINE_COLOR;
-		boolean linux = com.formdev.flatlaf.util.SystemInfo.isLinux
-				|| System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("linux");
-		boolean hasLength = xLines[0] != xLines[xLines.length - 1] || yLines[0] != yLines[yLines.length - 1];
-		if (linux || !hasLength) {
-			g.setColor(arrowTip);
-			g.setPaint(arrowTip);
-			g.setStroke(new BasicStroke(arrow_line_thickness, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
-			strokePathAsSegments(g, shaft, 0.75f, arrow_line_thickness);
+
+		boolean topRoot = planLayoutOrientation != null && planLayoutOrientation.isTopRoot();
+		int[] xLines;
+		int[] yLines;
+		int[] xTriangle;
+		int[] yTriangle;
+		int textX;
+		int textBaseline;
+
+		if (topRoot) {
+			// Vertical, then a shared gutter between this child and its parent, then
+			// vertical into the parent. Per-node rotated row boundaries made sibling
+			// shafts diagonal and they crossed.
+			int childMidX = GRAPH_LEFT_MARGIN + (box_left + box_right) / 2;
+			int parentMidX = GRAPH_LEFT_MARGIN + (previous_box_left + previous_box_right) / 2;
+			int childTopY = GRAPH_TOP_MARGIN + box_top;
+			int parentBottomY = GRAPH_TOP_MARGIN + previous_box_bottom;
+			int gutterGap = Math.max(withZoom(8), 6);
+			int gutterY = childTopY > parentBottomY + gutterGap
+					? parentBottomY + (childTopY - parentBottomY) / 2
+					: parentBottomY + gutterGap;
+			xLines = new int[] {
+				childMidX,
+				childMidX,
+				parentMidX,
+				parentMidX
+			};
+			yLines = new int[] {
+				childTopY,
+				gutterY,
+				gutterY,
+				parentBottomY + headLength - shaftIntoHead
+			};
+			xTriangle = new int[] {
+				parentMidX,
+				parentMidX - headHalfHeight,
+				parentMidX + headHalfHeight
+			};
+			yTriangle = new int[] {
+				GRAPH_TOP_MARGIN + previous_box_bottom,
+				GRAPH_TOP_MARGIN + previous_box_bottom + headLength,
+				GRAPH_TOP_MARGIN + previous_box_bottom + headLength
+			};
 		} else {
-			g.setStroke(new BasicStroke(arrow_line_thickness, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
-			g.setPaint(new LinearGradientPaint(
-					(float) xLines[0], (float) yLines[0],
-					(float) xLines[xLines.length - 1], (float) yLines[yLines.length - 1],
-					new float[] { 0f, 1f },
-					new Color[] { arrowFlatEnd, arrowTip }));
-			g.draw(shaft);
-			// Gradients leave Paint that can suppress later fills/strokes on Linux.
-			g.setPaint(arrowTip);
+			// Left root (default): shaft from child left toward parent right.
+			xLines = new int[] {
+				GRAPH_LEFT_MARGIN + box_left,
+				GRAPH_LEFT_MARGIN + column_boundary_left,
+				GRAPH_LEFT_MARGIN + previous_column_boundary_right,
+				GRAPH_LEFT_MARGIN + previous_box_right + headLength - shaftIntoHead
+			};
+			yLines = new int[] {
+				GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2,
+				GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2,
+				GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2,
+				GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2
+			};
+			xTriangle = new int[] {
+				GRAPH_LEFT_MARGIN + previous_box_right,
+				GRAPH_LEFT_MARGIN + previous_box_right + headLength,
+				GRAPH_LEFT_MARGIN + previous_box_right + headLength
+			};
+			yTriangle = new int[] {
+				GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2,
+				GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2 - headHalfHeight,
+				GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2 + headHalfHeight
+			};
 		}
 
-		int[] xTriangle = {
-			GRAPH_LEFT_MARGIN + previous_box_right
-			, GRAPH_LEFT_MARGIN + previous_box_right + headLength
-			, GRAPH_LEFT_MARGIN + previous_box_right + headLength
-		};
-		int[] yTriangle = {
-			GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2
-			, GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2 - headHalfHeight
-			, GRAPH_TOP_MARGIN + previous_box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2 + headHalfHeight
-		};
-		g.setColor(arrowTip);
-		g.setStroke(new BasicStroke(1));
-		g.fillPolygon(xTriangle, yTriangle, xTriangle.length);
+		Color arrowFlatEnd = UiTheme.isDark() ? new Color(0x93, 0xC5, 0xFD) : ARROW_LINE_COLOR_END;
+		Color arrowTip = UiTheme.isDark() ? new Color(0x1D, 0x4E, 0xD8) : ARROW_LINE_COLOR;
+		if (drawShaft) {
+			float cornerRadius = Math.max(10f, Math.max(arrow_line_thickness * 1.25f, withZoom(12)));
+			Path2D shaft = roundedPolyline(xLines, yLines, cornerRadius);
+			boolean linux = com.formdev.flatlaf.util.SystemInfo.isLinux
+					|| System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("linux");
+			boolean hasLength = xLines[0] != xLines[xLines.length - 1] || yLines[0] != yLines[yLines.length - 1];
+			if (linux || !hasLength) {
+				g.setColor(arrowTip);
+				g.setPaint(arrowTip);
+				g.setStroke(new BasicStroke(arrow_line_thickness, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+				strokePathAsSegments(g, shaft, 0.75f, arrow_line_thickness);
+			} else {
+				g.setStroke(new BasicStroke(arrow_line_thickness, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+				g.setPaint(new LinearGradientPaint(
+						(float) xLines[0], (float) yLines[0],
+						(float) xLines[xLines.length - 1], (float) yLines[yLines.length - 1],
+						new float[] { 0f, 1f },
+						new Color[] { arrowFlatEnd, arrowTip }));
+				g.draw(shaft);
+				g.setPaint(arrowTip);
+			}
 
-		if (arrow_text != null) {
-			
+			g.setColor(arrowTip);
+			g.setStroke(new BasicStroke(1));
+			g.fillPolygon(xTriangle, yTriangle, xTriangle.length);
+		}
+
+		if (drawLabel && arrow_text != null) {
 			if (enmLineThickness == LineThicknesses.ACTUAL_DATA_MASS && total_actual_mass_is_exact == true) {
 				arrowTextFont = new Font(ACTUAL_MASS_ARROW_FONT_NAME, ACTUAL_MASS_ARROW_FONT_STYLE, withZoom(ACTUAL_MASS_ARROW_FONT_SIZE));
 				arrowTextColor = ACTUAL_MASS_ARROW_FONT_COLOR;
@@ -6533,7 +7862,6 @@ order by id_explain_plan_property;
 				arrowTextColor = PLAN_WIDTH_0_ARROW_FONT_COLOR;
 
 			if (arrowTextFont == null) {
-				// Ratio line-thickness modes have no mass/rows arrow font — still style Never executed.
 				arrowTextFont = new Font(ACTUAL_MASS_ARROW_FONT_NAME, ACTUAL_MASS_ARROW_FONT_STYLE,
 						withZoom(ACTUAL_MASS_ARROW_FONT_SIZE));
 				if (arrowTextColor == null) {
@@ -6542,20 +7870,19 @@ order by id_explain_plan_property;
 			}
 			g.setFont(arrowTextFont);
 			FontMetrics arrowFm = g.getFontMetrics();
-			// Right-justify against the operator box using the painted string width.
-			// Stored arrow_text_fontmetrics_width is for column layout only; using max()
-			// here left a visible gap when the reserved width was larger than the string
-			// (common for "Never executed").
-			int arrowWidth = arrowFm.stringWidth(arrow_text);
-			// Sit just above this arrow's stroke (thickness varies per operator).
-			int shaftCenterY = GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2;
-			int shaftTopY = shaftCenterY - Math.max(1, arrow_line_thickness) / 2;
 			int gap = Math.max(1, arrow_text_bottom_margin);
-			int textBaseline = shaftTopY - gap;
-			drawStringWithFindHighlights(g, arrow_text,
-					GRAPH_LEFT_MARGIN + box_left - arrowWidth,
-					textBaseline,
-					arrowTextColor);
+			if (topRoot) {
+				// Right of the child operator, left-justified against the box.
+				int shaftCenterY = GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2;
+				textBaseline = shaftCenterY + arrowFm.getAscent() / 2 - Math.max(1, arrow_line_thickness) / 4;
+				textX = GRAPH_LEFT_MARGIN + box_right + gap;
+			} else {
+				int shaftCenterY = GRAPH_TOP_MARGIN + box_top + withZoom(OPERATOR_BOX_HEIGHT) / 2;
+				int shaftTopY = shaftCenterY - Math.max(1, arrow_line_thickness) / 2;
+				textBaseline = shaftTopY - gap;
+				textX = GRAPH_LEFT_MARGIN + box_left - arrowFm.stringWidth(arrow_text);
+			}
+			drawStringWithFindHighlights(g, arrow_text, textX, textBaseline, arrowTextColor);
 		}
 	}
 
@@ -6679,6 +8006,7 @@ order by id_explain_plan_property;
 		JsonArray jsnRows;
 		JsonObject jsnRow;
 		Graphics2D g = (Graphics2D) gSimple;
+		this.planLayoutOrientation = preferredPlanLayout;
 
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -6844,6 +8172,9 @@ order by id_explain_plan_property;
 				drawWorkerToggleControl(g, jsnRow.getInteger("id_explain_plan_property"), jsnRow.getInteger("box_right"), jsnRow.getInteger("box_top"), jsnRow.getInteger("workers_expanded") == 1);
 			}
 		}
+
+		// Arrows under operator labels so shafts do not obscure north/south text.
+		drawAllArrows(g, idExplainPlan, bolShowSQL);
 
 		// draw north and south text
 		// Batik SVG / prior drawing can leave a non-Color Paint or odd Composite on
@@ -7208,90 +8539,109 @@ order by id_explain_plan_property;
 				);
 			}
 		}
-		
-		// draw arrow line and text
-		// " + withZoom(OPERATOR_BOX_HEIGHT) + "
-		strSQL = "select\n" + 
-				"EPOA.id_explain_plan_property\n" + 
-				", EPOA.box_left\n" + 
-				", EPOA.box_top\n" + 
-				", EPOA.box_bottom\n" + 
-				", EPOA.arrow_line_thickness\n" + 
-				", EPOA.arrow_text\n" + 
-				", EPOA.arrow_text_fontmetrics_width\n" + 
-				", EPOA.arrow_text_fontmetrics_height\n" +
-				", EPOA.total_actual_rows_is_exact\n" +
-				", EPOA.total_actual_mass_is_exact\n" +
-				", EPOA.column_boundary_left\n" + 
-				", EPOA.column_boundary_right\n" +
-				", EPOA.plan_width\n" +
-				", PREVIOUS_EPOA.box_right as previous_box_right\n" + 
-				", PREVIOUS_EPOA.box_top as previous_box_top\n" + 
-				", PREVIOUS_EPOA.column_boundary_left as previous_column_boundary_left\n" + 
-				", PREVIOUS_EPOA.column_boundary_right as previous_column_boundary_right\n" + 
-				", (select arrow_text_bottom_margin from config) as arrow_text_bottom_margin\n" + 
-				"from explain_plan_operator_annotations as EPOA\n" + 
-				"inner join explain_plan_operator_annotations as PREVIOUS_EPOA on EPOA.id_explain_plan = PREVIOUS_EPOA.id_explain_plan\n" +
-				"and EPOA.parent_id_explain_plan_property = PREVIOUS_EPOA.id_explain_plan_property\n" + 
-				"where EPOA.id_explain_plan = " + idExplainPlan;
-		if (bolShowSQL == true) { System.out.println(strSQL); }
-		jsnRows = Database.rows(strSQL);
-		if (jsnRows != null) {
-			for (int intRow = 0; intRow < jsnRows.size(); intRow++) {
-				jsnRow = (JsonObject) jsnRows.get(intRow);
-				int id_explain_plan_property = jsnRow.getInteger("id_explain_plan_property");
-				int box_left = jsnRow.getInteger("box_left");
-				int box_top = jsnRow.getInteger("box_top");
-				int box_bottom = jsnRow.getInteger("box_bottom");
-				int arrow_line_thickness = jsnRow.getInteger("arrow_line_thickness");
-				String arrow_text = jsnRow.getString("arrow_text");
-				int arrow_text_fontmetrics_width = jsnRow.getInteger("arrow_text_fontmetrics_width");
-				boolean total_actual_rows_is_exact;
-				boolean plan_width_is_zero;
-				if (jsnRow.get("total_actual_rows_is_exact") == null)
-					total_actual_rows_is_exact = false;
-				else
-					total_actual_rows_is_exact = (jsnRow.getInteger("total_actual_rows_is_exact") != 0); // null -> true, 1 -> true, 0 -> false
-				boolean total_actual_mass_is_exact;
-				if (jsnRow.get("total_actual_mass_is_exact") == null)
-					total_actual_mass_is_exact = false;
-				else
-					total_actual_mass_is_exact = (jsnRow.getInteger("total_actual_mass_is_exact") != 0); // null -> true, 1 -> true, 0 -> false
-				if (jsnRow.get("plan_width") == null)
-					plan_width_is_zero = false;
-				else
-					plan_width_is_zero = (jsnRow.getInteger("plan_width") == 0); // null -> true, 0 -> true, 1 -> false
-				int arrow_text_fontmetrics_height = jsnRow.getInteger("arrow_text_fontmetrics_height");
-				int arrow_text_bottom_margin = jsnRow.getInteger("arrow_text_bottom_margin");
-				int column_boundary_left = jsnRow.getInteger("column_boundary_left");
-				int column_boundary_right = jsnRow.getInteger("column_boundary_right");
-				int previous_column_boundary_right = jsnRow.getInteger("previous_column_boundary_right");
-				int previous_box_right = jsnRow.getInteger("previous_box_right");
-				int previous_box_top = jsnRow.getInteger("previous_box_top");
 
-				boolean neverExecuted = isNeverExecutedOperator(id_explain_plan_property);
-				if (neverExecuted) {
-					arrow_line_thickness = Math.min(arrow_line_thickness, Math.max(1, withZoom(2)));
-					arrow_text = "Never executed";
-				}
-				// Gradients leave a Paint that can suppress later Color fills on Linux.
-				resetDiagramTextGraphicsState(g);
-				Composite priorMute = beginNeverExecutedMute(g, neverExecuted);
-				try {
-					drawArrowAndText(g, id_explain_plan_property, arrow_line_thickness, column_boundary_left
-							, column_boundary_right, box_top, box_bottom, box_left
-							, arrow_text, arrow_text_fontmetrics_width, arrow_text_fontmetrics_height, arrow_text_bottom_margin, total_actual_rows_is_exact, total_actual_mass_is_exact, plan_width_is_zero
-							, previous_column_boundary_right, previous_box_top, previous_box_right
-					);
-				} finally {
-					endNeverExecutedMute(g, priorMute);
-				}
-
-			}
-		}
+		// Arrow mass/rows labels after operator text (shafts were drawn earlier).
+		resetDiagramTextGraphicsState(g);
+		drawAllArrowLabels(g, idExplainPlan, bolShowSQL);
 
 		registerOperatorHitRegions();
 		drawSelectedOperatorOutline(g);
+	}
+
+	/** Draw connector shafts (no labels) for every child→parent edge. */
+	private void drawAllArrows(Graphics2D g, int idExplainPlan, boolean bolShowSQL) {
+		drawAllArrows(g, idExplainPlan, bolShowSQL, true, false);
+	}
+
+	/** Draw arrow mass/rows labels after operator text so shafts stay underneath. */
+	private void drawAllArrowLabels(Graphics2D g, int idExplainPlan, boolean bolShowSQL) {
+		drawAllArrows(g, idExplainPlan, bolShowSQL, false, true);
+	}
+
+	private void drawAllArrows(Graphics2D g, int idExplainPlan, boolean bolShowSQL,
+			boolean drawShaft, boolean drawLabel) {
+		String strSQL = "select\n"
+				+ "EPOA.id_explain_plan_property\n"
+				+ ", EPOA.box_left\n"
+				+ ", EPOA.box_right\n"
+				+ ", EPOA.box_top\n"
+				+ ", EPOA.box_bottom\n"
+				+ ", EPOA.arrow_line_thickness\n"
+				+ ", EPOA.arrow_text\n"
+				+ ", EPOA.arrow_text_fontmetrics_width\n"
+				+ ", EPOA.arrow_text_fontmetrics_height\n"
+				+ ", EPOA.total_actual_rows_is_exact\n"
+				+ ", EPOA.total_actual_mass_is_exact\n"
+				+ ", EPOA.column_boundary_left\n"
+				+ ", EPOA.column_boundary_right\n"
+				+ ", EPOA.row_boundary_top\n"
+				+ ", EPOA.plan_width\n"
+				+ ", PREVIOUS_EPOA.box_left as previous_box_left\n"
+				+ ", PREVIOUS_EPOA.box_right as previous_box_right\n"
+				+ ", PREVIOUS_EPOA.box_top as previous_box_top\n"
+				+ ", PREVIOUS_EPOA.box_bottom as previous_box_bottom\n"
+				+ ", PREVIOUS_EPOA.column_boundary_right as previous_column_boundary_right\n"
+				+ ", PREVIOUS_EPOA.row_boundary_bottom as previous_row_boundary_bottom\n"
+				+ ", (select arrow_text_bottom_margin from config) as arrow_text_bottom_margin\n"
+				+ "from explain_plan_operator_annotations as EPOA\n"
+				+ "inner join explain_plan_operator_annotations as PREVIOUS_EPOA on EPOA.id_explain_plan = PREVIOUS_EPOA.id_explain_plan\n"
+				+ "and EPOA.parent_id_explain_plan_property = PREVIOUS_EPOA.id_explain_plan_property\n"
+				+ "where EPOA.id_explain_plan = " + idExplainPlan;
+		if (bolShowSQL) {
+			System.out.println(strSQL);
+		}
+		JsonArray jsnRows = Database.rows(strSQL);
+		if (jsnRows == null) {
+			return;
+		}
+		for (int intRow = 0; intRow < jsnRows.size(); intRow++) {
+			JsonObject jsnRow = (JsonObject) jsnRows.get(intRow);
+			int id_explain_plan_property = jsnRow.getInteger("id_explain_plan_property");
+			int box_left = jsnRow.getInteger("box_left");
+			int box_right = jsnRow.getInteger("box_right");
+			int box_top = jsnRow.getInteger("box_top");
+			int box_bottom = jsnRow.getInteger("box_bottom");
+			int arrow_line_thickness = jsnRow.getInteger("arrow_line_thickness");
+			String arrow_text = jsnRow.getString("arrow_text");
+			int arrow_text_fontmetrics_width = jsnRow.getInteger("arrow_text_fontmetrics_width");
+			boolean total_actual_rows_is_exact = jsnRow.get("total_actual_rows_is_exact") != null
+					&& jsnRow.getInteger("total_actual_rows_is_exact") != 0;
+			boolean total_actual_mass_is_exact = jsnRow.get("total_actual_mass_is_exact") != null
+					&& jsnRow.getInteger("total_actual_mass_is_exact") != 0;
+			boolean plan_width_is_zero = jsnRow.get("plan_width") != null
+					&& jsnRow.getInteger("plan_width") == 0;
+			int arrow_text_fontmetrics_height = jsnRow.getInteger("arrow_text_fontmetrics_height");
+			int arrow_text_bottom_margin = jsnRow.getInteger("arrow_text_bottom_margin");
+			int column_boundary_left = jsnRow.getInteger("column_boundary_left");
+			int column_boundary_right = jsnRow.getInteger("column_boundary_right");
+			int row_boundary_top = jsnRow.getInteger("row_boundary_top");
+			int previous_column_boundary_right = jsnRow.getInteger("previous_column_boundary_right");
+			int previous_box_left = jsnRow.getInteger("previous_box_left");
+			int previous_box_right = jsnRow.getInteger("previous_box_right");
+			int previous_box_top = jsnRow.getInteger("previous_box_top");
+			int previous_box_bottom = jsnRow.getInteger("previous_box_bottom");
+			int previous_row_boundary_bottom = jsnRow.getInteger("previous_row_boundary_bottom");
+
+			boolean neverExecuted = isNeverExecutedOperator(id_explain_plan_property);
+			if (neverExecuted) {
+				arrow_line_thickness = Math.min(arrow_line_thickness, Math.max(1, withZoom(2)));
+				arrow_text = "Never executed";
+			}
+			resetDiagramTextGraphicsState(g);
+			Composite priorMute = beginNeverExecutedMute(g, neverExecuted);
+			try {
+				drawArrowAndText(g, id_explain_plan_property, arrow_line_thickness, column_boundary_left
+						, column_boundary_right, box_top, box_bottom, box_left, box_right
+						, arrow_text, arrow_text_fontmetrics_width, arrow_text_fontmetrics_height, arrow_text_bottom_margin,
+						total_actual_rows_is_exact, total_actual_mass_is_exact, plan_width_is_zero
+						, previous_column_boundary_right, previous_box_top, previous_box_right
+						, previous_box_left, previous_box_bottom, row_boundary_top, previous_row_boundary_bottom
+						, drawShaft, drawLabel
+				);
+			} finally {
+				endNeverExecutedMute(g, priorMute);
+			}
+		}
 	}
 
 	/** Replace icon-only hit targets with full north/south/arrow content regions. */
@@ -7796,20 +9146,29 @@ order by id_explain_plan_property;
 			arrowText = "Never executed";
 		}
 		if (arrowText != null && !arrowText.isEmpty()) {
-			// Match drawArrowAndText: flush to the box using the painted string width.
 			int arrowW = arrowFm.stringWidth(arrowText);
 			int arrowBottomMargin = row.getInteger("arrow_text_bottom_margin");
 			int arrowThickness = 1;
 			if (row.get("arrow_line_thickness") != null) {
 				arrowThickness = Math.max(1, row.getInteger("arrow_line_thickness"));
 			}
-			int shaftCenterY = GRAPH_TOP_MARGIN + boxTop + withZoom(OPERATOR_BOX_HEIGHT) / 2;
-			int shaftTopY = shaftCenterY - arrowThickness / 2;
 			int gap = Math.max(1, arrowBottomMargin);
-			int arrowBaseline = shaftTopY - gap;
-			left = Math.min(left, GRAPH_LEFT_MARGIN + boxLeft - arrowW);
-			top = Math.min(top, arrowBaseline - arrowFm.getAscent());
-			bottom = Math.max(bottom, arrowBaseline + arrowFm.getDescent());
+			boolean topRoot = planLayoutOrientation != null && planLayoutOrientation.isTopRoot();
+			int shaftCenterY = GRAPH_TOP_MARGIN + boxTop + withZoom(OPERATOR_BOX_HEIGHT) / 2;
+			if (topRoot) {
+				int arrowBaseline = shaftCenterY + arrowFm.getAscent() / 2;
+				int textX = GRAPH_LEFT_MARGIN + row.getInteger("box_right") + gap;
+				left = Math.min(left, textX);
+				right = Math.max(right, textX + arrowW);
+				top = Math.min(top, arrowBaseline - arrowFm.getAscent());
+				bottom = Math.max(bottom, arrowBaseline + arrowFm.getDescent());
+			} else {
+				int shaftTopY = shaftCenterY - arrowThickness / 2;
+				int arrowBaseline = shaftTopY - gap;
+				left = Math.min(left, GRAPH_LEFT_MARGIN + boxLeft - arrowW);
+				top = Math.min(top, arrowBaseline - arrowFm.getAscent());
+				bottom = Math.max(bottom, arrowBaseline + arrowFm.getDescent());
+			}
 		}
 
 		return new Rectangle(left, top, Math.max(1, right - left), Math.max(1, bottom - top));

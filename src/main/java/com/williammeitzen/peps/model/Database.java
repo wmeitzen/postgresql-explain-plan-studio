@@ -704,6 +704,7 @@ public final class Database {
 		ensureConfigColumn("diagram_line_thickness_by",
 				"varchar(64) not null default 'ACTUAL_DATA_MASS'");
 		ensureConfigColumn("diagram_slider_type", "int not null default 2");
+		ensureConfigColumn("diagram_plan_layout", "varchar(32) not null default 'LEFT_TOP'");
 		ensureConfigColumn("expand_all_properties", "int not null default 0");
 		ensureConfigColumn("show_calculated_properties", "int not null default 1");
 
@@ -2198,6 +2199,25 @@ south_1_fontmetrics_width = null;
 			ps.executeUpdate();
 		} catch (SQLException ex) {
 			System.out.println("function Database.saveDiagramSliderType()");
+			ex.printStackTrace();
+		}
+	}
+
+	/** Plan layout orientation enum name; default LEFT_TOP. */
+	public static String loadDiagramPlanLayout() {
+		return loadConfigString("diagram_plan_layout", "LEFT_TOP");
+	}
+
+	public static void saveDiagramPlanLayout(String planLayout) {
+		if (objConnection == null || planLayout == null || planLayout.isBlank()) {
+			return;
+		}
+		String sql = "update config set diagram_plan_layout = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setString(1, planLayout.trim());
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveDiagramPlanLayout()");
 			ex.printStackTrace();
 		}
 	}

@@ -185,6 +185,8 @@ public class PlanSourcePanel extends JPanel {
 	private boolean zoomPercentageIsDirty = true;
 	private boolean percentageByIsDirty = true;
 	private boolean workerIsDirty = true;
+	/** Re-run cartesian layout / pixel bands without rebuilding plan JSON. */
+	private boolean planLayoutIsDirty = true;
 	/** Normalized JSON last used to build the Plan Diagram; null if never built. */
 	private String jsonRenderedInDiagram = null;
 	public int intZoomPercentage = 100;
@@ -1867,6 +1869,14 @@ public class PlanSourcePanel extends JPanel {
 
 	public boolean getWorkerIsDirty() {
 		return this.workerIsDirty;
+	}
+
+	public void setPlanLayoutIsDirty(boolean planLayoutIsDirty) {
+		this.planLayoutIsDirty = planLayoutIsDirty;
+	}
+
+	public boolean getPlanLayoutIsDirty() {
+		return this.planLayoutIsDirty;
 	}
 
 	public boolean isAnonymizeEnabled() {

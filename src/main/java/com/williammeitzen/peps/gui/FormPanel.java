@@ -72,6 +72,7 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JProgressBar;
 import javax.swing.JRadioButton;
+import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTabbedPane;
@@ -3775,10 +3776,45 @@ public class FormPanel extends JPanel {
 		viewMenu.add(slidersViewMenuItem);
 		viewMenu.add(sqlViewMenuItem);
 		viewMenu.add(zoomViewMenuItem);
+		installPlanLayoutViewMenuItems(viewMenu);
 		if (tabPaneToLink != null) {
 			tabPaneToLink.addChangeListener(e -> syncDiagramViewMenuItems());
 		}
 		syncDiagramViewMenuItems();
+	}
+
+	/** View → Plan layout: root edge / cross-axis packing for the Plan Diagram. */
+	private void installPlanLayoutViewMenuItems(JMenu viewMenu) {
+		JMenu layoutMenu = new JMenu("Plan layout");
+		layoutMenu.setToolTipText("Where the root sits and how sibling operators pack");
+		ButtonGroup group = new ButtonGroup();
+		Utils.PlanLayoutOrientation current = PlanGraphPanel.getPreferredPlanLayout();
+		for (Utils.PlanLayoutOrientation orientation : Utils.PlanLayoutOrientation.values()) {
+			JRadioButtonMenuItem item = new JRadioButtonMenuItem(orientation.label());
+			item.setSelected(orientation == current);
+			group.add(item);
+			final Utils.PlanLayoutOrientation chosen = orientation;
+			item.addActionListener(e -> applyPlanLayoutOrientation(chosen));
+			layoutMenu.add(item);
+		}
+		viewMenu.add(layoutMenu);
+	}
+
+	private void applyPlanLayoutOrientation(Utils.PlanLayoutOrientation orientation) {
+		if (orientation == null) {
+			return;
+		}
+		PlanGraphPanel.setPreferredPlanLayout(orientation);
+		for (PlanEvent event : plansMapper.values()) {
+			if (event == null || event.getPlanSourcePanel() == null) {
+				continue;
+			}
+			event.getPlanSourcePanel().setPlanLayoutIsDirty(true);
+			PlanGraphPanel graph = event.getPlanGraphPanel();
+			if (graph != null) {
+				graph.repaint();
+			}
+		}
 	}
 
 	/**

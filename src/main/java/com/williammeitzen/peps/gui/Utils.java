@@ -269,6 +269,42 @@ public class Utils {
 		,EXCLUSIVE_TIME
 		,TIME_DIFFERENCE
 	}
+
+	/**
+	 * Plan Diagram operator arrangement: root edge / cross-axis packing.
+	 * Operators stay upright; only grid placement and rootward arrows change.
+	 */
+	public enum PlanLayoutOrientation {
+		LEFT_TOP("Left / Top"),
+		LEFT_CENTER("Left / Center"),
+		TOP_LEFT("Top / Left"),
+		TOP_CENTER("Top / Center");
+
+		private final String label;
+
+		PlanLayoutOrientation(String label) {
+			this.label = label;
+		}
+
+		public String label() {
+			return label;
+		}
+
+		/** Root sits on the left; depth grows rightward. */
+		public boolean isLeftRoot() {
+			return this == LEFT_TOP || this == LEFT_CENTER;
+		}
+
+		/** Root sits on the top; depth grows downward. */
+		public boolean isTopRoot() {
+			return this == TOP_LEFT || this == TOP_CENTER;
+		}
+
+		/** Cross-axis packing is centered under each parent. */
+		public boolean isCenterPacking() {
+			return this == LEFT_CENTER || this == TOP_CENTER;
+		}
+	}
 	
 	public static String nullDoubleToEmptyString(Double dblValue) { 
 		if (dblValue == null) {
