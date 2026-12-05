@@ -1753,9 +1753,20 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 				"  where parent.id_explain_plan_property = child.parent_id_explain_plan_property and parent.id_explain_plan = child.id_explain_plan\n" + 
 				")\n" +
 				", cartesian_coordinates as (\n" + 
-				"  select row_number() over (partition by id_explain_plan, level order by id_explain_plan_property) as y_cart, level as x_cart\n" +
-				"  , id_explain_plan, parent_id_explain_plan_property, id_explain_plan_property\n" + 
-				"  from recursive_query\n" + 
+				// Outer before Inner on the cross axis: above in Left layouts, left in Top layouts.
+				"  select row_number() over (\n" +
+				"    partition by RQ.id_explain_plan, RQ.level\n" +
+				"    order by case coalesce(EPOA.parent_relationship, '')\n" +
+				"      when 'Outer' then 0\n" +
+				"      when 'Inner' then 1\n" +
+				"      else 2 end,\n" +
+				"      RQ.id_explain_plan_property\n" +
+				"  ) as y_cart, RQ.level as x_cart\n" +
+				"  , RQ.id_explain_plan, RQ.parent_id_explain_plan_property, RQ.id_explain_plan_property\n" + 
+				"  from recursive_query as RQ\n" +
+				"  left outer join explain_plan_operator_annotations as EPOA\n" +
+				"    on EPOA.id_explain_plan = RQ.id_explain_plan\n" +
+				"    and EPOA.id_explain_plan_property = RQ.id_explain_plan_property\n" +
 				")\n" + 
 				", parent_cartesian_coordinates as (\n" + 
 				"  select *, EPP.x_cart as parent_x_cart, EPP.y_cart as parent_y_cart\n" + 
@@ -2231,6 +2242,43 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 			packTopRootColumnsByLabelWidth(intIDExplainPlan);
 		}
 		separateTopRootRowsVertically(intIDExplainPlan);
+		trimTopRootTopPadding(intIDExplainPlan);
+	}
+
+	/**
+	 * Left→top remap turns the west label/arrow channel into empty space above the
+	 * root. Shift every operator up so the highest north label sits at y=0 (the
+	 * fixed {@code GRAPH_TOP_MARGIN} still frames the panel).
+	 */
+	private void trimTopRootTopPadding(int planId) {
+		int chipGap = warningChipGap();
+		int outside = withZoom(loadOutsideBoxTopMargin());
+		JsonArray rows = Database.rows("select id_explain_plan_property, box_top, row_boundary_top\n"
+				+ ", coalesce(north_1_fontmetrics_height, 0) as north_h\n"
+				+ ", coalesce(warning_tags_fontmetrics_height, 0) as warn_h\n"
+				+ "from explain_plan_operator_annotations where id_explain_plan = " + planId + ";");
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		int minContentTop = Integer.MAX_VALUE;
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			int contentTop = row.getInteger("box_top")
+					- row.getInteger("warn_h")
+					- (row.getInteger("warn_h") > 0 ? chipGap : 0)
+					- row.getInteger("north_h")
+					- outside;
+			minContentTop = Math.min(minContentTop, contentTop);
+		}
+		if (minContentTop <= 0 || minContentTop == Integer.MAX_VALUE) {
+			return;
+		}
+		Database.dml("update explain_plan_operator_annotations set\n"
+				+ "box_top = box_top - " + minContentTop
+				+ ", box_bottom = box_bottom - " + minContentTop + "\n"
+				+ ", row_boundary_top = row_boundary_top - " + minContentTop
+				+ ", row_boundary_bottom = row_boundary_bottom - " + minContentTop + "\n"
+				+ "where id_explain_plan = " + planId + ";");
 	}
 
 	/**
@@ -4278,8 +4326,8 @@ from explain_plan_operator_annotations
 			if (id == null) {
 				continue;
 			}
-			// Root (-1) never shows warning chips, but still reserves the band
-			// so connectors to it stay level with other operators.
+			// Root (-1) never shows warning chips, but still reserves the band so its
+			// box and connectors stay level with operators that do (Left / Top).
 			String tags = "";
 			if (id.intValue() != -1) {
 				Double totalActualRows = toDouble(row.get("total_actual_rows"));
@@ -6453,33 +6501,31 @@ select id_explain_plan_property, x_cart, y_cart, operator_width, column_width fr
 
 		// add horizontal margin
 		
-		// set left side of each column, starting at leftmost edge		
-		strSQL = "with cteUpdateHorizontalSpace as (\n" + 
-				"  select CTE.id_explain_plan, CTE.x_cart\n" + 
-				"  , sum(CTE.column_width) over (partition by CTE.id_explain_plan order by CTE.id_explain_plan, CTE.x_cart) as column_boundary_left\n" + 
-				"  from explain_plan_operator_annotations as CTE\n" + 
-				"  group by CTE.id_explain_plan, CTE.x_cart\n" + 
-				")\n" + 
-				"update explain_plan_operator_annotations as EPOA set\n" + 
-				"column_boundary_left = (\n" + 
-				"  select (\n" + 
-				"    select coalesce(CTE.column_boundary_left, 0) as column_boundary_left\n" + 
-				"    from cteUpdateHorizontalSpace as CTE\n" + 
-				"    where EPOA.id_explain_plan = CTE.id_explain_plan\n" + 
-				"      and EPOA.x_cart - 1 = CTE.x_cart\n" + // may be "and EPOA.x_cart = CTE.x_cart" 
-				"    )\n" + 
-				")\n" + 
-				"where exists (\n" + 
-				"  select CTE.column_boundary_left\n" + 
-				"  from cteUpdateHorizontalSpace as CTE\n" + 
-				"  where EPOA.id_explain_plan = CTE.id_explain_plan\n" + 
-				"    and EPOA.x_cart = CTE.x_cart\n" + 
-				")\n" + 
-				"and id_explain_plan = " + intIDExplainPlan + ";\n" + 
-				"update explain_plan_operator_annotations set\n" +
-				"column_boundary_left = 0 where column_boundary_left is null and\n" +
-				"id_explain_plan = " + intIDExplainPlan + "\n" +
-				"";
+		// set left side of each column, starting at leftmost edge.
+		// Sum widths of prior columns by x_cart order — not x_cart-1 — so gaps in
+		// depth ranks (after packing) do not collapse columns on top of each other.
+		int horizontalGap = withZoomSpacing(HORIZONTAL_SPACE);
+		strSQL = "with cteCols as (\n" +
+				"  select id_explain_plan, x_cart, max(column_width) as column_width\n" +
+				"  from explain_plan_operator_annotations\n" +
+				"  where id_explain_plan = " + intIDExplainPlan + "\n" +
+				"  group by id_explain_plan, x_cart\n" +
+				")\n" +
+				", cteOrdered as (\n" +
+				"  select id_explain_plan, x_cart, column_width\n" +
+				"  , coalesce(sum(column_width) over (\n" +
+				"      partition by id_explain_plan order by x_cart\n" +
+				"      rows between unbounded preceding and 1 preceding\n" +
+				"    ), 0) as width_before\n" +
+				"  , (row_number() over (partition by id_explain_plan order by x_cart) - 1) as col_index\n" +
+				"  from cteCols\n" +
+				")\n" +
+				"update explain_plan_operator_annotations as EPOA set\n" +
+				"column_boundary_left = (\n" +
+				"  select width_before + " + horizontalGap + " * col_index from cteOrdered as CTE\n" +
+				"  where CTE.id_explain_plan = EPOA.id_explain_plan and CTE.x_cart = EPOA.x_cart\n" +
+				")\n" +
+				"where id_explain_plan = " + intIDExplainPlan + ";\n";
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		Database.dml(strSQL);
 		
@@ -6491,18 +6537,6 @@ select id_explain_plan_property, x_cart, y_cart, column_width, previous_x_rect, 
 Before moving over column_boundary_left:
 select id_explain_plan_property, x_cart, y_cart, column_boundary_left from explain_plan_operator_annotations;
 */
-		// bump over column_boundary_left by HORIZONTAL_SPACE
-		strSQL = "update explain_plan_operator_annotations as EPOA set\n" +
-				"column_boundary_left = column_boundary_left + " + withZoomSpacing(HORIZONTAL_SPACE) + " * x_cart\n" +
-				"where id_explain_plan = " + intIDExplainPlan + ";\n";
-		if (bolShowSQL == true) { System.out.println(strSQL); }
-		Database.dml(strSQL);
-		
-/*
-After moving over column_boundary_left:
-select id_explain_plan_property, x_cart, y_cart, column_boundary_left from explain_plan_operator_annotations;
-*/
-		
 		// bump over column_boundary_right by the column_width 
 		strSQL = "update explain_plan_operator_annotations as EPOA set\n" +
 				"column_boundary_right = column_boundary_left + column_width\n" +
@@ -6741,47 +6775,30 @@ select id_explain_plan_property, x_cart, y_cart, operator_height, row_height fro
 		
 		// add vertical margin
 
-		// set top of each row, starting at topmost edge
-		strSQL = "with cteUpdateVerticalSpace as (\n" + 
-				"  select CTE.id_explain_plan, CTE.y_cart\n" + 
-				"  , sum(CTE.row_height) over (partition by CTE.id_explain_plan order by CTE.id_explain_plan, CTE.y_cart) as row_boundary_top\n" + 
-				"  from explain_plan_operator_annotations as CTE\n" + 
-				"  group by CTE.id_explain_plan, CTE.y_cart\n" + 
-				")\n" + 
-				"update explain_plan_operator_annotations as EPOA set\n" + 
-				"row_boundary_top = (\n" + 
-				"  select (\n" + 
-				"    select coalesce(CTE.row_boundary_top, 0) as row_boundary_top\n" + 
-				"    from cteUpdateVerticalSpace as CTE\n" + 
-				"    where EPOA.id_explain_plan = CTE.id_explain_plan\n" + 
-				"      and EPOA.y_cart - 1 = CTE.y_cart\n" + // may be "and EPOA.y_cart = CTE.y_cart" 
-				"    )\n" + 
-				")\n" + 
-				"where exists (\n" + 
-				"  select CTE.row_boundary_top\n" + 
-				"  from cteUpdateVerticalSpace as CTE\n" + 
-				"  where EPOA.id_explain_plan = CTE.id_explain_plan\n" + 
-				"    and EPOA.y_cart = CTE.y_cart\n" + 
-				")\n" + 
-				"and id_explain_plan = " + intIDExplainPlan + ";\n" + 
-				"update explain_plan_operator_annotations set\n" +
-				"row_boundary_top = 0 where row_boundary_top is null and\n" +
-				"id_explain_plan = " + intIDExplainPlan + "\n" +
-				"";
-		if (bolShowSQL == true) { System.out.println(strSQL); }
-		Database.dml(strSQL);
-
-/*
-select id_explain_plan_property, x_cart, y_cart, row_height, row_boundary_top from explain_plan_operator_annotations order by id_explain_plan_property;
-*/
-
-/*
-Before moving over column_boundary_left:
-select id_explain_plan_property, x_cart, y_cart, column_boundary_left from explain_plan_operator_annotations;
-*/
-		// bump over row_boundary_top by VERTICAL_SPACE
-		strSQL = "update explain_plan_operator_annotations as EPOA set\n" +
-				"row_boundary_top = row_boundary_top + " + withZoomSpacing(VERTICAL_SPACE) + " * (y_cart - 1)\n" +
+		// set top of each row from the sum of prior row heights (by y_cart order).
+		// Do not use y_cart-1: updateLayout / Outer-before-Inner packing leave gaps in
+		// y_cart, and looking up a missing predecessor collapsed rows on top of each other.
+		int verticalGap = withZoomSpacing(VERTICAL_SPACE);
+		strSQL = "with cteRows as (\n" +
+				"  select id_explain_plan, y_cart, max(row_height) as row_height\n" +
+				"  from explain_plan_operator_annotations\n" +
+				"  where id_explain_plan = " + intIDExplainPlan + "\n" +
+				"  group by id_explain_plan, y_cart\n" +
+				")\n" +
+				", cteOrdered as (\n" +
+				"  select id_explain_plan, y_cart, row_height\n" +
+				"  , coalesce(sum(row_height) over (\n" +
+				"      partition by id_explain_plan order by y_cart\n" +
+				"      rows between unbounded preceding and 1 preceding\n" +
+				"    ), 0) as height_before\n" +
+				"  , (row_number() over (partition by id_explain_plan order by y_cart) - 1) as row_index\n" +
+				"  from cteRows\n" +
+				")\n" +
+				"update explain_plan_operator_annotations as EPOA set\n" +
+				"row_boundary_top = (\n" +
+				"  select height_before + " + verticalGap + " * row_index from cteOrdered as CTE\n" +
+				"  where CTE.id_explain_plan = EPOA.id_explain_plan and CTE.y_cart = EPOA.y_cart\n" +
+				")\n" +
 				"where id_explain_plan = " + intIDExplainPlan + ";\n";
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		Database.dml(strSQL);
@@ -10629,6 +10646,110 @@ order by id_explain_plan_property;
 			return displayNumber > 0 ? "(" + displayNumber + ") Property" : "Property";
 		}
 		return prefix + title + " Property";
+	}
+
+	/**
+	 * HTML description for the Properties panel (between the option checkboxes
+	 * and the property grid). Empty when no description is available. Operator
+	 * names are wrapped in {@code <b>} for the panel to render bold.
+	 */
+	public String getOperatorDescription(int intIDExplainPlanProperty) {
+		if (idExplainPlan == null || intIDExplainPlanProperty < 0) {
+			return "";
+		}
+		JsonObject row = Database.row(
+				"select node_type, join_type, total_actual_rows, actual_data_size_bytes\n"
+						+ ", total_actual_rows_is_exact, total_actual_mass_is_exact\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + idExplainPlan + "\n"
+						+ "and id_explain_plan_property = " + intIDExplainPlanProperty + "\n");
+		if (row == null) {
+			return "";
+		}
+		String nodeType = blankIfNullish(row.getString("node_type"));
+		if (!nodeType.equalsIgnoreCase("Nested Loop")) {
+			return "";
+		}
+		String outer = joinChildLabel(intIDExplainPlanProperty, "Outer");
+		String inner = joinChildLabel(intIDExplainPlanProperty, "Inner");
+		if (outer.isEmpty()) {
+			outer = "the outer loop";
+		}
+		if (inner.isEmpty()) {
+			inner = "the inner loop";
+		}
+		String matching = "All matching rows are returned.";
+		Double totalRows = toDouble(row.get("total_actual_rows"));
+		Double massBytes = toDouble(row.get("actual_data_size_bytes"));
+		boolean rowsExact = row.get("total_actual_rows_is_exact") == null
+				|| metric(row, "total_actual_rows_is_exact") != 0;
+		boolean massExact = row.get("total_actual_mass_is_exact") == null
+				|| metric(row, "total_actual_mass_is_exact") != 0;
+		if (totalRows != null && Double.isFinite(totalRows.doubleValue())) {
+			String rowsText = (rowsExact ? "" : "~") + Utils.units(totalRows.doubleValue());
+			if (massBytes != null && Double.isFinite(massBytes.doubleValue()) && massBytes.doubleValue() > 0) {
+				String massText = (massExact ? "" : "~") + Utils.bytes(massBytes.doubleValue());
+				matching = "All matching " + rowsText + " (weighing " + massText + ") are returned.";
+			} else {
+				matching = "All matching " + rowsText + " are returned.";
+			}
+		}
+		// Keep the operators in the sentence so the description points at the diagram.
+		return "This <b>Nested Loop</b> joins two inputs by looping through every row from "
+				+ outer + " and looking for a match in " + inner
+				+ ". " + matching;
+	}
+
+	/**
+	 * e.g. {@code <b>Hash Join</b> (#8, the outer loop)} or
+	 * {@code <b>Index Scan on ac_accession</b> (#12, the inner loop)}.
+	 */
+	private String joinChildLabel(int parentPropertyId, String relationship) {
+		JsonObject child = Database.row(
+				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
+						+ ", node_type, relation_name, index_name, alias\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + idExplainPlan + "\n"
+						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
+						+ "and lower(coalesce(parent_relationship, '')) = lower('"
+						+ relationship.replace("'", "''") + "')\n"
+						+ "order by y_cart, id_explain_plan_property limit 1");
+		if (child == null) {
+			return "";
+		}
+		int n = metric(child, "n");
+		String type = displayNodeTypeName(blankIfNullish(child.getString("node_type")));
+		if (type.isEmpty()) {
+			type = relationship;
+		}
+		StringBuilder name = new StringBuilder(type);
+		String relation = blankIfNullish(child.getString("relation_name"));
+		if (relation.isEmpty()) {
+			relation = blankIfNullish(child.getString("alias"));
+		}
+		if (!relation.isEmpty()) {
+			name.append(" on ").append(relation);
+		} else {
+			String index = blankIfNullish(child.getString("index_name"));
+			if (!index.isEmpty()) {
+				name.append(" using ").append(index);
+			}
+		}
+		String role = relationship.equalsIgnoreCase("Outer") ? "the outer loop" : "the inner loop";
+		StringBuilder label = new StringBuilder("<b>").append(escapeHtml(name.toString())).append("</b>");
+		if (n > 0) {
+			label.append(" (#").append(n).append(", ").append(role).append(')');
+		} else {
+			label.append(" (").append(role).append(')');
+		}
+		return label.toString();
+	}
+
+	private static String escapeHtml(String text) {
+		if (text == null || text.isEmpty()) {
+			return "";
+		}
+		return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
 	private static void appendCalculatedParticipant(CalculatedRowsBuilder rows, String sectionName,

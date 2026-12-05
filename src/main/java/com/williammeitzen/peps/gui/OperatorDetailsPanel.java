@@ -19,6 +19,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSeparator;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JTextPane;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -27,7 +28,11 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 import javax.swing.table.JTableHeader;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
+import javax.swing.text.SimpleAttributeSet;
+import javax.swing.text.StyleConstants;
+import javax.swing.text.StyledDocument;
 import javax.swing.text.View;
 
 import com.williammeitzen.peps.model.Database;
@@ -57,6 +62,10 @@ public class OperatorDetailsPanel extends JPanel {
 	private final OperationPropertiesPanel calculatedPanel;
 	private final JCheckBox expandAllCheckbox;
 	private final JCheckBox calculatedFieldsCheckbox;
+	private final JTextPane operatorDescriptionArea;
+	private String operatorDescriptionHtml = "";
+	/** Last viewport width used for wrap; avoids revalidate feedback that shakes the grid. */
+	private int lastWrapViewportWidth = -1;
 	private final JLabel calculatedHeading;
 	private final NoteSection redTextNotesSection;
 	private final NoteSection notesSection;
@@ -148,6 +157,18 @@ public class OperatorDetailsPanel extends JPanel {
 		optionsBar.add(expandAllCheckbox);
 		optionsBar.add(calculatedFieldsCheckbox);
 
+		operatorDescriptionArea = new JTextPane();
+		operatorDescriptionArea.setEditable(false);
+		operatorDescriptionArea.setFocusable(true);
+		operatorDescriptionArea.setOpaque(true);
+		operatorDescriptionArea.setBorder(new EmptyBorder(6, 8, 8, 8));
+		operatorDescriptionArea.setAlignmentX(LEFT_ALIGNMENT);
+		operatorDescriptionArea.setVisible(false);
+		operatorDescriptionArea.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.TEXT_CURSOR));
+		operatorDescriptionArea.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+		// Keep the caret out of the way; selection/copy still works.
+		operatorDescriptionArea.getCaret().setVisible(false);
+
 		calculatedHeading = new JLabel("Calculated Properties");
 		calculatedHeading.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
 		calculatedHeading.setBorder(new EmptyBorder(8, 8, 4, 8));
@@ -183,6 +204,7 @@ public class OperatorDetailsPanel extends JPanel {
 		propertiesBlock.setAlignmentX(LEFT_ALIGNMENT);
 		optionsBar.setAlignmentX(LEFT_ALIGNMENT);
 		propertiesBlock.add(optionsBar);
+		propertiesBlock.add(operatorDescriptionArea);
 		propertiesBlock.add(tableWithHeader);
 
 		// Stack EXPLAIN grid, calculated grid, Red Text Notes, then Notes.
@@ -260,9 +282,74 @@ public class OperatorDetailsPanel extends JPanel {
 		calculatedBlock.setVisible(false);
 		redTextNotesSection.setVisible(false);
 		notesSection.setVisible(false);
+		setOperatorDescription("");
 		setOperatorNotes(PlanGraphPanel.OperatorNotes.empty());
 		columnView.revalidate();
 		columnView.repaint();
+	}
+
+	private void setOperatorDescription(String description) {
+		operatorDescriptionHtml = description == null ? "" : description.trim();
+		applyOperatorDescriptionHtml();
+		operatorDescriptionArea.setVisible(!operatorDescriptionHtml.isEmpty() && propertiesBlock.isVisible());
+		lastWrapViewportWidth = -1;
+		updateNotesWrapToViewport();
+	}
+
+	/** Render a small HTML fragment ({@code <b>} only) into the styled description pane. */
+	private void applyOperatorDescriptionHtml() {
+		StyledDocument doc = operatorDescriptionArea.getStyledDocument();
+		try {
+			doc.remove(0, doc.getLength());
+		} catch (BadLocationException ignored) {
+			return;
+		}
+		if (operatorDescriptionHtml.isEmpty()) {
+			return;
+		}
+		Color fg = operatorDescriptionArea.getForeground();
+		if (fg == null) {
+			fg = UIManager.getColor("Label.foreground");
+		}
+		SimpleAttributeSet plain = new SimpleAttributeSet();
+		StyleConstants.setFontFamily(plain, Font.SANS_SERIF);
+		StyleConstants.setFontSize(plain, 12);
+		if (fg != null) {
+			StyleConstants.setForeground(plain, fg);
+		}
+		SimpleAttributeSet bold = new SimpleAttributeSet(plain);
+		StyleConstants.setBold(bold, true);
+		String html = operatorDescriptionHtml;
+		int cursor = 0;
+		while (cursor < html.length()) {
+			int boldStart = html.indexOf("<b>", cursor);
+			if (boldStart < 0) {
+				insertDescriptionRun(doc, html.substring(cursor), plain);
+				break;
+			}
+			if (boldStart > cursor) {
+				insertDescriptionRun(doc, html.substring(cursor, boldStart), plain);
+			}
+			int boldEnd = html.indexOf("</b>", boldStart + 3);
+			if (boldEnd < 0) {
+				insertDescriptionRun(doc, html.substring(boldStart + 3), bold);
+				break;
+			}
+			insertDescriptionRun(doc, html.substring(boldStart + 3, boldEnd), bold);
+			cursor = boldEnd + 4;
+		}
+		operatorDescriptionArea.setCaretPosition(0);
+	}
+
+	private static void insertDescriptionRun(StyledDocument doc, String text, SimpleAttributeSet attrs) {
+		if (text == null || text.isEmpty()) {
+			return;
+		}
+		try {
+			doc.insertString(doc.getLength(), text, attrs);
+		} catch (BadLocationException ignored) {
+			// ignore
+		}
 	}
 
 	private void showPropertiesChrome() {
@@ -285,9 +372,14 @@ public class OperatorDetailsPanel extends JPanel {
 						BorderFactory.createLineBorder(border),
 						new EmptyBorder(4, 4, 4, 4))));
 		optionsBar.setBackground(surface);
+		operatorDescriptionArea.setBackground(surface);
 		calculatedHeading.setBackground(surface);
 		if (fg != null) {
 			calculatedHeading.setForeground(fg);
+			operatorDescriptionArea.setForeground(fg);
+		}
+		if (!operatorDescriptionHtml.isEmpty()) {
+			applyOperatorDescriptionHtml();
 		}
 		redTextNotesSection.applyTheme(surface, fg);
 		notesSection.applyTheme(surface, fg);
@@ -334,9 +426,38 @@ public class OperatorDetailsPanel extends JPanel {
 		if (viewportWidth <= 0) {
 			return;
 		}
+		// Skip no-op / 1px jitter updates: revalidate → scrollbar toggle → shake loop.
+		if (Math.abs(viewportWidth - lastWrapViewportWidth) <= 1) {
+			return;
+		}
+		lastWrapViewportWidth = viewportWidth;
 		redTextNotesSection.fitToWidth(viewportWidth);
 		notesSection.fitToWidth(viewportWidth);
+		fitOperatorDescriptionToWidth(viewportWidth);
 		columnView.revalidate();
+	}
+
+	private void fitOperatorDescriptionToWidth(int viewportWidth) {
+		if (!operatorDescriptionArea.isVisible() || viewportWidth <= 0) {
+			return;
+		}
+		operatorDescriptionArea.setMaximumSize(new Dimension(viewportWidth, Integer.MAX_VALUE));
+		operatorDescriptionArea.setSize(viewportWidth, Short.MAX_VALUE);
+		int textWidth = Math.max(1, viewportWidth
+				- operatorDescriptionArea.getInsets().left
+				- operatorDescriptionArea.getInsets().right);
+		View rootView = operatorDescriptionArea.getUI().getRootView(operatorDescriptionArea);
+		rootView.setSize(textWidth, Float.MAX_VALUE);
+		int textHeight = (int) Math.ceil(rootView.getPreferredSpan(View.Y_AXIS));
+		int totalHeight = textHeight
+				+ operatorDescriptionArea.getInsets().top
+				+ operatorDescriptionArea.getInsets().bottom;
+		int minLine = operatorDescriptionArea.getFontMetrics(operatorDescriptionArea.getFont()).getHeight()
+				+ operatorDescriptionArea.getInsets().top
+				+ operatorDescriptionArea.getInsets().bottom;
+		totalHeight = Math.max(totalHeight, minLine);
+		operatorDescriptionArea.setPreferredSize(new Dimension(viewportWidth, totalHeight));
+		operatorDescriptionArea.setMaximumSize(new Dimension(viewportWidth, totalHeight));
 	}
 
 	private void setOperatorNotes(PlanGraphPanel.OperatorNotes operatorNotes) {
@@ -404,6 +525,8 @@ public class OperatorDetailsPanel extends JPanel {
 		expandAllCheckbox.setSelected(expandAllPreference);
 		propertiesPanel.syncExpandAllFromPreference();
 		propertiesPanel.showOperatorProperties(operatorPropertyId);
+		PlanGraphPanel graph = propertiesPanel.getPlanGraphPanel();
+		setOperatorDescription(graph == null ? "" : graph.getOperatorDescription(operatorPropertyId));
 		loadCalculatedFields(operatorPropertyId);
 		scrollToTop();
 	}
