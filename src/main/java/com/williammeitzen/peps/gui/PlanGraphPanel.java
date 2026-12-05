@@ -10652,14 +10652,24 @@ order by id_explain_plan_property;
 	 * HTML description for the Properties panel (between the option checkboxes
 	 * and the property grid). Empty when no description is available. Operator
 	 * names are wrapped in {@code <b>} for the panel to render bold.
+	 * <p>
+	 * Blurbs follow pev/pev2 {@code NODE_DESCRIPTIONS}, rewritten to name the
+	 * concrete objects this plan node references (children, relations, indexes,
+	 * keys, conditions).
 	 */
 	public String getOperatorDescription(int intIDExplainPlanProperty) {
 		if (idExplainPlan == null || intIDExplainPlanProperty < 0) {
 			return "";
 		}
 		JsonObject row = Database.row(
-				"select node_type, join_type, total_actual_rows, actual_data_size_bytes\n"
+				"select node_type, join_type, strategy, parallel_aware\n"
+						+ ", relation_name, alias, index_name, cte_name\n"
+						+ ", hash_cond, merge_cond, index_cond, filter\n"
+						+ ", workers_planned, workers_launched\n"
+						+ ", parent_id_explain_plan_property\n"
+						+ ", total_actual_rows, actual_data_size_bytes\n"
 						+ ", total_actual_rows_is_exact, total_actual_mass_is_exact\n"
+						+ ", coalesce(operator_display_number, id_explain_plan_property) as n\n"
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and id_explain_plan_property = " + intIDExplainPlanProperty + "\n");
@@ -10667,17 +10677,392 @@ order by id_explain_plan_property;
 			return "";
 		}
 		String nodeType = blankIfNullish(row.getString("node_type"));
-		if (!nodeType.equalsIgnoreCase("Nested Loop")) {
+		String strategy = blankIfNullish(row.getString("strategy"));
+		String catalogKey = descriptionCatalogKey(nodeType, strategy);
+		if (catalogKey.isEmpty()) {
 			return "";
 		}
-		String outer = joinChildLabel(intIDExplainPlanProperty, "Outer");
-		String inner = joinChildLabel(intIDExplainPlanProperty, "Inner");
+		String title = descriptionDisplayTitle(row);
+		String titleBold = boldHtml(title);
+		switch (catalogKey) {
+		case "NESTED LOOP":
+			return describeNestedLoop(intIDExplainPlanProperty, titleBold, row);
+		case "HASH JOIN":
+			return describeHashJoin(intIDExplainPlanProperty, titleBold, row);
+		case "MERGE JOIN":
+			return describeMergeJoin(intIDExplainPlanProperty, titleBold, row);
+		case "HASH":
+			return describeHash(titleBold, row);
+		case "SEQ SCAN":
+			return describeSeqScan(titleBold, row);
+		case "INDEX SCAN":
+			return describeIndexScan(titleBold, row, false);
+		case "INDEX ONLY SCAN":
+			return describeIndexScan(titleBold, row, true);
+		case "BITMAP HEAP SCAN":
+			return describeBitmapHeapScan(titleBold, row);
+		case "BITMAP INDEX SCAN":
+			return describeBitmapIndexScan(titleBold, row);
+		case "CTE SCAN":
+			return describeCteScan(titleBold, row);
+		case "SORT":
+			return describeSort(intIDExplainPlanProperty, titleBold);
+		case "AGGREGATE":
+			return describeAggregate(intIDExplainPlanProperty, titleBold, row, false);
+		case "HASHAGGREGATE":
+			return describeAggregate(intIDExplainPlanProperty, titleBold, row, true);
+		case "LIMIT":
+			return describeLimit(intIDExplainPlanProperty, titleBold);
+		case "MEMOIZE":
+			return describeMemoize(intIDExplainPlanProperty, titleBold);
+		case "GATHER":
+			return describeGather(intIDExplainPlanProperty, titleBold, row, false);
+		case "GATHER MERGE":
+			return describeGather(intIDExplainPlanProperty, titleBold, row, true);
+		default:
+			return "";
+		}
+	}
+
+	/** pev/pev2 catalog key, or empty when this node type has no description. */
+	static String descriptionCatalogKey(String nodeType, String strategy) {
+		if (nodeType == null || nodeType.isBlank()) {
+			return "";
+		}
+		String t = nodeType.trim().replaceAll("\\s+", " ");
+		java.util.regex.Matcher parallel = java.util.regex.Pattern.compile("(?i)^Parallel\\s+(.+)$").matcher(t);
+		if (parallel.matches()) {
+			t = parallel.group(1).trim();
+		}
+		if (t.matches("(?i)^HashAggregate$")
+				|| (t.equalsIgnoreCase("Aggregate") && strategy != null
+						&& strategy.equalsIgnoreCase("Hashed"))) {
+			return "HASHAGGREGATE";
+		}
+		if (t.matches("(?i)^(Group|Mixed)Aggregate$")
+				|| t.matches("(?i)^(Partial|Finalize)\\s+(Hash|Group|Mixed)?\\s*Aggregate$")
+				|| t.equalsIgnoreCase("Aggregate")) {
+			return "AGGREGATE";
+		}
+		java.util.regex.Matcher nested = java.util.regex.Pattern
+				.compile("(?i)^Nested Loop(?:\\s+(Inner|Left|Right|Full|Semi|Anti))?\\s*(?:Join)?$")
+				.matcher(t);
+		if (nested.matches() || t.equalsIgnoreCase("Nested Loop")) {
+			return "NESTED LOOP";
+		}
+		java.util.regex.Matcher hashJoin = java.util.regex.Pattern
+				.compile("(?i)^Hash(?:\\s+(Inner|Left|Right|Full|Semi|Anti))?\\s+Join$")
+				.matcher(t);
+		if (hashJoin.matches() || t.equalsIgnoreCase("Hash Join")) {
+			return "HASH JOIN";
+		}
+		java.util.regex.Matcher mergeJoin = java.util.regex.Pattern
+				.compile("(?i)^Merge(?:\\s+(Inner|Left|Right|Full|Semi|Anti))?\\s+Join$")
+				.matcher(t);
+		if (mergeJoin.matches() || t.equalsIgnoreCase("Merge Join")) {
+			return "MERGE JOIN";
+		}
+		if (t.equalsIgnoreCase("Hash")) {
+			return "HASH";
+		}
+		if (t.equalsIgnoreCase("Seq Scan")) {
+			return "SEQ SCAN";
+		}
+		if (t.equalsIgnoreCase("Index Scan")) {
+			return "INDEX SCAN";
+		}
+		if (t.equalsIgnoreCase("Index Only Scan")) {
+			return "INDEX ONLY SCAN";
+		}
+		if (t.equalsIgnoreCase("Bitmap Heap Scan")) {
+			return "BITMAP HEAP SCAN";
+		}
+		if (t.equalsIgnoreCase("Bitmap Index Scan")) {
+			return "BITMAP INDEX SCAN";
+		}
+		if (t.equalsIgnoreCase("CTE Scan") || t.equalsIgnoreCase("With CTE")) {
+			return "CTE SCAN";
+		}
+		if (t.equalsIgnoreCase("Sort")) {
+			return "SORT";
+		}
+		if (t.equalsIgnoreCase("Limit")) {
+			return "LIMIT";
+		}
+		if (t.equalsIgnoreCase("Memoize")) {
+			return "MEMOIZE";
+		}
+		if (t.equalsIgnoreCase("Gather")) {
+			return "GATHER";
+		}
+		if (t.equalsIgnoreCase("Gather Merge")) {
+			return "GATHER MERGE";
+		}
+		return "";
+	}
+
+	private String descriptionDisplayTitle(JsonObject row) {
+		String nodeType = blankIfNullish(row.getString("node_type"));
+		String title = displayNodeTypeName(nodeType);
+		if (title.isEmpty()) {
+			return "operator";
+		}
+		if (!isTextNativeNodeTypeLabel(nodeType) && isTruthyFlag(row.get("parallel_aware"))
+				&& !title.regionMatches(true, 0, "Parallel ", 0, 9)) {
+			return "Parallel " + title;
+		}
+		return title;
+	}
+
+	private String describeNestedLoop(int id, String titleBold, JsonObject row) {
+		String outer = joinChildLabel(id, "Outer", "the outer loop");
+		String inner = joinChildLabel(id, "Inner", "the inner loop");
 		if (outer.isEmpty()) {
 			outer = "the outer loop";
 		}
 		if (inner.isEmpty()) {
 			inner = "the inner loop";
 		}
+		return "This " + titleBold + " joins two inputs by looping through every row from "
+				+ outer + " and looking for a match in " + inner + ". "
+				+ matchingRowsSentence(row);
+	}
+
+	private String describeHashJoin(int id, String titleBold, JsonObject row) {
+		String outer = joinChildLabel(id, "Outer", "the outer input");
+		String inner = joinChildLabel(id, "Inner", "the inner input");
+		if (outer.isEmpty()) {
+			outer = "the outer input";
+		}
+		if (inner.isEmpty()) {
+			inner = "the inner input";
+		}
+		String cond = blankIfNullish(row.getString("hash_cond"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" joins two inputs by hashing one of them (using a ")
+				.append(boldHtml("Hash")).append(")");
+		sb.append(": ").append(outer).append(" with ").append(inner);
+		if (!cond.isEmpty()) {
+			sb.append(" on ").append(boldHtml(cond));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeMergeJoin(int id, String titleBold, JsonObject row) {
+		String outer = joinChildLabel(id, "Outer", "the outer input");
+		String inner = joinChildLabel(id, "Inner", "the inner input");
+		if (outer.isEmpty()) {
+			outer = "the outer input";
+		}
+		if (inner.isEmpty()) {
+			inner = "the inner input";
+		}
+		String cond = blankIfNullish(row.getString("merge_cond"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" merges two inputs by first sorting them on a join key");
+		if (!cond.isEmpty()) {
+			sb.append(" (").append(boldHtml(cond)).append(")");
+		}
+		sb.append(": ").append(outer).append(" with ").append(inner).append(".");
+		return sb.toString();
+	}
+
+	private String describeHash(String titleBold, JsonObject row) {
+		String parentJoin = parentOperatorLabel(row, "%Hash Join%");
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" generates a hash table from the rows in its input");
+		if (!parentJoin.isEmpty()) {
+			sb.append(". It is used by ").append(parentJoin);
+		} else {
+			sb.append(". Hash is used by ").append(boldHtml("Hash Join"));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeSeqScan(String titleBold, JsonObject row) {
+		String rel = relationOrAlias(row);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" finds relevant rows by sequentially scanning");
+		if (!rel.isEmpty()) {
+			sb.append(" ").append(boldHtml(rel));
+		} else {
+			sb.append(" its input");
+		}
+		sb.append(". When reading from a table, Seq Scans (unlike Index Scans) perform a single"
+				+ " read operation (only the table is read).");
+		return sb.toString();
+	}
+
+	private String describeIndexScan(String titleBold, JsonObject row, boolean indexOnly) {
+		String rel = relationOrAlias(row);
+		String index = blankIfNullish(row.getString("index_name"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" finds relevant rows based on");
+		if (!index.isEmpty()) {
+			sb.append(" index ").append(boldHtml(index));
+		} else {
+			sb.append(" an ").append(boldHtml("Index"));
+		}
+		if (!rel.isEmpty()) {
+			sb.append(" for ").append(boldHtml(rel));
+		}
+		if (indexOnly) {
+			sb.append(". Index Only Scans perform a single read operation from the index and do"
+					+ " not read from the corresponding table.");
+		} else {
+			sb.append(". Index Scans perform 2 read operations: one to read the index and another"
+					+ " to read the actual value from the table.");
+		}
+		return sb.toString();
+	}
+
+	private String describeBitmapHeapScan(String titleBold, JsonObject row) {
+		String rel = relationOrAlias(row);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" searches through the pages returned by the ")
+				.append(boldHtml("Bitmap Index Scan"));
+		if (!rel.isEmpty()) {
+			sb.append(" for relevant rows in ").append(boldHtml(rel));
+		} else {
+			sb.append(" for relevant rows");
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeBitmapIndexScan(String titleBold, JsonObject row) {
+		String index = blankIfNullish(row.getString("index_name"));
+		String parentHeap = parentOperatorLabel(row, "%Bitmap Heap Scan%");
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" uses");
+		if (!index.isEmpty()) {
+			sb.append(" bitmap index ").append(boldHtml(index));
+		} else {
+			sb.append(" a ").append(boldHtml("Bitmap Index"))
+					.append(" (index which uses 1 bit per page)");
+		}
+		sb.append(" to find all relevant pages");
+		if (!parentHeap.isEmpty()) {
+			sb.append(". Results feed ").append(parentHeap);
+		} else {
+			sb.append(". Results of this node are fed to the ")
+					.append(boldHtml("Bitmap Heap Scan"));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeCteScan(String titleBold, JsonObject row) {
+		String cte = blankIfNullish(row.getString("cte_name"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" performs a sequential scan of ");
+		if (!cte.isEmpty()) {
+			sb.append("CTE ").append(boldHtml(cte)).append(" results");
+		} else {
+			sb.append(boldHtml("Common Table Expression (CTE)")).append(" query results");
+		}
+		sb.append(". Note that results of a CTE are materialized (calculated and temporarily stored).");
+		return sb.toString();
+	}
+
+	private String describeSort(int id, String titleBold) {
+		String keys = arrayPropertyJoined(id, "Sort Key");
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" sorts a row set");
+		if (!keys.isEmpty()) {
+			sb.append(" based on ").append(boldHtml(keys));
+		} else {
+			sb.append(" based on the specified sort key");
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeAggregate(int id, String titleBold, JsonObject row, boolean hashed) {
+		String keys = arrayPropertyJoined(id, "Group Key");
+		String strategy = blankIfNullish(row.getString("strategy"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" groups rows together based on a GROUP BY or aggregate function"
+						+ " (like sum())");
+		if (!keys.isEmpty()) {
+			sb.append(" on ").append(boldHtml(keys));
+		}
+		if (hashed) {
+			sb.append(". Hash Aggregate uses a hash to first organize the rows by a key");
+		} else if (!strategy.isEmpty()) {
+			sb.append(". Strategy: ").append(boldHtml(strategy));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeLimit(int id, String titleBold) {
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" returns a specified number of rows from");
+		if (!child.isEmpty()) {
+			sb.append(" ").append(child);
+		} else {
+			sb.append(" a row set");
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeMemoize(int id, String titleBold) {
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" caches the results of the inner side of a nested loop");
+		if (!child.isEmpty()) {
+			sb.append(" (").append(child).append(")");
+		}
+		sb.append(". It avoids executing underlying nodes when the results for the current"
+				+ " parameters are already in the cache.");
+		return sb.toString();
+	}
+
+	private String describeGather(int id, String titleBold, JsonObject row, boolean preserveOrder) {
+		String child = firstChildLabel(id);
+		String planned = blankIfNullish(row.getString("workers_planned"));
+		String launched = blankIfNullish(row.getString("workers_launched"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" reads the results of the parallel workers");
+		if (preserveOrder) {
+			sb.append(", preserving any ordering");
+		} else {
+			sb.append(", in an undefined order");
+		}
+		if (!child.isEmpty()) {
+			sb.append(" from ").append(child);
+		}
+		if (!launched.isEmpty() || !planned.isEmpty()) {
+			sb.append(" (");
+			if (!launched.isEmpty()) {
+				sb.append("Workers Launched=").append(launched);
+				if (!planned.isEmpty()) {
+					sb.append(", Planned=").append(planned);
+				}
+			} else {
+				sb.append("Workers Planned=").append(planned);
+			}
+			sb.append(")");
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String matchingRowsSentence(JsonObject row) {
 		String matching = "All matching rows are returned.";
 		Double totalRows = toDouble(row.get("total_actual_rows"));
 		Double massBytes = toDouble(row.get("actual_data_size_bytes"));
@@ -10694,10 +11079,7 @@ order by id_explain_plan_property;
 				matching = "All matching " + rowsText + " are returned.";
 			}
 		}
-		// Keep the operators in the sentence so the description points at the diagram.
-		return "This <b>Nested Loop</b> joins two inputs by looping through every row from "
-				+ outer + " and looking for a match in " + inner
-				+ ". " + matching;
+		return matching;
 	}
 
 	/**
@@ -10705,6 +11087,11 @@ order by id_explain_plan_property;
 	 * {@code <b>Index Scan on ac_accession</b> (#12, the inner loop)}.
 	 */
 	private String joinChildLabel(int parentPropertyId, String relationship) {
+		return joinChildLabel(parentPropertyId, relationship,
+				relationship.equalsIgnoreCase("Outer") ? "the outer loop" : "the inner loop");
+	}
+
+	private String joinChildLabel(int parentPropertyId, String relationship, String rolePhrase) {
 		JsonObject child = Database.row(
 				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
 						+ ", node_type, relation_name, index_name, alias\n"
@@ -10717,32 +11104,146 @@ order by id_explain_plan_property;
 		if (child == null) {
 			return "";
 		}
-		int n = metric(child, "n");
-		String type = displayNodeTypeName(blankIfNullish(child.getString("node_type")));
+		return formatOperatorRef(child, rolePhrase);
+	}
+
+	/** First child operator label (no relationship filter), or empty. */
+	private String firstChildLabel(int parentPropertyId) {
+		JsonObject child = Database.row(
+				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
+						+ ", node_type, relation_name, index_name, alias\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + idExplainPlan + "\n"
+						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
+						+ "order by y_cart, id_explain_plan_property limit 1");
+		if (child == null) {
+			return "";
+		}
+		return formatOperatorRef(child, null);
+	}
+
+	/** Parent operator matching {@code nodeTypeLike} (SQL LIKE), or empty. */
+	private String parentOperatorLabel(JsonObject childRow, String nodeTypeLike) {
+		Object parentIdObj = childRow.get("parent_id_explain_plan_property");
+		if (parentIdObj == null) {
+			return "";
+		}
+		int parentId;
+		try {
+			parentId = Integer.parseInt(String.valueOf(parentIdObj));
+		} catch (NumberFormatException ex) {
+			return "";
+		}
+		if (parentId < 0) {
+			return "";
+		}
+		JsonObject parent = Database.row(
+				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
+						+ ", node_type, relation_name, index_name, alias\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + idExplainPlan + "\n"
+						+ "and id_explain_plan_property = " + parentId + "\n"
+						+ "and node_type like '" + nodeTypeLike.replace("'", "''") + "'");
+		if (parent == null) {
+			return "";
+		}
+		return formatOperatorRef(parent, null);
+	}
+
+	private String formatOperatorRef(JsonObject op, String rolePhrase) {
+		int n = metric(op, "n");
+		String type = displayNodeTypeName(blankIfNullish(op.getString("node_type")));
 		if (type.isEmpty()) {
-			type = relationship;
+			type = "operator";
 		}
 		StringBuilder name = new StringBuilder(type);
-		String relation = blankIfNullish(child.getString("relation_name"));
-		if (relation.isEmpty()) {
-			relation = blankIfNullish(child.getString("alias"));
-		}
+		String relation = relationOrAlias(op);
 		if (!relation.isEmpty()) {
 			name.append(" on ").append(relation);
 		} else {
-			String index = blankIfNullish(child.getString("index_name"));
+			String index = blankIfNullish(op.getString("index_name"));
 			if (!index.isEmpty()) {
 				name.append(" using ").append(index);
 			}
 		}
-		String role = relationship.equalsIgnoreCase("Outer") ? "the outer loop" : "the inner loop";
-		StringBuilder label = new StringBuilder("<b>").append(escapeHtml(name.toString())).append("</b>");
-		if (n > 0) {
-			label.append(" (#").append(n).append(", ").append(role).append(')');
-		} else {
-			label.append(" (").append(role).append(')');
+		StringBuilder label = new StringBuilder(boldHtml(name.toString()));
+		if (n > 0 && rolePhrase != null && !rolePhrase.isEmpty()) {
+			label.append(" (#").append(n).append(", ").append(rolePhrase).append(')');
+		} else if (n > 0) {
+			label.append(" (#").append(n).append(')');
+		} else if (rolePhrase != null && !rolePhrase.isEmpty()) {
+			label.append(" (").append(rolePhrase).append(')');
 		}
 		return label.toString();
+	}
+
+	private String arrayPropertyJoined(int operatorPropertyId, String propertyName) {
+		String escaped = propertyName.replace("'", "''");
+		JsonArray rows = Database.rows(""
+				+ "select coalesce(nullif(trim(c.operator_value), ''), c.operator_name) as expr\n"
+				+ "from explain_plan_properties p\n"
+				+ "join explain_plan_properties c\n"
+				+ "  on c.id_explain_plan = p.id_explain_plan\n"
+				+ " and c.parent_id_explain_plan_property = p.id_explain_plan_property\n"
+				+ "where p.id_explain_plan = " + idExplainPlan + "\n"
+				+ "and p.parent_id_explain_plan_property = " + operatorPropertyId + "\n"
+				+ "and p.operator_name = '" + escaped + "'\n"
+				+ "order by c.id_explain_plan_property");
+		if (rows == null || rows.isEmpty()) {
+			// Fallback: list property may be rooted at the operator id itself.
+			rows = Database.rows(""
+					+ "select coalesce(nullif(trim(c.operator_value), ''), c.operator_name) as expr\n"
+					+ "from explain_plan_properties p\n"
+					+ "join explain_plan_properties c\n"
+					+ "  on c.id_explain_plan = p.id_explain_plan\n"
+					+ " and c.parent_id_explain_plan_property = p.id_explain_plan_property\n"
+					+ "where p.id_explain_plan = " + idExplainPlan + "\n"
+					+ "and p.id_explain_plan_property = " + operatorPropertyId + "\n"
+					+ "and p.operator_name = '" + escaped + "'\n"
+					+ "order by c.id_explain_plan_property");
+		}
+		if (rows == null || rows.isEmpty()) {
+			return "";
+		}
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject r = (JsonObject) rows.get(i);
+			String expr = blankIfNullish(r.getString("expr"));
+			if (expr.isEmpty() && r.get("expr") != null) {
+				expr = String.valueOf(r.get("expr")).trim();
+			}
+			if (expr.isEmpty()) {
+				continue;
+			}
+			if (sb.length() > 0) {
+				sb.append(", ");
+			}
+			sb.append(expr);
+		}
+		return sb.toString();
+	}
+
+	private static String relationOrAlias(JsonObject row) {
+		String relation = blankIfNullish(row.getString("relation_name"));
+		if (!relation.isEmpty()) {
+			return relation;
+		}
+		return blankIfNullish(row.getString("alias"));
+	}
+
+	private static String boldHtml(String text) {
+		return "<b>" + escapeHtml(text) + "</b>";
+	}
+
+	private static boolean isTruthyFlag(Object value) {
+		if (value == null) {
+			return false;
+		}
+		if (value instanceof Boolean) {
+			return ((Boolean) value).booleanValue();
+		}
+		String s = String.valueOf(value).trim();
+		return "1".equals(s) || "true".equalsIgnoreCase(s);
 	}
 
 	private static String escapeHtml(String text) {
