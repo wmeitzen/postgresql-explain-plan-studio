@@ -10668,6 +10668,7 @@ order by id_explain_plan_property;
 						+ ", one_time_filter, function_call, sampling_method\n"
 						+ ", operation, command, subplan_name\n"
 						+ ", workers_planned, workers_launched\n"
+						+ ", cache_key, hash_batches\n"
 						+ ", parent_id_explain_plan_property\n"
 						+ ", total_actual_rows, actual_data_size_bytes\n"
 						+ ", total_actual_rows_is_exact, total_actual_mass_is_exact\n"
@@ -10694,19 +10695,19 @@ order by id_explain_plan_property;
 		case "MERGE JOIN":
 			return describeMergeJoin(intIDExplainPlanProperty, titleBold, row);
 		case "HASH":
-			return describeHash(titleBold, row);
+			return describeHash(intIDExplainPlanProperty, titleBold, row);
 		case "SEQ SCAN":
-			return describeSeqScan(titleBold, row);
+			return describeSeqScan(intIDExplainPlanProperty, titleBold, row);
 		case "INDEX SCAN":
-			return describeIndexScan(titleBold, row, false);
+			return describeIndexScan(intIDExplainPlanProperty, titleBold, row, false);
 		case "INDEX ONLY SCAN":
-			return describeIndexScan(titleBold, row, true);
+			return describeIndexScan(intIDExplainPlanProperty, titleBold, row, true);
 		case "BITMAP HEAP SCAN":
-			return describeBitmapHeapScan(titleBold, row);
+			return describeBitmapHeapScan(intIDExplainPlanProperty, titleBold, row);
 		case "BITMAP INDEX SCAN":
 			return describeBitmapIndexScan(titleBold, row);
 		case "CTE SCAN":
-			return describeCteScan(titleBold, row);
+			return describeCteScan(intIDExplainPlanProperty, titleBold, row);
 		case "SORT":
 			return describeSort(intIDExplainPlanProperty, titleBold);
 		case "INCREMENTAL SORT":
@@ -10720,7 +10721,7 @@ order by id_explain_plan_property;
 		case "LIMIT":
 			return describeLimit(intIDExplainPlanProperty, titleBold);
 		case "MEMOIZE":
-			return describeMemoize(intIDExplainPlanProperty, titleBold);
+			return describeMemoize(intIDExplainPlanProperty, titleBold, row);
 		case "GATHER":
 			return describeGather(intIDExplainPlanProperty, titleBold, row, false);
 		case "GATHER MERGE":
@@ -10738,7 +10739,7 @@ order by id_explain_plan_property;
 		case "WINDOWAGG":
 			return describeWindowAgg(intIDExplainPlanProperty, titleBold);
 		case "SAMPLE SCAN":
-			return describeSampleScan(titleBold, row);
+			return describeSampleScan(intIDExplainPlanProperty, titleBold, row);
 		case "SUBQUERY SCAN":
 			return describeSubqueryScan(intIDExplainPlanProperty, titleBold, row);
 		case "MODIFYTABLE":
@@ -10756,23 +10757,23 @@ order by id_explain_plan_property;
 		case "LOCKROWS":
 			return describeLockRows(intIDExplainPlanProperty, titleBold);
 		case "VALUES SCAN":
-			return describeValuesScan(titleBold, row);
+			return describeValuesScan(intIDExplainPlanProperty, titleBold, row);
 		case "WORKTABLE SCAN":
-			return describeWorkTableScan(titleBold, row);
+			return describeWorkTableScan(intIDExplainPlanProperty, titleBold, row);
 		case "NAMED TUPLESTORE SCAN":
-			return describeNamedTuplestoreScan(titleBold, row);
+			return describeNamedTuplestoreScan(intIDExplainPlanProperty, titleBold, row);
 		case "TID SCAN":
-			return describeTidScan(titleBold, row, false);
+			return describeTidScan(intIDExplainPlanProperty, titleBold, row, false);
 		case "TID RANGE SCAN":
-			return describeTidScan(titleBold, row, true);
+			return describeTidScan(intIDExplainPlanProperty, titleBold, row, true);
 		case "FUNCTION SCAN":
-			return describeFunctionScan(titleBold, row);
+			return describeFunctionScan(intIDExplainPlanProperty, titleBold, row);
 		case "TABLE FUNCTION SCAN":
-			return describeTableFunctionScan(titleBold, row);
+			return describeTableFunctionScan(intIDExplainPlanProperty, titleBold, row);
 		case "FOREIGN SCAN":
-			return describeForeignOrCustomScan(titleBold, row, false);
+			return describeForeignOrCustomScan(intIDExplainPlanProperty, titleBold, row, false);
 		case "CUSTOM SCAN":
-			return describeForeignOrCustomScan(titleBold, row, true);
+			return describeForeignOrCustomScan(intIDExplainPlanProperty, titleBold, row, true);
 		default:
 			return "";
 		}
@@ -10944,7 +10945,7 @@ order by id_explain_plan_property;
 		String nodeType = blankIfNullish(row.getString("node_type"));
 		String title = displayNodeTypeName(nodeType);
 		if (title.isEmpty()) {
-			return "operator";
+			return "node";
 		}
 		if (!isTextNativeNodeTypeLabel(nodeType) && isTruthyFlag(row.get("parallel_aware"))
 				&& !title.regionMatches(true, 0, "Parallel ", 0, 9)) {
@@ -10977,16 +10978,45 @@ order by id_explain_plan_property;
 			inner = "the inner input";
 		}
 		String cond = blankIfNullish(row.getString("hash_cond"));
+		String place = hashJoinLookupPlace(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold)
-				.append(" joins two inputs by hashing one of them (using a ")
-				.append(boldHtml("Hash")).append(")");
+				.append(" joins two inputs by creating ")
+				.append("in-memory".equals(place) ? "an in-memory" : "a disk")
+				.append(" lookup structure to find matching rows");
 		sb.append(": ").append(outer).append(" with ").append(inner);
 		if (!cond.isEmpty()) {
 			sb.append(" on ").append(boldHtml(cond));
 		}
 		sb.append(".");
 		return sb.toString();
+	}
+
+	/**
+	 * Hash Join spills when its Hash child uses more than one batch
+	 * ({@code Hash Batches} / {@code Batches} &gt; 1). Otherwise treat as in-memory.
+	 */
+	private String hashJoinLookupPlace(int hashJoinPropertyId) {
+		JsonObject hash = Database.row(
+				"select hash_batches\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + idExplainPlan + "\n"
+						+ "and parent_id_explain_plan_property = " + hashJoinPropertyId + "\n"
+						+ "and lower(coalesce(node_type, '')) = 'hash'\n"
+						+ "order by y_cart, id_explain_plan_property limit 1");
+		Double batches = hash == null ? null : toDouble(hash.get("hash_batches"));
+		if (batches == null) {
+			JsonObject self = Database.row(
+					"select hash_batches\n"
+							+ "from explain_plan_operator_annotations\n"
+							+ "where id_explain_plan = " + idExplainPlan + "\n"
+							+ "and id_explain_plan_property = " + hashJoinPropertyId);
+			batches = self == null ? null : toDouble(self.get("hash_batches"));
+		}
+		if (batches != null && Double.isFinite(batches.doubleValue()) && batches.doubleValue() > 1.0d) {
+			return "disk";
+		}
+		return "in-memory";
 	}
 
 	private String describeMergeJoin(int id, String titleBold, JsonObject row) {
@@ -11009,68 +11039,110 @@ order by id_explain_plan_property;
 		return sb.toString();
 	}
 
-	private String describeHash(String titleBold, JsonObject row) {
+	private String describeHash(int id, String titleBold, JsonObject row) {
+		String child = firstChildLabel(id);
 		String parentJoin = parentOperatorLabel(row, "%Hash Join%");
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" generates a hash table from the rows in its input");
-		if (!parentJoin.isEmpty()) {
-			sb.append(". It is used by ").append(parentJoin);
+		sb.append("This ").append(titleBold).append(" builds a hash table from");
+		if (!child.isEmpty()) {
+			sb.append(" ").append(child);
 		} else {
-			sb.append(". Hash is used by ").append(boldHtml("Hash Join"));
+			sb.append(" its input");
+		}
+		if (!parentJoin.isEmpty()) {
+			sb.append(" for ").append(parentJoin);
+		} else {
+			sb.append(" for ").append(boldHtml("Hash Join"));
 		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeSeqScan(String titleBold, JsonObject row) {
+	private String describeSeqScan(int id, String titleBold, JsonObject row) {
 		String rel = relationOrAlias(row);
+		String filter = blankIfNullish(row.getString("filter"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" finds relevant rows by sequentially scanning");
+		sb.append("This ").append(titleBold).append(" finds rows");
 		if (!rel.isEmpty()) {
-			sb.append(" ").append(boldHtml(rel));
-		} else {
-			sb.append(" its input");
+			sb.append(" in ").append(boldHtml(rel));
 		}
-		sb.append(". When reading from a table, Seq Scans (unlike Index Scans) perform a single"
-				+ " read operation (only the table is read).");
+		sb.append(" by reading the table sequentially");
+		if (!filter.isEmpty()) {
+			sb.append(", applying Filter ").append(boldHtml(filter));
+		}
+		if (!output.isEmpty()) {
+			sb.append(". It returns ").append(output);
+		}
+		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeIndexScan(String titleBold, JsonObject row, boolean indexOnly) {
+	private String describeIndexScan(int id, String titleBold, JsonObject row, boolean indexOnly) {
 		String rel = relationOrAlias(row);
 		String index = blankIfNullish(row.getString("index_name"));
+		String cond = blankIfNullish(row.getString("index_cond"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold).append(" finds relevant rows based on");
+		sb.append("This ").append(titleBold).append(" finds rows");
+		if (!rel.isEmpty()) {
+			sb.append(" in ").append(boldHtml(rel));
+		}
+		sb.append(". It reads");
 		if (!index.isEmpty()) {
-			sb.append(" index ").append(boldHtml(index));
+			sb.append(" ").append(boldHtml(index));
 		} else {
 			sb.append(" an ").append(boldHtml("Index"));
 		}
-		if (!rel.isEmpty()) {
-			sb.append(" for ").append(boldHtml(rel));
+		if (!cond.isEmpty()) {
+			sb.append(" using ").append(boldHtml(cond));
 		}
 		if (indexOnly) {
-			sb.append(". Index Only Scans perform a single read operation from the index and do"
-					+ " not read from the corresponding table.");
+			sb.append(", and returns values from the index without reading the table");
+			if (!output.isEmpty()) {
+				sb.append(" (").append(output).append(")");
+			}
 		} else {
-			sb.append(". Index Scans perform 2 read operations: one to read the index and another"
-					+ " to read the actual value from the table.");
+			sb.append(", then it emits");
+			if (!output.isEmpty()) {
+				sb.append(" ").append(output);
+			} else {
+				sb.append(" values");
+			}
+			if (!rel.isEmpty()) {
+				sb.append(" from ").append(boldHtml(rel));
+			} else {
+				sb.append(" from the table");
+			}
 		}
+		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeBitmapHeapScan(String titleBold, JsonObject row) {
+	private String describeBitmapHeapScan(int id, String titleBold, JsonObject row) {
 		String rel = relationOrAlias(row);
+		String bitmapIndex = firstChildLabel(id);
+		String output = formatOutputColumns(id);
+		String filter = blankIfNullish(row.getString("filter"));
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" searches through the pages returned by the ")
-				.append(boldHtml("Bitmap Index Scan"));
+		sb.append("This ").append(titleBold).append(" finds rows");
 		if (!rel.isEmpty()) {
-			sb.append(" for relevant rows in ").append(boldHtml(rel));
+			sb.append(" in ").append(boldHtml(rel));
+		}
+		sb.append(" using pages from");
+		if (!bitmapIndex.isEmpty()) {
+			sb.append(" ").append(bitmapIndex);
 		} else {
-			sb.append(" for relevant rows");
+			sb.append(" ").append(boldHtml("Bitmap Index Scan"));
+		}
+		if (!filter.isEmpty()) {
+			sb.append(", applying Filter ").append(boldHtml(filter));
+		}
+		if (!output.isEmpty()) {
+			sb.append(", then it reads ").append(output);
+			if (!rel.isEmpty()) {
+				sb.append(" from ").append(boldHtml(rel));
+			}
 		}
 		sb.append(".");
 		return sb.toString();
@@ -11078,67 +11150,87 @@ order by id_explain_plan_property;
 
 	private String describeBitmapIndexScan(String titleBold, JsonObject row) {
 		String index = blankIfNullish(row.getString("index_name"));
+		String cond = blankIfNullish(row.getString("index_cond"));
 		String parentHeap = parentOperatorLabel(row, "%Bitmap Heap Scan%");
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold).append(" uses");
+		sb.append("This ").append(titleBold).append(" reads");
 		if (!index.isEmpty()) {
-			sb.append(" bitmap index ").append(boldHtml(index));
+			sb.append(" ").append(boldHtml(index));
 		} else {
-			sb.append(" a ").append(boldHtml("Bitmap Index"))
-					.append(" (index which uses 1 bit per page)");
+			sb.append(" a ").append(boldHtml("Bitmap Index"));
 		}
-		sb.append(" to find all relevant pages");
+		if (!cond.isEmpty()) {
+			sb.append(" using ").append(boldHtml(cond));
+		}
+		sb.append(" to find relevant heap pages");
 		if (!parentHeap.isEmpty()) {
-			sb.append(". Results feed ").append(parentHeap);
-		} else {
-			sb.append(". Results of this node are fed to the ")
-					.append(boldHtml("Bitmap Heap Scan"));
+			sb.append(" for ").append(parentHeap);
 		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeCteScan(String titleBold, JsonObject row) {
+	private String describeCteScan(int id, String titleBold, JsonObject row) {
 		String cte = blankIfNullish(row.getString("cte_name"));
+		String alias = blankIfNullish(row.getString("alias"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold)
-				.append(" performs a sequential scan of ");
+				.append(" scans materialized CTE ");
 		if (!cte.isEmpty()) {
-			sb.append("CTE ").append(boldHtml(cte)).append(" results");
+			sb.append(boldHtml(cte));
 		} else {
-			sb.append(boldHtml("Common Table Expression (CTE)")).append(" query results");
+			sb.append(boldHtml("results"));
 		}
-		sb.append(". Note that results of a CTE are materialized (calculated and temporarily stored).");
+		if (!alias.isEmpty() && !alias.equalsIgnoreCase(cte)) {
+			sb.append(" as ").append(boldHtml(alias));
+		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
+		sb.append(".");
 		return sb.toString();
 	}
 
 	private String describeSort(int id, String titleBold) {
-		String keys = arrayPropertyJoined(id, "Sort Key");
+		String keys = formatKeyList(id, "Sort Key");
+		String child = firstChildLabel(id);
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold).append(" sorts a row set");
-		if (!keys.isEmpty()) {
-			sb.append(" based on ").append(boldHtml(keys));
+		sb.append("This ").append(titleBold).append(" sorts");
+		if (!child.isEmpty()) {
+			sb.append(" ").append(child);
 		} else {
-			sb.append(" based on the specified sort key");
+			sb.append(" its input");
+		}
+		if (!keys.isEmpty()) {
+			sb.append(" by ").append(keys);
 		}
 		sb.append(".");
 		return sb.toString();
 	}
 
 	private String describeAggregate(int id, String titleBold, JsonObject row, boolean hashed) {
-		String keys = arrayPropertyJoined(id, "Group Key");
+		String keys = formatKeyList(id, "Group Key");
 		String strategy = blankIfNullish(row.getString("strategy"));
+		String child = firstChildLabel(id);
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" groups rows together based on a GROUP BY or aggregate function"
-						+ " (like sum())");
+		sb.append("This ").append(titleBold).append(" groups rows");
+		if (!child.isEmpty()) {
+			sb.append(" from ").append(child);
+		}
 		if (!keys.isEmpty()) {
-			sb.append(" on ").append(boldHtml(keys));
+			sb.append(" by ").append(keys);
+		} else {
+			sb.append(" for an aggregate function (like sum())");
 		}
 		if (hashed) {
-			sb.append(". Hash Aggregate uses a hash to first organize the rows by a key");
+			sb.append(" using a hash table");
 		} else if (!strategy.isEmpty()) {
-			sb.append(". Strategy: ").append(boldHtml(strategy));
+			sb.append(" (Strategy ").append(boldHtml(strategy)).append(")");
+		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
 		}
 		sb.append(".");
 		return sb.toString();
@@ -11158,16 +11250,28 @@ order by id_explain_plan_property;
 		return sb.toString();
 	}
 
-	private String describeMemoize(int id, String titleBold) {
+	private String describeMemoize(int id, String titleBold, JsonObject row) {
 		String child = firstChildLabel(id);
+		String cacheKey = blankIfNullish(row.getString("cache_key"));
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" caches the results of the inner side of a nested loop");
+		sb.append("This ").append(titleBold).append(" caches results from");
 		if (!child.isEmpty()) {
-			sb.append(" (").append(child).append(")");
+			sb.append(" ").append(child);
+		} else {
+			sb.append(" its child (the inner side of a nested loop)");
 		}
-		sb.append(". It avoids executing underlying nodes when the results for the current"
-				+ " parameters are already in the cache.");
+		if (!cacheKey.isEmpty()) {
+			sb.append(", looking up cache entries by each value of ")
+					.append(boldHtml(cacheKey))
+					.append(". On a hit, it returns the cached rows for that value instead of"
+							+ " re-running ")
+					.append(child.isEmpty() ? "the child" : child)
+					.append(" for it");
+		} else {
+			sb.append(". On a hit for the outer-loop parameters, it returns the cached rows"
+					+ " instead of re-running the child for those parameters");
+		}
+		sb.append(".");
 		return sb.toString();
 	}
 
@@ -11247,11 +11351,16 @@ order by id_explain_plan_property;
 	private String describeResult(int id, String titleBold, JsonObject row) {
 		String child = firstChildLabel(id);
 		String oneTime = blankIfNullish(row.getString("one_time_filter"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold);
 		if (!child.isEmpty()) {
-			sb.append(" returns rows from ").append(child)
-					.append(" after applying a level of projection");
+			sb.append(" projects rows from ").append(child);
+			if (!output.isEmpty()) {
+				sb.append(" into ").append(output);
+			}
+		} else if (!output.isEmpty()) {
+			sb.append(" returns ").append(output).append(" without scanning a table");
 		} else {
 			sb.append(" returns values without scanning a table (for example constants)");
 		}
@@ -11264,47 +11373,61 @@ order by id_explain_plan_property;
 
 	private String describeWindowAgg(int id, String titleBold) {
 		String child = firstChildLabel(id);
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold)
 				.append(" computes window functions (OVER …)");
 		if (!child.isEmpty()) {
 			sb.append(" over ").append(child);
 		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
 		sb.append(".");
 		return sb.toString();
 	}
 
 	private String describeGroup(int id, String titleBold) {
-		String keys = arrayPropertyJoined(id, "Group Key");
+		String keys = formatKeyList(id, "Group Key");
+		String child = firstChildLabel(id);
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" groups already-sorted rows for GROUP BY (without aggregate functions)");
-		if (!keys.isEmpty()) {
-			sb.append(" on ").append(boldHtml(keys));
+		sb.append("This ").append(titleBold).append(" groups already-sorted rows");
+		if (!child.isEmpty()) {
+			sb.append(" from ").append(child);
 		}
-		sb.append(".");
+		if (!keys.isEmpty()) {
+			sb.append(" by ").append(keys);
+		}
+		sb.append(" for GROUP BY (without aggregate functions).");
 		return sb.toString();
 	}
 
 	private String describeIncrementalSort(int id, String titleBold) {
-		String keys = arrayPropertyJoined(id, "Sort Key");
-		String pre = arrayPropertyJoined(id, "Presorted Key");
+		String keys = formatKeyList(id, "Sort Key");
+		String pre = formatKeyList(id, "Presorted Key");
+		String child = firstChildLabel(id);
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" finishes sorting input that is already partially ordered");
+		sb.append("This ").append(titleBold).append(" finishes sorting");
+		if (!child.isEmpty()) {
+			sb.append(" ").append(child);
+		} else {
+			sb.append(" input");
+		}
+		sb.append(" that is already partially ordered");
 		if (!pre.isEmpty()) {
-			sb.append(" (presorted by ").append(boldHtml(pre)).append(")");
+			sb.append(" (presorted by ").append(pre).append(")");
 		}
 		if (!keys.isEmpty()) {
-			sb.append(" to match ").append(boldHtml(keys));
+			sb.append(" to match ").append(keys);
 		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeSampleScan(String titleBold, JsonObject row) {
+	private String describeSampleScan(int id, String titleBold, JsonObject row) {
 		String rel = relationOrAlias(row);
 		String method = blankIfNullish(row.getString("sampling_method"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold).append(" reads a statistical sample of");
 		if (!rel.isEmpty()) {
@@ -11315,6 +11438,9 @@ order by id_explain_plan_property;
 		if (!method.isEmpty()) {
 			sb.append(" using ").append(boldHtml(method));
 		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
 		sb.append(".");
 		return sb.toString();
 	}
@@ -11323,6 +11449,7 @@ order by id_explain_plan_property;
 		String child = firstChildLabel(id);
 		String alias = blankIfNullish(row.getString("alias"));
 		String subplan = blankIfNullish(row.getString("subplan_name"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold).append(" scans the result of a subquery");
 		if (!alias.isEmpty()) {
@@ -11332,6 +11459,9 @@ order by id_explain_plan_property;
 		}
 		if (!child.isEmpty()) {
 			sb.append(" (").append(child).append(")");
+		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
 		}
 		sb.append(".");
 		return sb.toString();
@@ -11430,45 +11560,58 @@ order by id_explain_plan_property;
 		return sb.toString();
 	}
 
-	private String describeValuesScan(String titleBold, JsonObject row) {
+	private String describeValuesScan(int id, String titleBold, JsonObject row) {
 		String alias = blankIfNullish(row.getString("alias"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold).append(" reads constant rows from a VALUES list");
 		if (!alias.isEmpty()) {
 			sb.append(" as ").append(boldHtml(alias));
 		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeWorkTableScan(String titleBold, JsonObject row) {
+	private String describeWorkTableScan(int id, String titleBold, JsonObject row) {
 		String cte = blankIfNullish(row.getString("cte_name"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold)
 				.append(" reads the working table for the recursive arm of a WITH RECURSIVE query");
 		if (!cte.isEmpty()) {
 			sb.append(" (").append(boldHtml(cte)).append(")");
 		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeNamedTuplestoreScan(String titleBold, JsonObject row) {
+	private String describeNamedTuplestoreScan(int id, String titleBold, JsonObject row) {
 		String name = blankIfNullish(row.getString("cte_name"));
 		if (name.isEmpty()) {
 			name = blankIfNullish(row.getString("subplan_name"));
 		}
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold).append(" reads a named tuplestore");
 		if (!name.isEmpty()) {
 			sb.append(" ").append(boldHtml(name));
 		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeTidScan(String titleBold, JsonObject row, boolean range) {
+	private String describeTidScan(int id, String titleBold, JsonObject row, boolean range) {
 		String rel = relationOrAlias(row);
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold);
 		if (range) {
@@ -11479,13 +11622,17 @@ order by id_explain_plan_property;
 		if (!rel.isEmpty()) {
 			sb.append(" from ").append(boldHtml(rel));
 		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeFunctionScan(String titleBold, JsonObject row) {
+	private String describeFunctionScan(int id, String titleBold, JsonObject row) {
 		String fn = blankIfNullish(row.getString("function_call"));
 		String alias = blankIfNullish(row.getString("alias"));
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold).append(" scans rows returned by");
 		if (!fn.isEmpty()) {
@@ -11496,23 +11643,31 @@ order by id_explain_plan_property;
 		if (!alias.isEmpty()) {
 			sb.append(" as ").append(boldHtml(alias));
 		}
-		sb.append(".");
-		return sb.toString();
-	}
-
-	private String describeTableFunctionScan(String titleBold, JsonObject row) {
-		String fn = blankIfNullish(row.getString("function_call"));
-		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold).append(" scans a table function");
-		if (!fn.isEmpty()) {
-			sb.append(" ").append(boldHtml(fn));
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
 		}
 		sb.append(".");
 		return sb.toString();
 	}
 
-	private String describeForeignOrCustomScan(String titleBold, JsonObject row, boolean custom) {
+	private String describeTableFunctionScan(int id, String titleBold, JsonObject row) {
+		String fn = blankIfNullish(row.getString("function_call"));
+		String output = formatOutputColumns(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" scans a table function");
+		if (!fn.isEmpty()) {
+			sb.append(" ").append(boldHtml(fn));
+		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeForeignOrCustomScan(int id, String titleBold, JsonObject row, boolean custom) {
 		String rel = relationOrAlias(row);
+		String output = formatOutputColumns(id);
 		StringBuilder sb = new StringBuilder();
 		sb.append("This ").append(titleBold);
 		if (custom) {
@@ -11522,6 +11677,9 @@ order by id_explain_plan_property;
 		}
 		if (!rel.isEmpty()) {
 			sb.append(" ").append(boldHtml(rel));
+		}
+		if (!output.isEmpty()) {
+			sb.append(", returning ").append(output);
 		}
 		sb.append(".");
 		return sb.toString();
@@ -11565,8 +11723,9 @@ order by id_explain_plan_property;
 						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
 						+ "and lower(coalesce(parent_relationship, '')) = lower('"
 						+ relationship.replace("'", "''") + "')\n"
+						+ "and node_type is not null and trim(node_type) <> ''\n"
 						+ "order by y_cart, id_explain_plan_property limit 1");
-		if (child == null) {
+		if (!hasAnnotationRow(child)) {
 			return "";
 		}
 		return formatOperatorRef(child, rolePhrase);
@@ -11580,8 +11739,9 @@ order by id_explain_plan_property;
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
+						+ "and node_type is not null and trim(node_type) <> ''\n"
 						+ "order by y_cart, id_explain_plan_property limit 1");
-		if (child == null) {
+		if (!hasAnnotationRow(child)) {
 			return "";
 		}
 		return formatOperatorRef(child, null);
@@ -11598,6 +11758,7 @@ order by id_explain_plan_property;
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
+						+ "and node_type is not null and trim(node_type) <> ''\n"
 						+ "order by y_cart, id_explain_plan_property");
 		if (kids == null || kids.isEmpty()) {
 			return "";
@@ -11605,7 +11766,13 @@ order by id_explain_plan_property;
 		int limit = Math.min(max, kids.size());
 		java.util.List<String> labels = new java.util.ArrayList<>(limit);
 		for (int i = 0; i < limit; i++) {
-			labels.add(formatOperatorRef((JsonObject) kids.get(i), null));
+			String label = formatOperatorRef((JsonObject) kids.get(i), null);
+			if (!label.isEmpty()) {
+				labels.add(label);
+			}
+		}
+		if (labels.isEmpty()) {
+			return "";
 		}
 		if (kids.size() > max) {
 			labels.add((kids.size() - max) + " more");
@@ -11648,17 +11815,28 @@ order by id_explain_plan_property;
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and id_explain_plan_property = " + parentId + "\n"
 						+ "and node_type like '" + nodeTypeLike.replace("'", "''") + "'");
-		if (parent == null) {
+		if (!hasAnnotationRow(parent)) {
 			return "";
 		}
 		return formatOperatorRef(parent, null);
 	}
 
+	/** {@link Database#row} returns an empty object when no rows match — treat that as missing. */
+	private static boolean hasAnnotationRow(JsonObject row) {
+		if (row == null || row.isEmpty()) {
+			return false;
+		}
+		return row.get("node_type") != null || row.get("n") != null;
+	}
+
 	private String formatOperatorRef(JsonObject op, String rolePhrase) {
+		if (!hasAnnotationRow(op)) {
+			return "";
+		}
 		int n = metric(op, "n");
 		String type = displayNodeTypeName(blankIfNullish(op.getString("node_type")));
 		if (type.isEmpty()) {
-			type = "operator";
+			return "";
 		}
 		StringBuilder name = new StringBuilder(type);
 		String relation = relationOrAlias(op);
@@ -11681,7 +11859,59 @@ order by id_explain_plan_property;
 		return label.toString();
 	}
 
+	private static final int NAMED_ITEMS_SHOWN = 2;
+
+	/** Output list for descriptions: first two columns, then {@code and NN more columns}. */
+	private String formatOutputColumns(int operatorPropertyId) {
+		return formatNamedItems(arrayPropertyItems(operatorPropertyId, "Output"), "columns");
+	}
+
+	/** Sort/Group/Presorted key list with the same truncation style. */
+	private String formatKeyList(int operatorPropertyId, String propertyName) {
+		return formatNamedItems(arrayPropertyItems(operatorPropertyId, propertyName), "keys");
+	}
+
+	/**
+	 * Bold the first {@link #NAMED_ITEMS_SHOWN} names; if more remain, append
+	 * {@code and NN more <noun>} (singular when NN is 1).
+	 */
+	static String formatNamedItems(java.util.List<String> items, String pluralNoun) {
+		if (items == null || items.isEmpty()) {
+			return "";
+		}
+		int shown = Math.min(NAMED_ITEMS_SHOWN, items.size());
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < shown; i++) {
+			if (i > 0) {
+				sb.append(", ");
+			}
+			sb.append(boldHtml(items.get(i)));
+		}
+		int more = items.size() - shown;
+		if (more > 0) {
+			String noun = more == 1 ? singularNoun(pluralNoun) : pluralNoun;
+			sb.append(" and ").append(more).append(" more ").append(noun);
+		}
+		return sb.toString();
+	}
+
+	/** Best-effort singular for truncation nouns like {@code columns} / {@code keys}. */
+	static String singularNoun(String pluralNoun) {
+		if (pluralNoun != null && pluralNoun.endsWith("s") && pluralNoun.length() > 1) {
+			return pluralNoun.substring(0, pluralNoun.length() - 1);
+		}
+		return pluralNoun == null ? "" : pluralNoun;
+	}
+
 	private String arrayPropertyJoined(int operatorPropertyId, String propertyName) {
+		java.util.List<String> items = arrayPropertyItems(operatorPropertyId, propertyName);
+		if (items.isEmpty()) {
+			return "";
+		}
+		return String.join(", ", items);
+	}
+
+	private java.util.List<String> arrayPropertyItems(int operatorPropertyId, String propertyName) {
 		String escaped = propertyName.replace("'", "''");
 		JsonArray rows = Database.rows(""
 				+ "select coalesce(nullif(trim(c.operator_value), ''), c.operator_name) as expr\n"
@@ -11694,7 +11924,6 @@ order by id_explain_plan_property;
 				+ "and p.operator_name = '" + escaped + "'\n"
 				+ "order by c.id_explain_plan_property");
 		if (rows == null || rows.isEmpty()) {
-			// Fallback: list property may be rooted at the operator id itself.
 			rows = Database.rows(""
 					+ "select coalesce(nullif(trim(c.operator_value), ''), c.operator_name) as expr\n"
 					+ "from explain_plan_properties p\n"
@@ -11706,25 +11935,21 @@ order by id_explain_plan_property;
 					+ "and p.operator_name = '" + escaped + "'\n"
 					+ "order by c.id_explain_plan_property");
 		}
-		if (rows == null || rows.isEmpty()) {
-			return "";
+		java.util.List<String> items = new java.util.ArrayList<>();
+		if (rows == null) {
+			return items;
 		}
-		StringBuilder sb = new StringBuilder();
 		for (int i = 0; i < rows.size(); i++) {
 			JsonObject r = (JsonObject) rows.get(i);
 			String expr = blankIfNullish(r.getString("expr"));
 			if (expr.isEmpty() && r.get("expr") != null) {
 				expr = String.valueOf(r.get("expr")).trim();
 			}
-			if (expr.isEmpty()) {
-				continue;
+			if (!expr.isEmpty()) {
+				items.add(expr);
 			}
-			if (sb.length() > 0) {
-				sb.append(", ");
-			}
-			sb.append(expr);
 		}
-		return sb.toString();
+		return items;
 	}
 
 	private static String relationOrAlias(JsonObject row) {

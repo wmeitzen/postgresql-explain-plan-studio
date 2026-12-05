@@ -55,16 +55,16 @@ class OperatorDescriptionCatalogTest {
 	void gxdBindsJoinsScansHashSortGather() throws Exception {
 		int planId = ingest("gxd_genotype_summary_view_json_plan.txt");
 		assertDescContains(planId, "Nested Loop", "outer loop", "inner loop", "All matching");
-		assertDescContains(planId, "Hash Join", "Hash", "outer input", "inner input");
+		assertDescContains(planId, "Hash Join", "in-memory lookup structure", "outer input", "inner input");
 		assertDescContains(planId, "Merge Join", "join key", "outer input");
-		assertDescContains(planId, "Hash", "hash table", "Hash Join");
-		assertDescContains(planId, "Seq Scan", "sequentially scanning", "<b>");
-		assertDescContains(planId, "Index Scan", "Index Scans perform 2 read", "<b>");
-		assertDescContains(planId, "Sort", "sorts a row set");
+		assertDescContains(planId, "Seq Scan", "reading the table sequentially", "<b>");
+		assertDescContains(planId, "Index Scan", "finds rows in", "using");
+		assertDescContains(planId, "Sort", "sorts", "by");
 		assertDescContains(planId, "Gather", "parallel workers", "undefined order");
 		assertDescContains(planId, "Materialize", "stores the result", "in memory");
 		assertDescContains(planId, "Append", "concatenates rows");
 		assertDescContains(planId, "Unique", "duplicate rows");
+		assertDescContains(planId, "Hash", "builds a hash table", "Hash Join");
 	}
 
 	@Test
@@ -73,19 +73,61 @@ class OperatorDescriptionCatalogTest {
 		assertDescContains(limitId, "Limit", "specified number of rows", "Seq Scan");
 
 		int memoId = ingest("explain-text/08-memoize-cache.txt");
-		assertDescContains(memoId, "Memoize", "caches the results", "Index Scan");
+		assertDescContains(memoId, "Memoize", "caches results from", "Index Scan",
+				"looking up cache entries by", "p._strain_key");
 
 		int gmId = ingest("explain-text/12-parallel-workers-detail-and-planning.txt");
 		assertDescContains(gmId, "Gather Merge", "preserving any ordering", "Workers Launched");
-		assertDescContains(gmId, "Parallel Seq Scan", "sequentially scanning", "parallel_test");
-		assertDescContains(gmId, "Sort", "sorts a row set", "data_value");
+		assertDescContains(gmId, "Parallel Seq Scan", "reading the table sequentially", "parallel_test");
+		assertDescContains(gmId, "Sort", "sorts", "data_value");
 	}
 
 	@Test
 	void hashJoinMentionsHashCond() throws Exception {
 		int planId = ingest("explain-text/04-hash-join-analyze.txt");
-		assertDescContains(planId, "Hash Join", "t1.id = t2.id", "Hash");
-		assertDescContains(planId, "Hash", "Hash Join");
+		assertDescContains(planId, "Hash Join", "t1.id = t2.id", "in-memory lookup structure");
+		assertDescContains(planId, "Hash", "builds a hash table", "Hash Join", "t2");
+	}
+
+	@Test
+	void hashJoinUsesDiskWhenBatchesSpill() throws Exception {
+		String json = "["
+				+ "{\"Plan\":{"
+				+ "\"Node Type\":\"Hash Join\",\"Hash Cond\":\"(a.id = b.id)\","
+				+ "\"Plans\":["
+				+ "{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"a\",\"Parent Relationship\":\"Outer\"},"
+				+ "{\"Node Type\":\"Hash\",\"Hash Batches\":4,\"Parent Relationship\":\"Inner\","
+				+ "\"Plans\":[{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"b\"}]}"
+				+ "]}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'hash-disk-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		assertDescContains(planId, "Hash Join", "disk lookup structure", "a.id = b.id");
+	}
+
+	@Test
+	void leafResultUnderInsertDoesNotInventOperatorChild() throws Exception {
+		String text = ""
+				+ "Insert on peps_demo_dml  (cost=0.00..0.01 rows=1 width=0)\n"
+				+ "  ->  Result  (cost=0.00..0.01 rows=1 width=0)";
+		String json = ExplainTextPlanConverter.resolveToJsonArrayString(text);
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'Insert');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+
+		assertDescContains(planId, "Insert", "peps_demo_dml", "Result");
+		JsonObject result = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Result'");
+		String desc = graph.getOperatorDescription(result.getInteger("id"));
+		assertTrue(desc.contains("without scanning a table"), desc);
+		assertTrue(!desc.contains("<b>operator</b>") && !desc.contains(" from <b>operator"), desc);
 	}
 
 	@Test
@@ -113,11 +155,22 @@ class OperatorDescriptionCatalogTest {
 		assertTrue(graph.buildPlanData(planId, json));
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
 
-		assertDescContains(planId, "Aggregate", "Hash Aggregate", "groups rows");
-		assertDescContains(planId, "CTE Scan", "CTE", "cte1", "materialized");
-		assertDescContains(planId, "Bitmap Heap Scan", "Bitmap Index Scan", "orders");
-		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey", "Bitmap Heap Scan");
-		assertDescContains(planId, "Index Only Scan", "Index Only Scans perform a single", "items_pkey");
+		assertDescContains(planId, "Aggregate", "groups rows", "hash table", "a.x");
+		assertDescContains(planId, "CTE Scan", "cte1", "materialized");
+		assertDescContains(planId, "Bitmap Heap Scan", "orders", "Bitmap Index Scan");
+		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey");
+		assertDescContains(planId, "Index Only Scan", "without reading the table", "items_pkey");
+	}
+
+	@Test
+	void outputColumnsTruncatedAfterTwo() {
+		assertEquals("<b>a</b>, <b>b</b>",
+				PlanGraphPanel.formatNamedItems(java.util.List.of("a", "b"), "columns"));
+		assertEquals("<b>a</b>, <b>b</b> and 1 more column",
+				PlanGraphPanel.formatNamedItems(java.util.List.of("a", "b", "c"), "columns"));
+		assertEquals("<b>a</b>, <b>b</b> and 3 more columns",
+				PlanGraphPanel.formatNamedItems(java.util.List.of("a", "b", "c", "d", "e"), "columns"));
+		assertEquals("", PlanGraphPanel.formatNamedItems(java.util.List.of(), "columns"));
 	}
 
 	@Test

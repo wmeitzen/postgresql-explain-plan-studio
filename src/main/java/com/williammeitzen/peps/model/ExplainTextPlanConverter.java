@@ -99,6 +99,13 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Memory Usage:\\s*([\\d.]+)\\s*kB\\s*$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern PEAK_MEMORY_USAGE = Pattern.compile(
 			"^\\s*Peak Memory Usage:\\s*([\\d.]+)\\s*kB\\s*$", Pattern.CASE_INSENSITIVE);
+	/**
+	 * Hash node ANALYZE line, e.g.
+	 * {@code Buckets: 1024  Batches: 1  Memory Usage: 9kB}.
+	 */
+	private static final Pattern HASH_BUCKETS_BATCHES = Pattern.compile(
+			"^\\s*Buckets:\\s*(\\d+)\\s+Batches:\\s*(\\d+)(?:\\s+Memory Usage:\\s*([\\d.]+)\\s*kB)?\\s*$",
+			Pattern.CASE_INSENSITIVE);
 	private static final Pattern ROWS_REMOVED_BY_FILTER = Pattern.compile(
 			"^\\s*Rows Removed by Filter:\\s*([\\d.]+)\\s*$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern ROWS_REMOVED_BY_JOIN_FILTER = Pattern.compile(
@@ -1064,6 +1071,16 @@ public final class ExplainTextPlanConverter {
 			Matcher rep = REPEATABLE.matcher(rest);
 			if (rep.find()) {
 				node.put("Repeatable Seed", Double.valueOf(rep.group(1)));
+			}
+			return;
+		}
+
+		Matcher hashBucketsBatches = HASH_BUCKETS_BATCHES.matcher(body);
+		if (hashBucketsBatches.matches()) {
+			node.put("Hash Buckets", Long.valueOf(hashBucketsBatches.group(1)));
+			node.put("Hash Batches", Long.valueOf(hashBucketsBatches.group(2)));
+			if (hashBucketsBatches.group(3) != null) {
+				node.put("Peak Memory Usage", Double.valueOf(hashBucketsBatches.group(3)));
 			}
 			return;
 		}
