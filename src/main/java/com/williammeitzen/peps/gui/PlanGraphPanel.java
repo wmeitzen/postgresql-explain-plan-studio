@@ -10665,6 +10665,8 @@ order by id_explain_plan_property;
 				"select node_type, join_type, strategy, parallel_aware\n"
 						+ ", relation_name, alias, index_name, cte_name\n"
 						+ ", hash_cond, merge_cond, index_cond, filter\n"
+						+ ", one_time_filter, function_call, sampling_method\n"
+						+ ", operation, command, subplan_name\n"
 						+ ", workers_planned, workers_launched\n"
 						+ ", parent_id_explain_plan_property\n"
 						+ ", total_actual_rows, actual_data_size_bytes\n"
@@ -10707,10 +10709,14 @@ order by id_explain_plan_property;
 			return describeCteScan(titleBold, row);
 		case "SORT":
 			return describeSort(intIDExplainPlanProperty, titleBold);
+		case "INCREMENTAL SORT":
+			return describeIncrementalSort(intIDExplainPlanProperty, titleBold);
 		case "AGGREGATE":
 			return describeAggregate(intIDExplainPlanProperty, titleBold, row, false);
 		case "HASHAGGREGATE":
 			return describeAggregate(intIDExplainPlanProperty, titleBold, row, true);
+		case "GROUP":
+			return describeGroup(intIDExplainPlanProperty, titleBold);
 		case "LIMIT":
 			return describeLimit(intIDExplainPlanProperty, titleBold);
 		case "MEMOIZE":
@@ -10719,12 +10725,63 @@ order by id_explain_plan_property;
 			return describeGather(intIDExplainPlanProperty, titleBold, row, false);
 		case "GATHER MERGE":
 			return describeGather(intIDExplainPlanProperty, titleBold, row, true);
+		case "MATERIALIZE":
+			return describeMaterialize(intIDExplainPlanProperty, titleBold);
+		case "APPEND":
+			return describeAppend(intIDExplainPlanProperty, titleBold, false);
+		case "MERGE APPEND":
+			return describeAppend(intIDExplainPlanProperty, titleBold, true);
+		case "UNIQUE":
+			return describeUnique(intIDExplainPlanProperty, titleBold);
+		case "RESULT":
+			return describeResult(intIDExplainPlanProperty, titleBold, row);
+		case "WINDOWAGG":
+			return describeWindowAgg(intIDExplainPlanProperty, titleBold);
+		case "SAMPLE SCAN":
+			return describeSampleScan(titleBold, row);
+		case "SUBQUERY SCAN":
+			return describeSubqueryScan(intIDExplainPlanProperty, titleBold, row);
+		case "MODIFYTABLE":
+			return describeModifyTable(intIDExplainPlanProperty, titleBold, row);
+		case "SETOP":
+			return describeSetOp(intIDExplainPlanProperty, titleBold, row);
+		case "BITMAPAND":
+			return describeBitmapCombine(intIDExplainPlanProperty, titleBold, "AND");
+		case "BITMAPOR":
+			return describeBitmapCombine(intIDExplainPlanProperty, titleBold, "OR");
+		case "PROJECTSET":
+			return describeProjectSet(intIDExplainPlanProperty, titleBold);
+		case "RECURSIVE UNION":
+			return describeRecursiveUnion(intIDExplainPlanProperty, titleBold);
+		case "LOCKROWS":
+			return describeLockRows(intIDExplainPlanProperty, titleBold);
+		case "VALUES SCAN":
+			return describeValuesScan(titleBold, row);
+		case "WORKTABLE SCAN":
+			return describeWorkTableScan(titleBold, row);
+		case "NAMED TUPLESTORE SCAN":
+			return describeNamedTuplestoreScan(titleBold, row);
+		case "TID SCAN":
+			return describeTidScan(titleBold, row, false);
+		case "TID RANGE SCAN":
+			return describeTidScan(titleBold, row, true);
+		case "FUNCTION SCAN":
+			return describeFunctionScan(titleBold, row);
+		case "TABLE FUNCTION SCAN":
+			return describeTableFunctionScan(titleBold, row);
+		case "FOREIGN SCAN":
+			return describeForeignOrCustomScan(titleBold, row, false);
+		case "CUSTOM SCAN":
+			return describeForeignOrCustomScan(titleBold, row, true);
 		default:
 			return "";
 		}
 	}
 
-	/** pev/pev2 catalog key, or empty when this node type has no description. */
+	/**
+	 * Catalog key for Properties descriptions (pev/pev2 plus PEPS operators),
+	 * or empty when this node type has no description.
+	 */
 	static String descriptionCatalogKey(String nodeType, String strategy) {
 		if (nodeType == null || nodeType.isBlank()) {
 			return "";
@@ -10783,8 +10840,14 @@ order by id_explain_plan_property;
 		if (t.equalsIgnoreCase("CTE Scan") || t.equalsIgnoreCase("With CTE")) {
 			return "CTE SCAN";
 		}
+		if (t.equalsIgnoreCase("Incremental Sort")) {
+			return "INCREMENTAL SORT";
+		}
 		if (t.equalsIgnoreCase("Sort")) {
 			return "SORT";
+		}
+		if (t.equalsIgnoreCase("Group")) {
+			return "GROUP";
 		}
 		if (t.equalsIgnoreCase("Limit")) {
 			return "LIMIT";
@@ -10797,6 +10860,82 @@ order by id_explain_plan_property;
 		}
 		if (t.equalsIgnoreCase("Gather Merge")) {
 			return "GATHER MERGE";
+		}
+		if (t.equalsIgnoreCase("Materialize")) {
+			return "MATERIALIZE";
+		}
+		if (t.equalsIgnoreCase("Append")) {
+			return "APPEND";
+		}
+		if (t.equalsIgnoreCase("Merge Append")) {
+			return "MERGE APPEND";
+		}
+		if (t.equalsIgnoreCase("Unique")) {
+			return "UNIQUE";
+		}
+		if (t.equalsIgnoreCase("Result")) {
+			return "RESULT";
+		}
+		if (t.equalsIgnoreCase("WindowAgg")) {
+			return "WINDOWAGG";
+		}
+		if (t.equalsIgnoreCase("Sample Scan")) {
+			return "SAMPLE SCAN";
+		}
+		if (t.equalsIgnoreCase("Subquery Scan")) {
+			return "SUBQUERY SCAN";
+		}
+		if (t.equalsIgnoreCase("ModifyTable")
+				|| t.equalsIgnoreCase("Insert")
+				|| t.equalsIgnoreCase("Update")
+				|| t.equalsIgnoreCase("Delete")
+				|| t.equalsIgnoreCase("Merge")) {
+			return "MODIFYTABLE";
+		}
+		if (t.equalsIgnoreCase("SetOp")) {
+			return "SETOP";
+		}
+		if (t.equalsIgnoreCase("BitmapAnd")) {
+			return "BITMAPAND";
+		}
+		if (t.equalsIgnoreCase("BitmapOr")) {
+			return "BITMAPOR";
+		}
+		if (t.equalsIgnoreCase("ProjectSet")) {
+			return "PROJECTSET";
+		}
+		if (t.equalsIgnoreCase("Recursive Union")) {
+			return "RECURSIVE UNION";
+		}
+		if (t.equalsIgnoreCase("LockRows")) {
+			return "LOCKROWS";
+		}
+		if (t.equalsIgnoreCase("Values Scan")) {
+			return "VALUES SCAN";
+		}
+		if (t.equalsIgnoreCase("WorkTable Scan")) {
+			return "WORKTABLE SCAN";
+		}
+		if (t.equalsIgnoreCase("Named Tuplestore Scan")) {
+			return "NAMED TUPLESTORE SCAN";
+		}
+		if (t.equalsIgnoreCase("Tid Scan") || t.equalsIgnoreCase("TID Scan")) {
+			return "TID SCAN";
+		}
+		if (t.equalsIgnoreCase("Tid Range Scan") || t.equalsIgnoreCase("TID Range Scan")) {
+			return "TID RANGE SCAN";
+		}
+		if (t.equalsIgnoreCase("Function Scan")) {
+			return "FUNCTION SCAN";
+		}
+		if (t.equalsIgnoreCase("Table Function Scan")) {
+			return "TABLE FUNCTION SCAN";
+		}
+		if (t.equalsIgnoreCase("Foreign Scan")) {
+			return "FOREIGN SCAN";
+		}
+		if (t.equalsIgnoreCase("Custom Scan")) {
+			return "CUSTOM SCAN";
 		}
 		return "";
 	}
@@ -11062,6 +11201,332 @@ order by id_explain_plan_property;
 		return sb.toString();
 	}
 
+	private String describeMaterialize(int id, String titleBold) {
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" stores the result of");
+		if (!child.isEmpty()) {
+			sb.append(" ").append(child);
+		} else {
+			sb.append(" its child");
+		}
+		sb.append(" in memory so a parent can reuse those rows without re-executing the child.");
+		return sb.toString();
+	}
+
+	private String describeAppend(int id, String titleBold, boolean mergeOrdered) {
+		String children = childLabelsJoined(id, 4);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold);
+		if (mergeOrdered) {
+			sb.append(" combines the sorted results of its children, preserving their sort order");
+		} else {
+			sb.append(" concatenates rows from its children (UNION ALL, partitioned tables,"
+					+ " or inheritance)");
+		}
+		if (!children.isEmpty()) {
+			sb.append(": ").append(children);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeUnique(int id, String titleBold) {
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" removes adjacent duplicate rows from already-sorted input");
+		if (!child.isEmpty()) {
+			sb.append(" (").append(child).append(")");
+		}
+		sb.append(", typically for DISTINCT or UNION.");
+		return sb.toString();
+	}
+
+	private String describeResult(int id, String titleBold, JsonObject row) {
+		String child = firstChildLabel(id);
+		String oneTime = blankIfNullish(row.getString("one_time_filter"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold);
+		if (!child.isEmpty()) {
+			sb.append(" returns rows from ").append(child)
+					.append(" after applying a level of projection");
+		} else {
+			sb.append(" returns values without scanning a table (for example constants)");
+		}
+		if (!oneTime.isEmpty()) {
+			sb.append(". One-Time Filter: ").append(boldHtml(oneTime));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeWindowAgg(int id, String titleBold) {
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" computes window functions (OVER …)");
+		if (!child.isEmpty()) {
+			sb.append(" over ").append(child);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeGroup(int id, String titleBold) {
+		String keys = arrayPropertyJoined(id, "Group Key");
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" groups already-sorted rows for GROUP BY (without aggregate functions)");
+		if (!keys.isEmpty()) {
+			sb.append(" on ").append(boldHtml(keys));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeIncrementalSort(int id, String titleBold) {
+		String keys = arrayPropertyJoined(id, "Sort Key");
+		String pre = arrayPropertyJoined(id, "Presorted Key");
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" finishes sorting input that is already partially ordered");
+		if (!pre.isEmpty()) {
+			sb.append(" (presorted by ").append(boldHtml(pre)).append(")");
+		}
+		if (!keys.isEmpty()) {
+			sb.append(" to match ").append(boldHtml(keys));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeSampleScan(String titleBold, JsonObject row) {
+		String rel = relationOrAlias(row);
+		String method = blankIfNullish(row.getString("sampling_method"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" reads a statistical sample of");
+		if (!rel.isEmpty()) {
+			sb.append(" ").append(boldHtml(rel));
+		} else {
+			sb.append(" a table");
+		}
+		if (!method.isEmpty()) {
+			sb.append(" using ").append(boldHtml(method));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeSubqueryScan(int id, String titleBold, JsonObject row) {
+		String child = firstChildLabel(id);
+		String alias = blankIfNullish(row.getString("alias"));
+		String subplan = blankIfNullish(row.getString("subplan_name"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" scans the result of a subquery");
+		if (!alias.isEmpty()) {
+			sb.append(" as ").append(boldHtml(alias));
+		} else if (!subplan.isEmpty()) {
+			sb.append(" ").append(boldHtml(subplan));
+		}
+		if (!child.isEmpty()) {
+			sb.append(" (").append(child).append(")");
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeModifyTable(int id, String titleBold, JsonObject row) {
+		String operation = blankIfNullish(row.getString("operation"));
+		String rel = relationOrAlias(row);
+		String child = firstChildLabel(id);
+		if (operation.isEmpty()) {
+			String nodeType = blankIfNullish(row.getString("node_type"));
+			if (nodeType.matches("(?i)Insert|Update|Delete|Merge")) {
+				operation = nodeType;
+			}
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" applies a data-modifying");
+		if (!operation.isEmpty()) {
+			sb.append(" ").append(boldHtml(operation));
+		}
+		sb.append(" operation");
+		if (!rel.isEmpty()) {
+			sb.append(" on ").append(boldHtml(rel));
+		}
+		if (!child.isEmpty()) {
+			sb.append(" using rows from ").append(child);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeSetOp(int id, String titleBold, JsonObject row) {
+		String command = blankIfNullish(row.getString("command"));
+		String strategy = blankIfNullish(row.getString("strategy"));
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" combines inputs for a set operation");
+		if (!command.isEmpty()) {
+			sb.append(" (").append(boldHtml(command)).append(")");
+		}
+		if (!strategy.isEmpty()) {
+			sb.append(" using ").append(boldHtml(strategy)).append(" strategy");
+		}
+		if (!child.isEmpty()) {
+			sb.append(" over ").append(child);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeBitmapCombine(int id, String titleBold, String combineWord) {
+		String children = childLabelsJoined(id, 4);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" combines bitmap inputs with ")
+				.append(boldHtml(combineWord));
+		if (!children.isEmpty()) {
+			sb.append(": ").append(children);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeProjectSet(int id, String titleBold) {
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" evaluates set-returning functions in the target list");
+		if (!child.isEmpty()) {
+			sb.append(" over ").append(child);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeRecursiveUnion(int id, String titleBold) {
+		String children = childLabelsJoined(id, 4);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" evaluates the non-recursive and recursive arms of a WITH RECURSIVE query");
+		if (!children.isEmpty()) {
+			sb.append(": ").append(children);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeLockRows(int id, String titleBold) {
+		String child = firstChildLabel(id);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" locks rows selected for UPDATE / DELETE / SELECT FOR UPDATE");
+		if (!child.isEmpty()) {
+			sb.append(" from ").append(child);
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeValuesScan(String titleBold, JsonObject row) {
+		String alias = blankIfNullish(row.getString("alias"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" reads constant rows from a VALUES list");
+		if (!alias.isEmpty()) {
+			sb.append(" as ").append(boldHtml(alias));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeWorkTableScan(String titleBold, JsonObject row) {
+		String cte = blankIfNullish(row.getString("cte_name"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold)
+				.append(" reads the working table for the recursive arm of a WITH RECURSIVE query");
+		if (!cte.isEmpty()) {
+			sb.append(" (").append(boldHtml(cte)).append(")");
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeNamedTuplestoreScan(String titleBold, JsonObject row) {
+		String name = blankIfNullish(row.getString("cte_name"));
+		if (name.isEmpty()) {
+			name = blankIfNullish(row.getString("subplan_name"));
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" reads a named tuplestore");
+		if (!name.isEmpty()) {
+			sb.append(" ").append(boldHtml(name));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeTidScan(String titleBold, JsonObject row, boolean range) {
+		String rel = relationOrAlias(row);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold);
+		if (range) {
+			sb.append(" fetches rows by a range of tuple IDs (TIDs)");
+		} else {
+			sb.append(" fetches rows by tuple ID (TID)");
+		}
+		if (!rel.isEmpty()) {
+			sb.append(" from ").append(boldHtml(rel));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeFunctionScan(String titleBold, JsonObject row) {
+		String fn = blankIfNullish(row.getString("function_call"));
+		String alias = blankIfNullish(row.getString("alias"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" scans rows returned by");
+		if (!fn.isEmpty()) {
+			sb.append(" ").append(boldHtml(fn));
+		} else {
+			sb.append(" a set-returning function");
+		}
+		if (!alias.isEmpty()) {
+			sb.append(" as ").append(boldHtml(alias));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeTableFunctionScan(String titleBold, JsonObject row) {
+		String fn = blankIfNullish(row.getString("function_call"));
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold).append(" scans a table function");
+		if (!fn.isEmpty()) {
+			sb.append(" ").append(boldHtml(fn));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
+	private String describeForeignOrCustomScan(String titleBold, JsonObject row, boolean custom) {
+		String rel = relationOrAlias(row);
+		StringBuilder sb = new StringBuilder();
+		sb.append("This ").append(titleBold);
+		if (custom) {
+			sb.append(" runs a custom scan provider");
+		} else {
+			sb.append(" scans a foreign table");
+		}
+		if (!rel.isEmpty()) {
+			sb.append(" ").append(boldHtml(rel));
+		}
+		sb.append(".");
+		return sb.toString();
+	}
+
 	private String matchingRowsSentence(JsonObject row) {
 		String matching = "All matching rows are returned.";
 		Double totalRows = toDouble(row.get("total_actual_rows"));
@@ -11120,6 +11585,45 @@ order by id_explain_plan_property;
 			return "";
 		}
 		return formatOperatorRef(child, null);
+	}
+
+	/**
+	 * Up to {@code max} child labels joined for prose
+	 * ({@code A}, {@code A and B}, {@code A, B, and C}).
+	 */
+	private String childLabelsJoined(int parentPropertyId, int max) {
+		JsonArray kids = Database.rows(
+				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
+						+ ", node_type, relation_name, index_name, alias\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + idExplainPlan + "\n"
+						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
+						+ "order by y_cart, id_explain_plan_property");
+		if (kids == null || kids.isEmpty()) {
+			return "";
+		}
+		int limit = Math.min(max, kids.size());
+		java.util.List<String> labels = new java.util.ArrayList<>(limit);
+		for (int i = 0; i < limit; i++) {
+			labels.add(formatOperatorRef((JsonObject) kids.get(i), null));
+		}
+		if (kids.size() > max) {
+			labels.add((kids.size() - max) + " more");
+		}
+		if (labels.size() == 1) {
+			return labels.get(0);
+		}
+		if (labels.size() == 2) {
+			return labels.get(0) + " and " + labels.get(1);
+		}
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < labels.size(); i++) {
+			if (i > 0) {
+				sb.append(i == labels.size() - 1 ? ", and " : ", ");
+			}
+			sb.append(labels.get(i));
+		}
+		return sb.toString();
 	}
 
 	/** Parent operator matching {@code nodeTypeLike} (SQL LIKE), or empty. */

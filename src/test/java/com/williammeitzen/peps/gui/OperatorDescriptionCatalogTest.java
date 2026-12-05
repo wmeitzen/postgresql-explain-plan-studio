@@ -43,7 +43,12 @@ class OperatorDescriptionCatalogTest {
 		assertEquals("HASHAGGREGATE", PlanGraphPanel.descriptionCatalogKey("Aggregate", "Hashed"));
 		assertEquals("AGGREGATE", PlanGraphPanel.descriptionCatalogKey("Aggregate", "Sorted"));
 		assertEquals("SEQ SCAN", PlanGraphPanel.descriptionCatalogKey("Parallel Seq Scan", null));
-		assertEquals("", PlanGraphPanel.descriptionCatalogKey("Materialize", null));
+		assertEquals("MATERIALIZE", PlanGraphPanel.descriptionCatalogKey("Materialize", null));
+		assertEquals("APPEND", PlanGraphPanel.descriptionCatalogKey("Append", null));
+		assertEquals("MERGE APPEND", PlanGraphPanel.descriptionCatalogKey("Merge Append", null));
+		assertEquals("UNIQUE", PlanGraphPanel.descriptionCatalogKey("Unique", null));
+		assertEquals("MODIFYTABLE", PlanGraphPanel.descriptionCatalogKey("Insert", null));
+		assertEquals("INCREMENTAL SORT", PlanGraphPanel.descriptionCatalogKey("Incremental Sort", null));
 	}
 
 	@Test
@@ -57,6 +62,9 @@ class OperatorDescriptionCatalogTest {
 		assertDescContains(planId, "Index Scan", "Index Scans perform 2 read", "<b>");
 		assertDescContains(planId, "Sort", "sorts a row set");
 		assertDescContains(planId, "Gather", "parallel workers", "undefined order");
+		assertDescContains(planId, "Materialize", "stores the result", "in memory");
+		assertDescContains(planId, "Append", "concatenates rows");
+		assertDescContains(planId, "Unique", "duplicate rows");
 	}
 
 	@Test
@@ -110,6 +118,56 @@ class OperatorDescriptionCatalogTest {
 		assertDescContains(planId, "Bitmap Heap Scan", "Bitmap Index Scan", "orders");
 		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey", "Bitmap Heap Scan");
 		assertDescContains(planId, "Index Only Scan", "Index Only Scans perform a single", "items_pkey");
+	}
+
+	@Test
+	void remainingOperatorsFromInlineJson() throws Exception {
+		String json = ""
+				+ "[{\"Plan\":{"
+				+ "\"Node Type\":\"ModifyTable\",\"Operation\":\"Insert\",\"Relation Name\":\"t\","
+				+ "\"Plans\":["
+				+ "{\"Node Type\":\"Result\",\"One-Time Filter\":\"true\"},"
+				+ "{\"Node Type\":\"WindowAgg\",\"Plans\":["
+				+ "{\"Node Type\":\"Values Scan\",\"Alias\":\"v\"}"
+				+ "]},"
+				+ "{\"Node Type\":\"Merge Append\",\"Plans\":["
+				+ "{\"Node Type\":\"Sample Scan\",\"Relation Name\":\"s\",\"Sampling Method\":\"bernoulli\"},"
+				+ "{\"Node Type\":\"Function Scan\",\"Function Call\":\"generate_series(1,10)\",\"Alias\":\"g\"}"
+				+ "]},"
+				+ "{\"Node Type\":\"SetOp\",\"Command\":\"Intersect\",\"Strategy\":\"Hashed\",\"Plans\":["
+				+ "{\"Node Type\":\"Append\",\"Plans\":["
+				+ "{\"Node Type\":\"WorkTable Scan\",\"CTE Name\":\"rec\"}"
+				+ "]}"
+				+ "]},"
+				+ "{\"Node Type\":\"Incremental Sort\",\"Sort Key\":[\"a\",\"b\"],\"Presorted Key\":[\"a\"],\"Plans\":["
+				+ "{\"Node Type\":\"ProjectSet\",\"Plans\":["
+				+ "{\"Node Type\":\"LockRows\",\"Plans\":["
+				+ "{\"Node Type\":\"Tid Scan\",\"Relation Name\":\"tid_t\"}"
+				+ "]}"
+				+ "]}"
+				+ "]}"
+				+ "]"
+				+ "}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'inline2-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json), "inline JSON did not ingest");
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+
+		assertDescContains(planId, "ModifyTable", "Insert", "t");
+		assertDescContains(planId, "Result", "One-Time Filter");
+		assertDescContains(planId, "WindowAgg", "window functions");
+		assertDescContains(planId, "Values Scan", "VALUES");
+		assertDescContains(planId, "Merge Append", "preserving their sort order");
+		assertDescContains(planId, "Sample Scan", "bernoulli", "s");
+		assertDescContains(planId, "Function Scan", "generate_series");
+		assertDescContains(planId, "SetOp", "Intersect", "Hashed");
+		assertDescContains(planId, "WorkTable Scan", "WITH RECURSIVE", "rec");
+		assertDescContains(planId, "Incremental Sort", "presorted", "partially ordered");
+		assertDescContains(planId, "ProjectSet", "set-returning");
+		assertDescContains(planId, "LockRows", "locks rows");
+		assertDescContains(planId, "Tid Scan", "tuple ID", "tid_t");
 	}
 
 	private static int ingest(String fixture) throws Exception {
