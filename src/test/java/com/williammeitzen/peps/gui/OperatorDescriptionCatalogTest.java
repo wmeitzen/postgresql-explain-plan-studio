@@ -56,15 +56,15 @@ class OperatorDescriptionCatalogTest {
 		int planId = ingest("gxd_genotype_summary_view_json_plan.txt");
 		assertDescContains(planId, "Nested Loop", "outer loop", "inner loop", "All matching");
 		assertDescContains(planId, "Hash Join", "in-memory lookup structure", "outer input", "inner input");
-		assertDescContains(planId, "Merge Join", "join key", "outer input");
-		assertDescContains(planId, "Seq Scan", "reading the table sequentially", "<b>");
+		assertDescContains(planId, "Merge Join", "merges", "and", "that matches", "outer input");
+		assertDescContains(planId, "Seq Scan", "reads and emits all data", "in");
 		assertDescContains(planId, "Index Scan", "finds rows in", "using");
-		assertDescContains(planId, "Sort", "sorts", "by");
-		assertDescContains(planId, "Gather", "parallel workers", "undefined order");
+		assertDescContains(planId, "Sort", "Disk Sort", "sorts", "by");
+		assertDescContains(planId, "Gather", "parallel workers", "undefined order", "from", "Append");
 		assertDescContains(planId, "Materialize", "stores the result", "in memory");
-		assertDescContains(planId, "Append", "concatenates rows");
+		assertDescContains(planId, "Append", "concatenates rows", "likely UNION ALL");
 		assertDescContains(planId, "Unique", "duplicate rows");
-		assertDescContains(planId, "Hash", "builds a hash table", "Hash Join");
+		assertDescContains(planId, "Hash", "creates an in-memory lookup structure", "Hash Join");
 	}
 
 	@Test
@@ -77,16 +77,16 @@ class OperatorDescriptionCatalogTest {
 				"looking up cache entries by", "p._strain_key");
 
 		int gmId = ingest("explain-text/12-parallel-workers-detail-and-planning.txt");
-		assertDescContains(gmId, "Gather Merge", "preserving any ordering", "Workers Launched");
-		assertDescContains(gmId, "Parallel Seq Scan", "reading the table sequentially", "parallel_test");
+		assertDescContains(gmId, "Gather Merge", "preserving any ordering", "from");
+		assertDescContains(gmId, "Parallel Seq Scan", "reads and emits data where", "parallel_test");
 		assertDescContains(gmId, "Sort", "sorts", "data_value");
 	}
 
 	@Test
 	void hashJoinMentionsHashCond() throws Exception {
 		int planId = ingest("explain-text/04-hash-join-analyze.txt");
-		assertDescContains(planId, "Hash Join", "t1.id = t2.id", "in-memory lookup structure");
-		assertDescContains(planId, "Hash", "builds a hash table", "Hash Join", "t2");
+		assertDescContains(planId, "Hash Join", "t1.id = t2.id", "<b>Hash Cond</b>", "in-memory lookup structure");
+		assertDescContains(planId, "Hash", "creates an in-memory lookup structure", "Hash Join", "t2");
 	}
 
 	@Test
@@ -105,7 +105,48 @@ class OperatorDescriptionCatalogTest {
 		graph.clearPlanData(planId);
 		assertTrue(graph.buildPlanData(planId, json));
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
-		assertDescContains(planId, "Hash Join", "disk lookup structure", "a.id = b.id");
+		assertDescContains(planId, "Hash Join", "disk lookup structure", "<b>Hash Cond</b>", "a.id = b.id");
+		assertDescContains(planId, "Hash", "creates a disk lookup structure", "b");
+		JsonObject join = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Hash Join'");
+		String desc = graph.getOperatorDescription(join.getInteger("id"));
+		assertFalse(desc.contains(" ..."), desc);
+	}
+
+	@Test
+	void hashJoinTruncatesLongHashCond() {
+		String cond = "(((\"*SELECT* 1_1\".nspname_1).sql_identifier) = (\"*SELECT* 1\".constraint_schema))";
+		assertEquals("(((\"*SELECT* 1_1\".nspname ...", PlanGraphPanel.truncatePlanText(cond, 25));
+		assertTrue(cond.startsWith(PlanGraphPanel.truncatePlanText(cond, 25).substring(0, 25)));
+	}
+
+	@Test
+	void seqScanWithFilterUsesWhereNotApplyingFilter() throws Exception {
+		String json = "["
+				+ "{\"Plan\":{"
+				+ "\"Node Type\":\"Seq Scan\",\"Relation Name\":\"peps_demo_dml\","
+				+ "\"Alias\":\"peps_demo_dml\",\"Filter\":\"(peps_demo_dml.id = 3)\","
+				+ "\"Plan Rows\":1,\"Plan Width\":6,"
+				+ "\"Actual Rows\":1,\"Actual Loops\":1,"
+				+ "\"Output\":[\"peps_demo_dml.id\"]"
+				+ "}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'seq-filter-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		assertDescContains(planId, "Seq Scan",
+				"reads and emits data where", "peps_demo_dml.id = 3",
+				"in");
+		JsonObject scan = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Seq Scan'");
+		String desc = graph.getOperatorDescription(scan.getInteger("id"));
+		assertFalse(desc.contains("applying Filter"), desc);
+		assertFalse(desc.contains("all data"), desc);
+		assertFalse(desc.contains("weighing"), desc);
 	}
 
 	@Test
@@ -155,11 +196,54 @@ class OperatorDescriptionCatalogTest {
 		assertTrue(graph.buildPlanData(planId, json));
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
 
-		assertDescContains(planId, "Aggregate", "groups rows", "hash table", "a.x");
+		assertDescContains(planId, "Aggregate", "groups rows", "in-memory lookup structure", "a.x");
 		assertDescContains(planId, "CTE Scan", "cte1", "materialized");
-		assertDescContains(planId, "Bitmap Heap Scan", "orders", "Bitmap Index Scan");
+		assertDescContains(planId, "Bitmap Heap Scan", "reads and emits rows in", "orders", "Bitmap Index Scan");
 		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey");
-		assertDescContains(planId, "Index Only Scan", "without reading the table", "items_pkey");
+		assertDescContains(planId, "Index Only Scan", "finds rows in", "items_pkey");
+	}
+
+	@Test
+	void indexOnlyScanStatesTableChecksFromHeapFetches() throws Exception {
+		int zeroId = ingestIndexOnly(0, 1000);
+		assertDescContains(zeroId, "Index Only Scan", "without reading the table");
+
+		int someId = ingestIndexOnly(3, 1000);
+		assertDescContains(someId, "Index Only Scan", "it read the table for 3 rows", "(out of 1.0k rows)",
+				"to confirm they are visible to this query");
+		assertFalse(graph.getOperatorDescription(indexOnlyAnnotation(someId)).contains("without reading the table"));
+	}
+
+	private static int ingestIndexOnly(int heapFetches, int actualRows) throws Exception {
+		String json = "[{\"Plan\":{\"Node Type\":\"Index Only Scan\",\"Index Name\":\"items_pkey\","
+				+ "\"Relation Name\":\"items\",\"Actual Rows\":" + actualRows + ",\"Actual Loops\":1,"
+				+ "\"Heap Fetches\":" + heapFetches + ",\"Plans\":[]}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'ios-fetch-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		return planId;
+	}
+
+	private static int indexOnlyAnnotation(int planId) {
+		JsonObject op = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Index Only Scan'");
+		return op.getInteger("id");
+	}
+
+	@Test
+	void appendLikelyReasonHelpers() {
+		assertTrue(PlanGraphPanel.isAppendMemberScan("Seq Scan"));
+		assertTrue(PlanGraphPanel.isAppendMemberScan("Parallel Index Scan"));
+		assertFalse(PlanGraphPanel.isAppendMemberScan("Nested Loop"));
+		assertTrue(PlanGraphPanel.relationsLookPartitioned(
+				java.util.List.of("orders_1", "orders_2", "orders_3")));
+		assertFalse(PlanGraphPanel.relationsLookPartitioned(
+				java.util.List.of("gxd_genotype", "gxd_allelepair")));
+		assertEquals("orders", PlanGraphPanel.partitionRelationStem("orders_1"));
 	}
 
 	@Test

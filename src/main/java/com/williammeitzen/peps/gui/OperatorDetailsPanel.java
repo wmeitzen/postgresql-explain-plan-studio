@@ -1,13 +1,23 @@
 package com.williammeitzen.peps.gui;
 
+import java.awt.AWTEvent;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.AWTEventListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -17,6 +27,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSeparator;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JTextPane;
@@ -78,6 +89,21 @@ public class OperatorDetailsPanel extends JPanel {
 	private final JPanel optionsBar;
 
 	private boolean hasCalculatedFields = false;
+
+	/** True after Ctrl-A until the user clicks or types, so Ctrl-C copies the whole pane. */
+	private boolean fullPaneSelection = false;
+
+	private final KeyEventDispatcher propertiesKeyDispatcher = this::dispatchPropertiesKeys;
+
+	private final AWTEventListener propertiesMouseListener = event -> {
+		if (!(event instanceof MouseEvent) || event.getID() != MouseEvent.MOUSE_PRESSED) {
+			return;
+		}
+		Object source = event.getSource();
+		if (source instanceof Component && SwingUtilities.isDescendingFrom((Component) source, this)) {
+			fullPaneSelection = false;
+		}
+	};
 
 	public static boolean isExpandAllPreference() {
 		return expandAllPreference;
@@ -252,6 +278,195 @@ public class OperatorDetailsPanel extends JPanel {
 		showEmptyState();
 	}
 
+	@Override
+	public void addNotify() {
+		super.addNotify();
+		KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(propertiesKeyDispatcher);
+		Toolkit.getDefaultToolkit().addAWTEventListener(propertiesMouseListener, AWTEvent.MOUSE_EVENT_MASK);
+	}
+
+	@Override
+	public void removeNotify() {
+		KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(propertiesKeyDispatcher);
+		Toolkit.getDefaultToolkit().removeAWTEventListener(propertiesMouseListener);
+		super.removeNotify();
+	}
+
+	/**
+	 * Ctrl-A selects the description, both grids, and the notes. The next Ctrl-C
+	 * copies that whole block; a click or another key returns copy to the focused field.
+	 */
+	private boolean dispatchPropertiesKeys(KeyEvent event) {
+		if (event.getID() != KeyEvent.KEY_PRESSED) {
+			return false;
+		}
+		Component focus = event.getComponent();
+		if (focus == null || !SwingUtilities.isDescendingFrom(focus, this)) {
+			return false;
+		}
+		int mods = event.getModifiersEx();
+		boolean command = (mods & InputEvent.CTRL_DOWN_MASK) != 0 || (mods & InputEvent.META_DOWN_MASK) != 0;
+		if (!command) {
+			int code = event.getKeyCode();
+			if (code != KeyEvent.VK_SHIFT && code != KeyEvent.VK_CONTROL && code != KeyEvent.VK_ALT
+					&& code != KeyEvent.VK_META) {
+				fullPaneSelection = false;
+			}
+			return false;
+		}
+		if ((mods & InputEvent.ALT_DOWN_MASK) != 0) {
+			return false;
+		}
+		if (event.getKeyCode() == KeyEvent.VK_A) {
+			selectAllPropertiesContent();
+			return true;
+		}
+		if (event.getKeyCode() == KeyEvent.VK_C && fullPaneSelection) {
+			copyPropertiesClipboard();
+			return true;
+		}
+		return false;
+	}
+
+	void selectAllPropertiesContent() {
+		stopTableEditing(propertiesPanel);
+		stopTableEditing(calculatedPanel);
+		selectComponentText(operatorDescriptionArea);
+		selectAllRows(propertiesPanel);
+		if (calculatedBlock.isVisible()) {
+			selectAllRows(calculatedPanel);
+		}
+		if (redTextNotesSection.heading instanceof JTextComponent) {
+			selectComponentText((JTextComponent) redTextNotesSection.heading);
+		}
+		selectComponentText(redTextNotesSection.area);
+		selectComponentText(notesSection.area);
+		fullPaneSelection = true;
+	}
+
+	void copyPropertiesClipboard() {
+		String text = buildPropertiesClipboardText();
+		if (text.isEmpty()) {
+			return;
+		}
+		Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+	}
+
+	/** Description, property grids, calculated grid, and notes, in pane order. */
+	String buildPropertiesClipboardText() {
+		StringBuilder sb = new StringBuilder();
+		if (operatorDescriptionArea.isVisible()) {
+			appendBlock(sb, plainText(operatorDescriptionArea));
+		}
+		if (propertiesBlock.isVisible()) {
+			appendTable(sb, propertiesPanel);
+		}
+		if (calculatedBlock.isVisible()) {
+			appendBlock(sb, "Calculated Properties");
+			appendTable(sb, calculatedPanel);
+		}
+		if (redTextNotesSection.block.isVisible()) {
+			appendBlock(sb, labelText(redTextNotesSection.heading));
+			appendBlock(sb, plainText(redTextNotesSection.area));
+		}
+		if (notesSection.block.isVisible()) {
+			appendBlock(sb, labelText(notesSection.heading));
+			appendBlock(sb, plainText(notesSection.area));
+		}
+		return sb.toString().trim();
+	}
+
+	private static void stopTableEditing(JTable table) {
+		if (table != null && table.isEditing() && table.getCellEditor() != null) {
+			table.getCellEditor().stopCellEditing();
+		}
+	}
+
+	private static void selectAllRows(JTable table) {
+		if (table == null || !table.isVisible() || table.getRowCount() <= 0) {
+			return;
+		}
+		table.setRowSelectionInterval(0, table.getRowCount() - 1);
+	}
+
+	private static void selectComponentText(JTextComponent text) {
+		if (text == null || !text.isVisible() || text.getDocument().getLength() == 0) {
+			return;
+		}
+		text.selectAll();
+		if (text.getCaret() != null) {
+			text.getCaret().setSelectionVisible(true);
+		}
+	}
+
+	private static void appendTable(StringBuilder sb, JTable table) {
+		if (table == null || table.getRowCount() <= 0 || table.getColumnCount() <= 0) {
+			return;
+		}
+		StringBuilder block = new StringBuilder();
+		for (int col = 0; col < table.getColumnCount(); col++) {
+			if (col > 0) {
+				block.append('\t');
+			}
+			Object header = table.getColumnModel().getColumn(col).getHeaderValue();
+			block.append(header == null ? "" : header.toString());
+		}
+		block.append('\n');
+		for (int row = 0; row < table.getRowCount(); row++) {
+			for (int col = 0; col < table.getColumnCount(); col++) {
+				if (col > 0) {
+					block.append('\t');
+				}
+				Object value = table.getValueAt(row, col);
+				block.append(value == null ? "" : value.toString().replace('\t', ' ').replace('\n', ' '));
+			}
+			block.append('\n');
+		}
+		appendBlock(sb, block.toString().trim());
+	}
+
+	private static void appendBlock(StringBuilder sb, String text) {
+		if (text == null) {
+			return;
+		}
+		String trimmed = text.trim();
+		if (trimmed.isEmpty()) {
+			return;
+		}
+		if (sb.length() > 0) {
+			sb.append("\n\n");
+		}
+		sb.append(trimmed);
+	}
+
+	private static String plainText(JTextComponent text) {
+		if (text == null || text.getDocument().getLength() == 0) {
+			return "";
+		}
+		try {
+			return text.getDocument().getText(0, text.getDocument().getLength());
+		} catch (BadLocationException ex) {
+			return text.getText();
+		}
+	}
+
+	private static String labelText(JComponent heading) {
+		if (heading instanceof JTextComponent) {
+			return ((JTextComponent) heading).getText();
+		}
+		if (heading instanceof JLabel) {
+			return ((JLabel) heading).getText();
+		}
+		return "";
+	}
+
+	private static String unescapeHtml(String text) {
+		if (text == null || text.isEmpty()) {
+			return "";
+		}
+		return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+	}
+
 	private static JPanel buildTableWithHeader(OperationPropertiesPanel table) {
 		JPanel wrap = new JPanel();
 		wrap.setLayout(new BoxLayout(wrap, BoxLayout.Y_AXIS));
@@ -288,7 +503,7 @@ public class OperatorDetailsPanel extends JPanel {
 		columnView.repaint();
 	}
 
-	private void setOperatorDescription(String description) {
+	void setOperatorDescription(String description) {
 		operatorDescriptionHtml = description == null ? "" : description.trim();
 		applyOperatorDescriptionHtml();
 		operatorDescriptionArea.setVisible(!operatorDescriptionHtml.isEmpty() && propertiesBlock.isVisible());
@@ -345,6 +560,7 @@ public class OperatorDetailsPanel extends JPanel {
 		if (text == null || text.isEmpty()) {
 			return;
 		}
+		text = unescapeHtml(text);
 		try {
 			doc.insertString(doc.getLength(), text, attrs);
 		} catch (BadLocationException ignored) {
@@ -352,7 +568,7 @@ public class OperatorDetailsPanel extends JPanel {
 		}
 	}
 
-	private void showPropertiesChrome() {
+	void showPropertiesChrome() {
 		propertiesBlock.setVisible(true);
 		columnView.revalidate();
 		columnView.repaint();
@@ -460,7 +676,7 @@ public class OperatorDetailsPanel extends JPanel {
 		operatorDescriptionArea.setMaximumSize(new Dimension(viewportWidth, totalHeight));
 	}
 
-	private void setOperatorNotes(PlanGraphPanel.OperatorNotes operatorNotes) {
+	void setOperatorNotes(PlanGraphPanel.OperatorNotes operatorNotes) {
 		PlanGraphPanel.OperatorNotes notes = (operatorNotes == null)
 				? PlanGraphPanel.OperatorNotes.empty()
 				: operatorNotes;
