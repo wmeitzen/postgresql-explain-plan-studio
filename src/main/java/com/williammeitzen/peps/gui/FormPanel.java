@@ -4,6 +4,7 @@ import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
+import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dialog;
@@ -43,6 +44,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -198,6 +200,11 @@ public class FormPanel extends JPanel {
 	public FormPanel(JTabbedPane tabPane, PlanDiagramToolbar planDiagramToolbar, JPanel documentsHost) {
 		
 		tabPaneToLink = tabPane;
+		if (tabPane != null) {
+			// Close X on Plan Source / Plan Diagram (see PlanSourcePanel and createPlanDiagramTab).
+			tabPane.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_CALLBACK,
+					(IntConsumer) tabIndex -> closePlanSelectionFromTab());
+		}
 		this.planDiagramToolbar = planDiagramToolbar;
 		this.documentsHost = documentsHost;
 		// One shared Find checkbox → always the selected Plan Diagram tab's strip.
@@ -518,6 +525,18 @@ public class FormPanel extends JPanel {
 	// ------------------------------------------------------------------
 	// Tree selection
 	// ------------------------------------------------------------------
+
+	/**
+	 * Close X on the Plan Source or Plan Diagram tab: deselects the plan in the tree.
+	 * The plan stays in the list. With nothing selected, the tabs match an empty folder selection.
+	 */
+	private void closePlanSelectionFromTab() {
+		if (planTree == null) {
+			return;
+		}
+		planTree.clearSelection();
+		showFolderOnlySelectionTabs();
+	}
 
 	private void onPlanTreeSelectionChanged() {
 		boolean bolShowProperties = false;
@@ -4605,6 +4624,8 @@ public class FormPanel extends JPanel {
 		Supplier<String> sqlSupplier = () -> sourcePanel == null ? "" : sourcePanel.getSQLQueryTextForDisplay();
 		DiagramDockingPanel diagram = new DiagramDockingPanel(
 				graphPanel, planDiagramToolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
+		// Close X on the Plan Diagram tab (see closePlanSelectionFromTab).
+		diagram.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, Boolean.TRUE);
 		diagram.setViewMenuSyncHook(this::syncDiagramViewMenuItems);
 		applySharedZoomToGraph(graphPanel);
 		SwingUtilities.invokeLater(this::syncDiagramViewMenuItems);

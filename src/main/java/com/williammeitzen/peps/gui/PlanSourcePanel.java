@@ -225,6 +225,8 @@ public class PlanSourcePanel extends JPanel {
 		Dimension dim = getPreferredSize();
 		dim.width = 300;
 		setMinimumSize(dim);
+		// Shows the tab's close X (FlatLaf reads this per tab); FormPanel handles the close.
+		putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, Boolean.TRUE);
 		
 		this.objCurrentPlanTabs = objCurrentPlanTabs;
 		
