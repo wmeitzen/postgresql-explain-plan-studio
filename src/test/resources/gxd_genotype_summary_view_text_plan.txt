@@ -1,0 +1,207 @@
+Unique  (cost=102681.48..102717.86 rows=766 width=272) (actual time=1072.806..1112.686 rows=142748.00 loops=1)
+  Output: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date, a.accid, s.strain, s.strain, (NULL::text), l.name
+  ->  Sort  (cost=102681.48..102683.39 rows=766 width=272) (actual time=1072.805..1096.715 rows=142763.00 loops=1)
+        Output: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date, a.accid, s.strain, s.strain, (NULL::text), l.name
+        Sort Key: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date, a.accid, s.strain, s.strain, (NULL::text), l.name
+        Sort Method: external merge  Disk: 31112kB
+        ->  Gather  (cost=1002.67..102644.78 rows=766 width=272) (actual time=19.018..1013.446 rows=142763.00 loops=1)
+              Output: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date, a.accid, s.strain, s.strain, (NULL::text), l.name
+              Workers Planned: 2
+              Workers Launched: 2
+              ->  Parallel Append  (cost=2.67..101568.18 rows=319 width=272) (actual time=24.204..711.905 rows=47587.67 loops=3)
+                    Worker 0:  actual time=36.529..608.491 rows=43168.00 loops=1
+                      JIT:
+                        Functions: 97
+                        Options: Inlining false, Optimization false, Expressions true, Deforming true
+                        Timing: Generation 2.468 ms (Deform 1.247 ms), Inlining 0.000 ms, Optimization 0.839 ms, Emission 15.902 ms, Total 19.209 ms
+                    Worker 1:  actual time=17.739..863.935 rows=54262.00 loops=1
+                      JIT:
+                        Functions: 97
+                        Options: Inlining false, Optimization false, Expressions true, Deforming true
+                        Timing: Generation 2.491 ms (Deform 1.242 ms), Inlining 0.000 ms, Optimization 0.839 ms, Emission 16.661 ms, Total 19.992 ms
+                    ->  Nested Loop  (cost=3461.42..67419.74 rows=40 width=181) (actual time=36.529..67.845 rows=2197.00 loops=1)
+                          Output: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date, a.accid, s.strain, s.strain, NULL::text, l.name
+                          Worker 0:  actual time=36.529..67.845 rows=2197.00 loops=1
+                          ->  Nested Loop  (cost=3461.42..67414.01 rows=40 width=96) (actual time=36.507..67.326 rows=2197.00 loops=1)
+                                Output: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date, s.strain
+                                Inner Unique: true
+                                Worker 0:  actual time=36.507..67.326 rows=2197.00 loops=1
+                                ->  Nested Loop  (cost=3461.00..67392.94 rows=40 width=68) (actual time=36.488..62.863 rows=2197.00 loops=1)
+                                      Output: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date, g._strain_key
+                                      Worker 0:  actual time=36.488..62.863 rows=2197.00 loops=1
+                                      ->  Parallel Hash Anti Join  (cost=3460.43..5436.61 rows=9367 width=8) (actual time=36.463..50.949 rows=2197.00 loops=1)
+                                            Output: g._genotype_key, g._strain_key
+                                            Hash Cond: (g._genotype_key = ap._genotype_key)
+                                            Worker 0:  actual time=36.463..50.949 rows=2197.00 loops=1
+                                            ->  Parallel Seq Scan on mgd.gxd_genotype g  (cost=0.00..1656.03 rows=63203 width=8) (actual time=0.001..4.612 rows=107445.00 loops=1)
+                                                  Output: g._genotype_key, g._strain_key, g.isconditional, g.note, g._existsas_key, g._createdby_key, g._modifiedby_key, g.creation_date, g.modification_date
+                                                  Worker 0:  actual time=0.001..4.612 rows=107445.00 loops=1
+                                            ->  Parallel Hash  (cost=2426.86..2426.86 rows=82686 width=4) (actual time=35.551..35.552 rows=140566.00 loops=1)
+                                                  Output: ap._genotype_key
+                                                  Buckets: 262144  Batches: 1  Memory Usage: 7552kB
+                                                  Worker 0:  actual time=35.551..35.552 rows=140566.00 loops=1
+                                                  ->  Parallel Seq Scan on mgd.gxd_allelepair ap  (cost=0.00..2426.86 rows=82686 width=4) (actual time=16.701..24.683 rows=140566.00 loops=1)
+                                                        Output: ap._genotype_key
+                                                        Worker 0:  actual time=16.701..24.683 rows=140566.00 loops=1
+                                      ->  Index Scan using acc_accession_idx_clustered on mgd.acc_accession a  (cost=0.56..6.60 rows=1 width=64) (actual time=0.004..0.005 rows=1.00 loops=2197)
+                                            Output: a._accession_key, a.accid, a.prefixpart, a.numericpart, a._logicaldb_key, a._object_key, a._mgitype_key, a.private, a.preferred, a._createdby_key, a._modifiedby_key, a.creation_date, a.modification_date
+                                            Index Cond: ((a._object_key = g._genotype_key) AND (a._mgitype_key = 12))
+                                            Filter: ((a._logicaldb_key = 1) AND (a.preferred = 1) AND (a.prefixpart = 'MGI:'::text))
+                                            Rows Removed by Filter: 1
+                                            Index Searches: 2197
+                                            Worker 0:  actual time=0.004..0.005 rows=1.00 loops=2197
+                                ->  Index Scan using prb_strain_pkey on mgd.prb_strain s  (cost=0.42..0.53 rows=1 width=36) (actual time=0.002..0.002 rows=1.00 loops=2197)
+                                      Output: s._strain_key, s._species_key, s._straintype_key, s.strain, s.standard, s.private, s.geneticbackground, s._createdby_key, s._modifiedby_key, s.creation_date, s.modification_date
+                                      Index Cond: (s._strain_key = g._strain_key)
+                                      Index Searches: 2197
+                                      Worker 0:  actual time=0.002..0.002 rows=1.00 loops=2197
+                          ->  Materialize  (cost=0.00..5.23 rows=1 width=14) (actual time=0.000..0.000 rows=1.00 loops=2197)
+                                Output: l.name, l._logicaldb_key
+                                Worker 0:  actual time=0.000..0.000 rows=1.00 loops=2197
+                                ->  Seq Scan on mgd.acc_logicaldb l  (cost=0.00..5.22 rows=1 width=14) (actual time=0.018..0.022 rows=1.00 loops=1)
+                                      Output: l.name, l._logicaldb_key
+                                      Filter: (l._logicaldb_key = 1)
+                                      Rows Removed by Filter: 177
+                                      Worker 0:  actual time=0.018..0.022 rows=1.00 loops=1
+                    ->  Nested Loop  (cost=2.67..17796.35 rows=351 width=181) (actual time=64.986..614.834 rows=38907.33 loops=3)
+                          Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date, a_1.accid, s_1.strain, ((((s_1.strain || ' '::text) || a1.symbol) || ','::text) || a2.symbol), ((a1.symbol || ','::text) || a2.symbol), l_1.name
+                          Inner Unique: true
+                          Worker 0:  actual time=89.315..465.715 rows=31912.00 loops=1
+                          Worker 1:  actual time=17.739..860.768 rows=54262.00 loops=1
+                          ->  Merge Join  (cost=2.25..17606.21 rows=351 width=116) (actual time=64.970..574.675 rows=38907.33 loops=3)
+                                Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date, g_1._strain_key, a1.symbol, a2.symbol, l_1.name
+                                Merge Cond: (g_1._genotype_key = a_1._object_key)
+                                Worker 0:  actual time=89.302..432.719 rows=31912.00 loops=1
+                                Worker 1:  actual time=17.720..805.519 rows=54262.00 loops=1
+                                ->  Parallel Index Scan using gxd_genotype_pkey on mgd.gxd_genotype g_1  (cost=0.42..3534.68 rows=63203 width=8) (actual time=0.016..5.099 rows=35815.00 loops=3)
+                                      Output: g_1._genotype_key, g_1._strain_key, g_1.isconditional, g_1.note, g_1._existsas_key, g_1._createdby_key, g_1._modifiedby_key, g_1.creation_date, g_1.modification_date
+                                      Index Searches: 1
+                                      Worker 0:  actual time=0.010..4.021 rows=28548.00 loops=1
+                                      Worker 1:  actual time=0.029..7.234 rows=51081.00 loops=1
+                                ->  Materialize  (cost=1.83..138186.36 rows=596 width=116) (actual time=0.179..547.304 rows=116418.67 loops=3)
+                                      Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date, ap_1._genotype_key, a1.symbol, a2.symbol, l_1.name
+                                      Storage: Memory  Maximum Storage: 18kB
+                                      Worker 0:  actual time=0.151..414.353 rows=116479.00 loops=1
+                                      Worker 1:  actual time=0.201..761.249 rows=116722.00 loops=1
+                                      ->  Nested Loop  (cost=1.83..138184.87 rows=596 width=116) (actual time=0.176..510.184 rows=116418.67 loops=3)
+                                            Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date, ap_1._genotype_key, a1.symbol, a2.symbol, l_1.name
+                                            Inner Unique: true
+                                            Worker 0:  actual time=0.148..377.417 rows=116479.00 loops=1
+                                            Worker 1:  actual time=0.197..723.868 rows=116722.00 loops=1
+                                            ->  Nested Loop  (cost=1.41..137571.52 rows=596 width=101) (actual time=0.170..403.812 rows=140182.33 loops=3)
+                                                  Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date, ap_1._genotype_key, ap_1._allele_key_2, a1.symbol, l_1.name
+                                                  Inner Unique: true
+                                                  Worker 0:  actual time=0.143..272.435 rows=140261.00 loops=1
+                                                  Worker 1:  actual time=0.191..617.222 rows=140566.00 loops=1
+                                                  ->  Merge Join  (cost=0.98..136958.18 rows=596 width=86) (actual time=0.159..260.155 rows=140182.33 loops=3)
+                                                        Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date, ap_1._genotype_key, ap_1._allele_key_1, ap_1._allele_key_2, l_1.name
+                                                        Merge Cond: (a_1._object_key = ap_1._genotype_key)
+                                                        Worker 0:  actual time=0.135..130.753 rows=140261.00 loops=1
+                                                        Worker 1:  actual time=0.174..477.763 rows=140566.00 loops=1
+                                                        ->  Nested Loop  (cost=0.56..1293590.50 rows=4606 width=74) (actual time=0.132..213.149 rows=107187.00 loops=3)
+                                                              Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date, l_1.name
+                                                              Worker 0:  actual time=0.114..86.867 rows=107243.00 loops=1
+                                                              Worker 1:  actual time=0.134..430.827 rows=107445.00 loops=1
+                                                              ->  Index Scan using acc_accession_idx_clustered on mgd.acc_accession a_1  (cost=0.56..1293527.70 rows=4606 width=64) (actual time=0.091..192.394 rows=107187.00 loops=3)
+                                                                    Output: a_1._accession_key, a_1.accid, a_1.prefixpart, a_1.numericpart, a_1._logicaldb_key, a_1._object_key, a_1._mgitype_key, a_1.private, a_1.preferred, a_1._createdby_key, a_1._modifiedby_key, a_1.creation_date, a_1.modification_date
+                                                                    Index Cond: (a_1._mgitype_key = 12)
+                                                                    Filter: ((a_1._logicaldb_key = 1) AND (a_1.preferred = 1) AND (a_1.prefixpart = 'MGI:'::text))
+                                                                    Rows Removed by Filter: 107186
+                                                                    Index Searches: 3
+                                                                    Worker 0:  actual time=0.100..66.954 rows=107243.00 loops=1
+                                                                    Worker 1:  actual time=0.115..410.022 rows=107445.00 loops=1
+                                                              ->  Materialize  (cost=0.00..5.23 rows=1 width=14) (actual time=0.000..0.000 rows=1.00 loops=321561)
+                                                                    Output: l_1.name, l_1._logicaldb_key
+                                                                    Storage: Memory  Maximum Storage: 17kB
+                                                                    Worker 0:  actual time=0.000..0.000 rows=1.00 loops=107243
+                                                                    Worker 1:  actual time=0.000..0.000 rows=1.00 loops=107445
+                                                                    ->  Seq Scan on mgd.acc_logicaldb l_1  (cost=0.00..5.22 rows=1 width=14) (actual time=0.037..0.041 rows=1.00 loops=3)
+                                                                          Output: l_1.name, l_1._logicaldb_key
+                                                                          Filter: (l_1._logicaldb_key = 1)
+                                                                          Rows Removed by Filter: 177
+                                                                          Worker 0:  actual time=0.009..0.013 rows=1.00 loops=1
+                                                                          Worker 1:  actual time=0.015..0.019 rows=1.00 loops=1
+                                                        ->  Index Scan using gxd_allelepair_idx_genotype_key on mgd.gxd_allelepair ap_1  (cost=0.42..7127.75 rows=140566 width=12) (actual time=0.008..24.789 rows=140182.33 loops=3)
+                                                              Output: ap_1._allelepair_key, ap_1._genotype_key, ap_1._allele_key_1, ap_1._allele_key_2, ap_1._marker_key, ap_1._mutantcellline_key_1, ap_1._mutantcellline_key_2, ap_1._pairstate_key, ap_1._compound_key, ap_1.sequencenum, ap_1._createdby_key, ap_1._modifiedby_key, ap_1.creation_date, ap_1.modification_date
+                                                              Index Searches: 3
+                                                              Worker 0:  actual time=0.008..23.212 rows=140261.00 loops=1
+                                                              Worker 1:  actual time=0.011..24.405 rows=140566.00 loops=1
+                                                  ->  Index Scan using all_allele_pkey on mgd.all_allele a1  (cost=0.42..1.03 rows=1 width=23) (actual time=0.001..0.001 rows=1.00 loops=420547)
+                                                        Output: a1._allele_key, a1._marker_key, a1._strain_key, a1._mode_key, a1._allele_type_key, a1._allele_status_key, a1._transmission_key, a1._collection_key, a1.symbol, a1.name, a1.iswildtype, a1.isextinct, a1.ismixed, a1._refs_key, a1._markerallele_status_key, a1._createdby_key, a1._modifiedby_key, a1._approvedby_key, a1.approval_date, a1.creation_date, a1.modification_date
+                                                        Index Cond: (a1._allele_key = ap_1._allele_key_1)
+                                                        Index Searches: 420547
+                                                        Worker 0:  actual time=0.001..0.001 rows=1.00 loops=140261
+                                                        Worker 1:  actual time=0.001..0.001 rows=1.00 loops=140566
+                                            ->  Index Scan using all_allele_pkey on mgd.all_allele a2  (cost=0.42..1.03 rows=1 width=23) (actual time=0.001..0.001 rows=0.83 loops=420547)
+                                                  Output: a2._allele_key, a2._marker_key, a2._strain_key, a2._mode_key, a2._allele_type_key, a2._allele_status_key, a2._transmission_key, a2._collection_key, a2.symbol, a2.name, a2.iswildtype, a2.isextinct, a2.ismixed, a2._refs_key, a2._markerallele_status_key, a2._createdby_key, a2._modifiedby_key, a2._approvedby_key, a2.approval_date, a2.creation_date, a2.modification_date
+                                                  Index Cond: (a2._allele_key = ap_1._allele_key_2)
+                                                  Index Searches: 349256
+                                                  Worker 0:  actual time=0.001..0.001 rows=0.83 loops=140261
+                                                  Worker 1:  actual time=0.001..0.001 rows=0.83 loops=140566
+                          ->  Index Scan using prb_strain_pkey on mgd.prb_strain s_1  (cost=0.42..0.53 rows=1 width=36) (actual time=0.001..0.001 rows=1.00 loops=116722)
+                                Output: s_1._strain_key, s_1._species_key, s_1._straintype_key, s_1.strain, s_1.standard, s_1.private, s_1.geneticbackground, s_1._createdby_key, s_1._modifiedby_key, s_1.creation_date, s_1.modification_date
+                                Index Cond: (s_1._strain_key = g_1._strain_key)
+                                Index Searches: 116722
+                                Worker 0:  actual time=0.001..0.001 rows=1.00 loops=31912
+                                Worker 1:  actual time=0.001..0.001 rows=1.00 loops=54262
+                    ->  Nested Loop  (cost=2.25..16350.50 rows=59 width=168) (actual time=10.816..107.304 rows=11922.00 loops=2)
+                          Output: a_2._accession_key, a_2.accid, a_2.prefixpart, a_2.numericpart, a_2._logicaldb_key, a_2._object_key, a_2._mgitype_key, a_2.private, a_2.preferred, a_2._createdby_key, a_2._modifiedby_key, a_2.creation_date, a_2.modification_date, a_2.accid, s_2.strain, ((s_2.strain || ' '::text) || a1_1.symbol), a1_1.symbol, l_2.name
+                          Inner Unique: true
+                          Worker 0:  actual time=3.292..72.297 rows=9059.00 loops=1
+                          ->  Merge Join  (cost=1.83..16319.13 rows=59 width=97) (actual time=10.802..93.906 rows=11922.00 loops=2)
+                                Output: a_2._accession_key, a_2.accid, a_2.prefixpart, a_2.numericpart, a_2._logicaldb_key, a_2._object_key, a_2._mgitype_key, a_2.private, a_2.preferred, a_2._createdby_key, a_2._modifiedby_key, a_2.creation_date, a_2.modification_date, g_2._strain_key, a1_1.symbol, l_2.name
+                                Inner Unique: true
+                                Merge Cond: (a_2._object_key = g_2._genotype_key)
+                                Worker 0:  actual time=3.282..62.287 rows=9059.00 loops=1
+                                ->  Nested Loop  (cost=1.41..118708.72 rows=59 width=97) (actual time=9.162..78.803 rows=11922.00 loops=2)
+                                      Output: a_2._accession_key, a_2.accid, a_2.prefixpart, a_2.numericpart, a_2._logicaldb_key, a_2._object_key, a_2._mgitype_key, a_2.private, a_2.preferred, a_2._createdby_key, a_2._modifiedby_key, a_2.creation_date, a_2.modification_date, ap_2._genotype_key, a1_1.symbol, l_2.name
+                                      Worker 0:  actual time=0.093..48.978 rows=9059.00 loops=1
+                                      ->  Nested Loop  (cost=1.41..118702.76 rows=59 width=87) (actual time=9.092..76.226 rows=11922.00 loops=2)
+                                            Output: a_2._accession_key, a_2.accid, a_2.prefixpart, a_2.numericpart, a_2._logicaldb_key, a_2._object_key, a_2._mgitype_key, a_2.private, a_2.preferred, a_2._createdby_key, a_2._modifiedby_key, a_2.creation_date, a_2.modification_date, ap_2._genotype_key, a1_1.symbol
+                                            Inner Unique: true
+                                            Worker 0:  actual time=0.078..47.096 rows=9059.00 loops=1
+                                            ->  Nested Loop  (cost=0.98..118510.99 rows=59 width=72) (actual time=9.076..58.866 rows=11922.00 loops=2)
+                                                  Output: a_2._accession_key, a_2.accid, a_2.prefixpart, a_2.numericpart, a_2._logicaldb_key, a_2._object_key, a_2._mgitype_key, a_2.private, a_2.preferred, a_2._createdby_key, a_2._modifiedby_key, a_2.creation_date, a_2.modification_date, ap_2._genotype_key, ap_2._allele_key_1
+                                                  Worker 0:  actual time=0.065..34.101 rows=9059.00 loops=1
+                                                  ->  Parallel Index Scan using gxd_allelepair_idx_genotype_key on mgd.gxd_allelepair ap_2  (cost=0.42..6548.95 rows=13991 width=8) (actual time=9.047..21.067 rows=11922.00 loops=2)
+                                                        Output: ap_2._allelepair_key, ap_2._genotype_key, ap_2._allele_key_1, ap_2._allele_key_2, ap_2._marker_key, ap_2._mutantcellline_key_1, ap_2._mutantcellline_key_2, ap_2._pairstate_key, ap_2._compound_key, ap_2.sequencenum, ap_2._createdby_key, ap_2._modifiedby_key, ap_2.creation_date, ap_2.modification_date
+                                                        Filter: (ap_2._allele_key_2 IS NULL)
+                                                        Rows Removed by Filter: 58361
+                                                        Index Searches: 1
+                                                        Worker 0:  actual time=0.044..8.272 rows=9059.00 loops=1
+                                                  ->  Index Scan using acc_accession_idx_clustered on mgd.acc_accession a_2  (cost=0.56..7.99 rows=1 width=64) (actual time=0.003..0.003 rows=1.00 loops=23844)
+                                                        Output: a_2._accession_key, a_2.accid, a_2.prefixpart, a_2.numericpart, a_2._logicaldb_key, a_2._object_key, a_2._mgitype_key, a_2.private, a_2.preferred, a_2._createdby_key, a_2._modifiedby_key, a_2.creation_date, a_2.modification_date
+                                                        Index Cond: ((a_2._object_key = ap_2._genotype_key) AND (a_2._mgitype_key = 12))
+                                                        Filter: ((a_2._logicaldb_key = 1) AND (a_2.preferred = 1) AND (a_2.prefixpart = 'MGI:'::text))
+                                                        Rows Removed by Filter: 1
+                                                        Index Searches: 23844
+                                                        Worker 0:  actual time=0.002..0.003 rows=1.00 loops=9059
+                                            ->  Index Scan using all_allele_pkey on mgd.all_allele a1_1  (cost=0.42..3.25 rows=1 width=23) (actual time=0.001..0.001 rows=1.00 loops=23844)
+                                                  Output: a1_1._allele_key, a1_1._marker_key, a1_1._strain_key, a1_1._mode_key, a1_1._allele_type_key, a1_1._allele_status_key, a1_1._transmission_key, a1_1._collection_key, a1_1.symbol, a1_1.name, a1_1.iswildtype, a1_1.isextinct, a1_1.ismixed, a1_1._refs_key, a1_1._markerallele_status_key, a1_1._createdby_key, a1_1._modifiedby_key, a1_1._approvedby_key, a1_1.approval_date, a1_1.creation_date, a1_1.modification_date
+                                                  Index Cond: (a1_1._allele_key = ap_2._allele_key_1)
+                                                  Index Searches: 23844
+                                                  Worker 0:  actual time=0.001..0.001 rows=1.00 loops=9059
+                                      ->  Materialize  (cost=0.00..5.23 rows=1 width=14) (actual time=0.000..0.000 rows=1.00 loops=23844)
+                                            Output: l_2.name, l_2._logicaldb_key
+                                            Storage: Memory  Maximum Storage: 17kB
+                                            Worker 0:  actual time=0.000..0.000 rows=1.00 loops=9059
+                                            ->  Seq Scan on mgd.acc_logicaldb l_2  (cost=0.00..5.22 rows=1 width=14) (actual time=0.063..0.068 rows=1.00 loops=2)
+                                                  Output: l_2.name, l_2._logicaldb_key
+                                                  Filter: (l_2._logicaldb_key = 1)
+                                                  Rows Removed by Filter: 177
+                                                  Worker 0:  actual time=0.011..0.016 rows=1.00 loops=1
+                                ->  Index Scan using gxd_genotype_pkey on mgd.gxd_genotype g_2  (cost=0.42..3977.10 rows=107445 width=8) (actual time=0.010..9.539 rows=107421.00 loops=2)
+                                      Output: g_2._genotype_key, g_2._strain_key, g_2.isconditional, g_2.note, g_2._existsas_key, g_2._createdby_key, g_2._modifiedby_key, g_2.creation_date, g_2.modification_date
+                                      Index Searches: 2
+                                      Worker 0:  actual time=0.011..8.383 rows=107414.00 loops=1
+                          ->  Index Scan using prb_strain_pkey on mgd.prb_strain s_2  (cost=0.42..0.53 rows=1 width=36) (actual time=0.001..0.001 rows=1.00 loops=23844)
+                                Output: s_2._strain_key, s_2._species_key, s_2._straintype_key, s_2.strain, s_2.standard, s_2.private, s_2.geneticbackground, s_2._createdby_key, s_2._modifiedby_key, s_2.creation_date, s_2.modification_date
+                                Index Cond: (s_2._strain_key = g_2._strain_key)
+                                Index Searches: 23844
+                                Worker 0:  actual time=0.001..0.001 rows=1.00 loops=9059
+Planning Time: 4.991 ms
+JIT:
+  Functions: 292
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 7.681 ms (Deform 3.713 ms), Inlining 0.000 ms, Optimization 2.608 ms, Emission 49.600 ms, Total 59.890 ms
+Execution Time: 1128.153 ms

@@ -320,7 +320,8 @@ public final class ExplainTextPlanConverter {
 				trailer = TrailerSection.PLANNING;
 				continue;
 			}
-			if (JIT_SECTION.matcher(raw).matches()) {
+			// Plan-level JIT trailer is unindented; a "JIT:" under a Worker is per-worker detail.
+			if (JIT_SECTION.matcher(raw).matches() && !Character.isWhitespace(raw.charAt(0))) {
 				jit = new JsonObject();
 				trailer = TrailerSection.JIT;
 				continue;
