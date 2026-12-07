@@ -73,17 +73,15 @@ class NestedLoopOuterInnerTest {
 		assertTrue(text.contains("<b>Hash Join</b> (#8, the outer loop)"), text);
 		assertTrue(text.contains("(#12, the inner loop)"), text);
 		assertTrue(text.contains("<b>") && text.contains("Index Scan"), text);
-		// #7 emits exact 2.2k rows / 146kB (loops ≤ 1 — no tilde).
-		assertTrue(text.contains("All matching 2.2k rows (weighing 146kB) are returned."), text);
-		assertTrue(!text.contains("~2.2k") && !text.contains("~146kB"), text);
+		assertTrue(!text.contains("All matching") && !text.contains("weighing"), text);
 		assertTrue(!text.contains("record") && !text.contains("outer set") && !text.contains("inner set"), text);
 
-		// #20 multiplies average×loops → approximate; tilde on both values.
+		// #20 has approximate totals; the description still carries no volume text.
 		JsonObject other = Database.row(
 				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = 400000 and operator_display_number = 20");
 		String otherText = graph.getOperatorDescription(other.getInteger("id"));
-		assertTrue(otherText.contains("All matching ~349k rows (weighing ~39MB) are returned."), otherText);
+		assertTrue(!otherText.contains("All matching") && !otherText.contains("weighing"), otherText);
 	}
 
 	private static void assertJoinChildrenOrderedByYCart() {

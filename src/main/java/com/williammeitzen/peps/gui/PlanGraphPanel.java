@@ -11207,7 +11207,7 @@ order by id_explain_plan_property;
 	 *     {@code reads and emits [all data|data where …]}. Index Scan / Index Only
 	 *     keep a named Output emit list. No row, column, or mass tail.</li>
 	 * <li><b>Combiners</b> (joins, Gather, Append, Sort, Hash, Memoize, …): mechanism
-	 *     only. Nested Loop may add {@link #matchingRowsSentence}.</li>
+	 *     only.</li>
 	 * <li><b>Projectors / writers</b> (Aggregate, WindowAgg, Result, ModifyTable):
 	 *     mechanism; named Output only when projection is the point.</li>
 	 * </ol>
@@ -11521,8 +11521,7 @@ order by id_explain_plan_property;
 			inner = "the inner loop";
 		}
 		return "This " + titleBold + " joins two inputs by looping through every row from "
-				+ outer + " and looking for a match in " + inner + ". "
-				+ matchingRowsSentence(row);
+				+ outer + " and looking for a match in " + inner + ".";
 	}
 
 	private String describeHashJoin(int id, String titleBold, JsonObject row) {
@@ -11704,7 +11703,6 @@ order by id_explain_plan_property;
 	 */
 	private void appendIndexOnlyTableCheck(StringBuilder sb, JsonObject row, String output) {
 		Double fetches = toDouble(row.get("heap_fetches"));
-		Double totalRows = toDouble(row.get("total_actual_rows"));
 		boolean known = fetches != null && Double.isFinite(fetches.doubleValue());
 		sb.append(", and returns values from the index");
 		if (known && fetches.doubleValue() == 0d) {
@@ -11714,11 +11712,7 @@ order by id_explain_plan_property;
 			sb.append(" (").append(output).append(")");
 		}
 		if (known && fetches.doubleValue() > 0d) {
-			sb.append("; it read the table for ").append(Utils.units(fetches.doubleValue()));
-			if (totalRows != null && Double.isFinite(totalRows.doubleValue())) {
-				sb.append(" (out of ").append(Utils.units(totalRows.doubleValue())).append(")");
-			}
-			sb.append(" to confirm they are visible to this query");
+			sb.append("; it read the table to confirm that some of the matching entries are visible to this query");
 		}
 	}
 
@@ -12387,26 +12381,6 @@ order by id_explain_plan_property;
 		}
 		sb.append(".");
 		return sb.toString();
-	}
-
-	private String matchingRowsSentence(JsonObject row) {
-		String matching = "All matching rows are returned.";
-		Double totalRows = toDouble(row.get("total_actual_rows"));
-		Double massBytes = toDouble(row.get("actual_data_size_bytes"));
-		boolean rowsExact = row.get("total_actual_rows_is_exact") == null
-				|| metric(row, "total_actual_rows_is_exact") != 0;
-		boolean massExact = row.get("total_actual_mass_is_exact") == null
-				|| metric(row, "total_actual_mass_is_exact") != 0;
-		if (totalRows != null && Double.isFinite(totalRows.doubleValue())) {
-			String rowsText = (rowsExact ? "" : "~") + Utils.units(totalRows.doubleValue());
-			if (massBytes != null && Double.isFinite(massBytes.doubleValue()) && massBytes.doubleValue() > 0) {
-				String massText = (massExact ? "" : "~") + Utils.bytes(massBytes.doubleValue());
-				matching = "All matching " + rowsText + " (weighing " + massText + ") are returned.";
-			} else {
-				matching = "All matching " + rowsText + " are returned.";
-			}
-		}
-		return matching;
 	}
 
 	/**

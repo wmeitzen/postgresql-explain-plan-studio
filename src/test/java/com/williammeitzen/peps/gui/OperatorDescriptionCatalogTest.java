@@ -54,7 +54,7 @@ class OperatorDescriptionCatalogTest {
 	@Test
 	void gxdBindsJoinsScansHashSortGather() throws Exception {
 		int planId = ingest("gxd_genotype_summary_view_json_plan.txt");
-		assertDescContains(planId, "Nested Loop", "outer loop", "inner loop", "All matching");
+		assertDescContains(planId, "Nested Loop", "outer loop", "inner loop");
 		assertDescContains(planId, "Hash Join", "in-memory lookup structure", "outer input", "inner input");
 		assertDescContains(planId, "Merge Join", "merges", "and", "that matches", "outer input");
 		assertDescContains(planId, "Seq Scan", "reads and emits all data", "in");
@@ -209,8 +209,9 @@ class OperatorDescriptionCatalogTest {
 		assertDescContains(zeroId, "Index Only Scan", "without reading the table");
 
 		int someId = ingestIndexOnly(3, 1000);
-		assertDescContains(someId, "Index Only Scan", "it read the table for 3 rows", "(out of 1.0k rows)",
-				"to confirm they are visible to this query");
+		assertDescContains(someId, "Index Only Scan", "it read the table to confirm that some of the matching entries",
+				"are visible to this query");
+		assertFalse(graph.getOperatorDescription(indexOnlyAnnotation(someId)).contains("(out of"));
 		assertFalse(graph.getOperatorDescription(indexOnlyAnnotation(someId)).contains("without reading the table"));
 	}
 
