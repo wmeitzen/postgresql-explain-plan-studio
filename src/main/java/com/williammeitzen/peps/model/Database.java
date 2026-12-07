@@ -765,6 +765,7 @@ public final class Database {
     		+ ", cte_name varchar(256)\n"
     		+ ", execution_time varchar(256)\n"
     		+ ", filter varchar(256)\n"
+    		+ ", recheck_cond varchar(256)\n"
     		+ ", function_call varchar(256)\n"
     		+ ", cache_evictions varchar(256)\n"
     		+ ", cache_hits varchar(256)\n"
@@ -2471,6 +2472,7 @@ south_1_fontmetrics_width = null;
 		ensureTableColumn("explain_plan_operator_annotations", "exclusive_local_written_blocks", "float");
 		ensureTableColumn("explain_plan_operator_annotations", "heap_fetches", "varchar(256)");
 		ensureTableColumn("explain_plan_operator_annotations", "storage", "varchar(256)");
+		ensureTableColumn("explain_plan_operator_annotations", "recheck_cond", "varchar(256)");
 		ensureTableColumn("explain_plan_operator_annotations", "warning_tags", "varchar(256)");
 		ensureTableColumn("explain_plan_operator_annotations", "warning_tags_fontmetrics_width", "int");
 		ensureTableColumn("explain_plan_operator_annotations", "warning_tags_fontmetrics_height", "int");

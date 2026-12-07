@@ -206,6 +206,38 @@ class ExplainTextPlanConverterTest {
 	}
 
 	@Test
+	void parsesHeapBlocksExactAndLossy() throws Exception {
+		String text = ""
+				+ "Bitmap Heap Scan on stock  (cost=1.00..2.00 rows=1 width=4)"
+				+ " (actual time=0.001..0.002 rows=1 loops=1)\n"
+				+ "  Recheck Cond: (s_i_id = 1)\n"
+				+ "  Heap Blocks: exact=20484 lossy=84350\n"
+				+ "  ->  Bitmap Index Scan on stock_pkey  (cost=0.00..1.00 rows=1 width=0)"
+				+ " (actual time=0.001..0.001 rows=1 loops=1)\n"
+				+ "        Index Cond: (s_i_id = 1)\n";
+		JsonObject plan = planFromText(text);
+		assertEquals("Bitmap Heap Scan", plan.get("Node Type"));
+		assertEquals(20484L, ((Number) plan.get("Exact Heap Blocks")).longValue());
+		assertEquals(84350L, ((Number) plan.get("Lossy Heap Blocks")).longValue());
+	}
+
+	@Test
+	void parsesHeapBlocksExactOnlyAndHeapFetches() throws Exception {
+		JsonObject heap = planFromText(""
+				+ "Bitmap Heap Scan on stock  (cost=0.00..1.00 rows=1 width=4)"
+				+ " (actual time=0.001..0.001 rows=1 loops=1)\n"
+				+ "  Heap Blocks: exact=1\n");
+		assertEquals(1L, ((Number) heap.get("Exact Heap Blocks")).longValue());
+		assertTrue(heap.get("Lossy Heap Blocks") == null);
+
+		JsonObject ios = planFromText(""
+				+ "Index Only Scan using stock_pkey on stock  (cost=0.00..1.00 rows=1 width=4)"
+				+ " (actual time=0.001..0.002 rows=1 loops=1)\n"
+				+ "  Heap Fetches: 7\n");
+		assertEquals(7L, ((Number) ios.get("Heap Fetches")).longValue());
+	}
+
+	@Test
 	void bitmapIndexScanWithoutIndexNameDoesNotKeepDanglingOn() throws Exception {
 		String text = ""
 				+ "Bitmap Heap Scan on orderitemattribute a"

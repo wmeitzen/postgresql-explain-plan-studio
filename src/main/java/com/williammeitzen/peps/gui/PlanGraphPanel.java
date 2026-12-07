@@ -181,7 +181,8 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private int ESTIMATED_ROWS_ARROW_FONT_SIZE = 12;
 	private Color ESTIMATED_ROWS_ARROW_FONT_COLOR = new Color(0xDC, 0x26, 0x26);
 	
-	private Color PLAN_WIDTH_0_ARROW_FONT_COLOR = new Color(0x33, 0x41, 0x55);
+	/** Same red as row-count labels; width-0 bitmap nodes still show rows, not mass. */
+	private Color PLAN_WIDTH_0_ARROW_FONT_COLOR = new Color(0xDC, 0x26, 0x26);
 	
 	/**
 	 * Shared hotspot fill for diagram 1st-place / Calculated Properties hotspots
@@ -1343,6 +1344,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 					mapAnnotations.put("estimated_lookups", operator_value_where_operator_name_is(jsnPropertyRows, "Estimated Lookups"));
 					mapAnnotations.put("execution_time", operator_value_where_operator_name_is(jsnPropertyRows, "Execution Time"));
 					mapAnnotations.put("filter", operator_value_where_operator_name_is(jsnPropertyRows, "Filter"));
+					mapAnnotations.put("recheck_cond", operator_value_where_operator_name_is(jsnPropertyRows, "Recheck Cond"));
 					mapAnnotations.put("function_call", operator_value_where_operator_name_is(jsnPropertyRows, "Function Call"));
 					mapAnnotations.put("hash_batches", operator_value_where_operator_name_is(jsnPropertyRows, "Hash Batches"));
 					mapAnnotations.put("hash_buckets", operator_value_where_operator_name_is(jsnPropertyRows, "Hash Buckets"));
@@ -5364,11 +5366,18 @@ from explain_plan_operator_annotations
 						strSouth2Text = strIndexName;
 				} else if (strNodeType.equals("BitmapAnd") == true) {
 				} else if (strNodeType.equals("BitmapOr") == true) {
-				} else if (strNodeType.equals("Bitmap Heap Scan") == true) {
+				} else if (strNodeType.equals("Bitmap Heap Scan")
+						|| strNodeType.equalsIgnoreCase("Parallel Bitmap Heap Scan")) {
+					// Text EXPLAIN keeps "Parallel Bitmap Heap Scan" as Node Type.
 					strSouth2Text = strRelationName;
 					strSouth3Text = strAlias;
-					strSouth4Text = rowsRemovedByFilterOrIndexRecheck(dblRowsRemovedByFilter, bolRowsRemovedByFilterIsExact, dblRowsRemovedByIndexRecheck, bolRowsRemovedByIndexRecheckIsExact);
-				} else if (strNodeType.equals("Bitmap Index Scan") == true) {
+					strSouth4Text = jsnObject.getString("recheck_cond");
+					strSouth4Text = removeDatatypes(strSouth4Text);
+					strSouth4Text = removeParenthesis(strSouth4Text);
+					strSouth4Text = prefaceAndTruncate("Recheck Cond: ", strSouth4Text, 40);
+					strSouth5Text = rowsRemovedByFilterOrIndexRecheck(dblRowsRemovedByFilter, bolRowsRemovedByFilterIsExact, dblRowsRemovedByIndexRecheck, bolRowsRemovedByIndexRecheckIsExact);
+				} else if (strNodeType.equals("Bitmap Index Scan")
+						|| strNodeType.equalsIgnoreCase("Parallel Bitmap Index Scan")) {
 					strSouth2Text = strIndexName;
 					strSouth3Text = jsnObject.getString("index_cond");
 					strSouth3Text = removeDatatypes(strSouth3Text);
@@ -5666,6 +5675,10 @@ from explain_plan_operator_annotations
 				strSouth5Text = blankIfNullish(strSouth5Text).replace("'", "''");
 		
 				// shift south text up where necessary
+				if (strSouth4Text == "" && strSouth5Text != "") {
+					strSouth4Text = strSouth5Text;
+					strSouth5Text = "";
+				}
 				if (strSouth3Text == "" && strSouth4Text != "") {
 					strSouth3Text = strSouth4Text;
 					strSouth4Text = "";
@@ -5674,7 +5687,11 @@ from explain_plan_operator_annotations
 					strSouth2Text = strSouth3Text;
 					strSouth3Text = "";
 				}
-				// repeated, b/c 3 may be blank again
+				// repeated, b/c middle slots may be blank again after a shift
+				if (strSouth4Text == "" && strSouth5Text != "") {
+					strSouth4Text = strSouth5Text;
+					strSouth5Text = "";
+				}
 				if (strSouth3Text == "" && strSouth4Text != "") {
 					strSouth3Text = strSouth4Text;
 					strSouth4Text = "";
@@ -6857,7 +6874,48 @@ from explain_plan_operator_annotations order by id_explain_plan_property, worker
 				+ " when '" + strLineThicknessBy + "' = 'ESTIMATED_DATA_MASS' then estimated_data_size_line_thickness\n"  
 				+ " when '" + strLineThicknessBy + "' = 'ESTIMATED_ROWS' then estimated_rows_line_thickness\n"
 				+ "end\n"
-				+ "where id_explain_plan = " + intIDExplainPlan + ";\n"
+				+ "where id_explain_plan = " + intIDExplainPlan + ";\n";
+		// Bitmap Index Scan / BitmapAnd / BitmapOr emit TID bitmaps only: Plan Width is
+		// always 0 (no columns), so mass is meaningless. Prefer row counts under Mass.
+		// BitmapAnd/Or also always report Actual Rows as 0 (Postgres limitation), so use
+		// estimated rows when Actual Mass is selected.
+		if ("ACTUAL_DATA_MASS".equals(strLineThicknessBy) || "ESTIMATED_DATA_MASS".equals(strLineThicknessBy)) {
+			strSQL += "update explain_plan_operator_annotations set\n"
+					+ "arrow_text = case\n"
+					+ " when lower(coalesce(node_type,'')) in ('bitmapand','bitmapor')"
+					+ " then estimated_rows_label_string\n"
+					+ " when '" + strLineThicknessBy + "' = 'ACTUAL_DATA_MASS'"
+					+ " then actual_rows_label_string\n"
+					+ " else estimated_rows_label_string\n"
+					+ "end\n"
+					+ ", arrow_text_fontmetrics_width = case\n"
+					+ " when lower(coalesce(node_type,'')) in ('bitmapand','bitmapor')"
+					+ " then estimated_rows_label_fontmetrics_width\n"
+					+ " when '" + strLineThicknessBy + "' = 'ACTUAL_DATA_MASS'"
+					+ " then actual_rows_label_fontmetrics_width\n"
+					+ " else estimated_rows_label_fontmetrics_width\n"
+					+ "end\n"
+					+ ", arrow_text_fontmetrics_height = case\n"
+					+ " when lower(coalesce(node_type,'')) in ('bitmapand','bitmapor')"
+					+ " then estimated_rows_label_fontmetrics_height\n"
+					+ " when '" + strLineThicknessBy + "' = 'ACTUAL_DATA_MASS'"
+					+ " then actual_rows_label_fontmetrics_height\n"
+					+ " else estimated_rows_label_fontmetrics_height\n"
+					+ "end\n"
+					+ ", arrow_line_thickness = case\n"
+					+ " when lower(coalesce(node_type,'')) in ('bitmapand','bitmapor')"
+					+ " then estimated_rows_line_thickness\n"
+					+ " when '" + strLineThicknessBy + "' = 'ACTUAL_DATA_MASS'"
+					+ " then actual_rows_line_thickness\n"
+					+ " else estimated_rows_line_thickness\n"
+					+ "end\n"
+					+ "where id_explain_plan = " + intIDExplainPlan + "\n"
+					+ "and (\n"
+					+ "  lower(coalesce(node_type,'')) = 'bitmap index scan'\n"
+					+ "  or lower(coalesce(node_type,'')) in ('bitmapand','bitmapor')\n"
+					+ ");\n";
+		}
+		strSQL += ""
 				// Never-executed nodes: don't show misleading "0 bytes" / "0 rows"
 				+ "update explain_plan_operator_annotations set\n"
 				+ "arrow_text = 'Never executed'\n"
@@ -8399,7 +8457,21 @@ order by id_explain_plan_property;
 		}
 
 		if (drawLabel && arrow_text != null) {
-			if (enmLineThickness == LineThicknesses.ACTUAL_DATA_MASS && total_actual_mass_is_exact == true) {
+			// Width-0 bitmap location nodes show row counts even under Mass; style as rows.
+			boolean massAsRows = plan_width_is_zero
+					&& (enmLineThickness == LineThicknesses.ACTUAL_DATA_MASS
+							|| enmLineThickness == LineThicknesses.ESTIMATED_DATA_MASS);
+			if (massAsRows && enmLineThickness == LineThicknesses.ACTUAL_DATA_MASS
+					&& total_actual_rows_is_exact == true) {
+				arrowTextFont = new Font(ACTUAL_ROWS_ARROW_FONT_NAME, ACTUAL_ROWS_ARROW_FONT_STYLE, withZoom(ACTUAL_ROWS_ARROW_FONT_SIZE));
+				arrowTextColor = ACTUAL_ROWS_ARROW_FONT_COLOR;
+			} else if (massAsRows && enmLineThickness == LineThicknesses.ACTUAL_DATA_MASS) {
+				arrowTextFont = new Font(ESTIMATED_ROWS_ARROW_FONT_NAME, ESTIMATED_ROWS_ARROW_FONT_STYLE, withZoom(ESTIMATED_ROWS_ARROW_FONT_SIZE));
+				arrowTextColor = ESTIMATED_ROWS_ARROW_FONT_COLOR;
+			} else if (massAsRows) {
+				arrowTextFont = new Font(ESTIMATED_ROWS_ARROW_FONT_NAME, ESTIMATED_ROWS_ARROW_FONT_STYLE, withZoom(ESTIMATED_ROWS_ARROW_FONT_SIZE));
+				arrowTextColor = ESTIMATED_ROWS_ARROW_FONT_COLOR;
+			} else if (enmLineThickness == LineThicknesses.ACTUAL_DATA_MASS && total_actual_mass_is_exact == true) {
 				arrowTextFont = new Font(ACTUAL_MASS_ARROW_FONT_NAME, ACTUAL_MASS_ARROW_FONT_STYLE, withZoom(ACTUAL_MASS_ARROW_FONT_SIZE));
 				arrowTextColor = ACTUAL_MASS_ARROW_FONT_COLOR;
 			} else if (enmLineThickness == LineThicknesses.ACTUAL_DATA_MASS && total_actual_mass_is_exact == false) {
@@ -11206,7 +11278,9 @@ order by id_explain_plan_property;
 	 * <li><b>Sources</b> (heap/index/values/CTE/function/foreign scans): name the
 	 *     object and any Filter / Cond. Seq Scan uses
 	 *     {@code reads and emits [all data|data where …]}. Index Scan / Index Only
-	 *     keep a named Output emit list. No row, column, or mass tail.</li>
+	 *     keep a named Output emit list. No row, column, or mass tail. Bitmap Index
+	 *     Scan notes that row count appears instead of mass when Mass is selected
+	 *     (cannot be determined / estimated).</li>
 	 * <li><b>Combiners</b> (joins, Gather, Append, Sort, Hash, Memoize, …): mechanism
 	 *     only.</li>
 	 * <li><b>Projectors / writers</b> (Aggregate, WindowAgg, Result, ModifyTable):
@@ -11220,7 +11294,7 @@ order by id_explain_plan_property;
 		JsonObject row = Database.row(
 				"select node_type, join_type, strategy, parallel_aware\n"
 						+ ", relation_name, alias, index_name, cte_name\n"
-						+ ", hash_cond, merge_cond, index_cond, filter\n"
+						+ ", hash_cond, merge_cond, index_cond, filter, recheck_cond\n"
 						+ ", one_time_filter, function_call, sampling_method\n"
 						+ ", operation, command, subplan_name\n"
 						+ ", workers_planned, workers_launched\n"
@@ -11760,11 +11834,20 @@ order by id_explain_plan_property;
 		if (!cond.isEmpty()) {
 			sb.append(" using ").append(boldHtml(cond));
 		}
-		sb.append(" to find relevant heap pages");
+		sb.append(" to mark matching row locations");
 		if (!parentHeap.isEmpty()) {
 			sb.append(" for ").append(parentHeap);
 		}
 		sb.append(".");
+		LineThicknesses thickness = getLineThicknessBy();
+		if (thickness == LineThicknesses.ACTUAL_DATA_MASS
+				|| thickness == LineThicknesses.ESTIMATED_DATA_MASS) {
+			String massVerb = thickness == LineThicknesses.ESTIMATED_DATA_MASS
+					? "estimated"
+					: "determined";
+			sb.append(" The row count appears instead of mass because mass cannot be ")
+					.append(massVerb).append(".");
+		}
 		return sb.toString();
 	}
 
@@ -12294,7 +12377,7 @@ order by id_explain_plan_property;
 		if (!children.isEmpty()) {
 			sb.append(": ").append(children);
 		}
-		sb.append(".");
+		sb.append(". It passes locations only (Plan Width is 0), so even when Line Thickness is Mass the diagram shows row counts; PostgreSQL always reports Actual Rows as 0 for this operator, so the estimate is used.");
 		return sb.toString();
 	}
 
@@ -12463,7 +12546,7 @@ order by id_explain_plan_property;
 	private String joinChildLabel(int parentPropertyId, String relationship, String rolePhrase) {
 		JsonObject child = Database.row(
 				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
-						+ ", node_type, relation_name, index_name, alias\n"
+						+ ", node_type, relation_name, index_name, alias, parallel_aware\n"
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
@@ -12509,7 +12592,7 @@ order by id_explain_plan_property;
 	private String parentLabel(int childPropertyId) {
 		JsonObject parent = Database.row(
 				"select coalesce(P.operator_display_number, P.id_explain_plan_property) as n\n"
-						+ ", P.node_type, P.relation_name, P.index_name, P.alias\n"
+						+ ", P.node_type, P.relation_name, P.index_name, P.alias, P.parallel_aware\n"
 						+ "from explain_plan_operator_annotations as C\n"
 						+ "join explain_plan_operator_annotations as P\n"
 						+ "  on P.id_explain_plan = C.id_explain_plan\n"
@@ -12527,7 +12610,7 @@ order by id_explain_plan_property;
 	private String firstChildLabel(int parentPropertyId) {
 		JsonObject child = Database.row(
 				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
-						+ ", node_type, relation_name, index_name, alias\n"
+						+ ", node_type, relation_name, index_name, alias, parallel_aware\n"
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
@@ -12546,7 +12629,7 @@ order by id_explain_plan_property;
 	private String childLabelsJoined(int parentPropertyId, int max) {
 		JsonArray kids = Database.rows(
 				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
-						+ ", node_type, relation_name, index_name, alias\n"
+						+ ", node_type, relation_name, index_name, alias, parallel_aware\n"
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
@@ -12602,7 +12685,7 @@ order by id_explain_plan_property;
 		}
 		JsonObject parent = Database.row(
 				"select coalesce(operator_display_number, id_explain_plan_property) as n\n"
-						+ ", node_type, relation_name, index_name, alias\n"
+						+ ", node_type, relation_name, index_name, alias, parallel_aware\n"
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
 						+ "and id_explain_plan_property = " + parentId + "\n"
@@ -12626,9 +12709,14 @@ order by id_explain_plan_property;
 			return "";
 		}
 		int n = metric(op, "n");
-		String type = displayNodeTypeName(blankIfNullish(op.getString("node_type")));
+		String nodeType = blankIfNullish(op.getString("node_type"));
+		String type = displayNodeTypeName(nodeType);
 		if (type.isEmpty()) {
 			return "";
+		}
+		if (!isTextNativeNodeTypeLabel(nodeType) && isTruthyFlag(op.get("parallel_aware"))
+				&& !type.regionMatches(true, 0, "Parallel ", 0, 9)) {
+			type = "Parallel " + type;
 		}
 		StringBuilder name = new StringBuilder(type);
 		String relation = relationOrAlias(op);

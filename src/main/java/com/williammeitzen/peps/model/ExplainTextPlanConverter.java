@@ -107,6 +107,15 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Storage:\\s*(Memory|Disk)(?:\\s+Maximum Storage:\\s*([\\d.]+)\\s*kB)?\\s*$",
 			Pattern.CASE_INSENSITIVE);
 	/**
+	 * Bitmap Heap Scan ANALYZE line, e.g.
+	 * {@code Heap Blocks: exact=20484 lossy=84350} or {@code Heap Blocks: exact=1}.
+	 * FORMAT JSON uses {@code Exact Heap Blocks} / {@code Lossy Heap Blocks}.
+	 */
+	private static final Pattern HEAP_BLOCKS = Pattern.compile(
+			"(?i)^\\s*Heap Blocks:(?:\\s*exact\\s*=\\s*(\\d+))?(?:\\s*lossy\\s*=\\s*(\\d+))?\\s*$");
+	private static final Pattern HEAP_FETCHES = Pattern.compile(
+			"^\\s*Heap Fetches:\\s*([\\d.]+)\\s*$", Pattern.CASE_INSENSITIVE);
+	/**
 	 * Hash node ANALYZE line, e.g.
 	 * {@code Buckets: 1024  Batches: 1  Memory Usage: 9kB}.
 	 */
@@ -1120,6 +1129,21 @@ public final class ExplainTextPlanConverter {
 			if (storage.group(2) != null) {
 				node.put("Maximum Storage", Double.valueOf(storage.group(2)));
 			}
+			return;
+		}
+		Matcher heapBlocks = HEAP_BLOCKS.matcher(body);
+		if (heapBlocks.matches()) {
+			if (heapBlocks.group(1) != null) {
+				node.put("Exact Heap Blocks", Long.valueOf(heapBlocks.group(1)));
+			}
+			if (heapBlocks.group(2) != null) {
+				node.put("Lossy Heap Blocks", Long.valueOf(heapBlocks.group(2)));
+			}
+			return;
+		}
+		Matcher heapFetches = HEAP_FETCHES.matcher(body);
+		if (heapFetches.matches()) {
+			node.put("Heap Fetches", parseRowCount(heapFetches.group(1)));
 			return;
 		}
 

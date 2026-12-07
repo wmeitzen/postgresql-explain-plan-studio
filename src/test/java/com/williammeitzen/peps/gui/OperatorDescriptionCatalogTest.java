@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 
 import javax.swing.JTabbedPane;
 
@@ -182,6 +183,7 @@ class OperatorDescriptionCatalogTest {
 				+ "\"Plans\":[]"
 				+ "},{"
 				+ "\"Node Type\":\"Bitmap Heap Scan\",\"Relation Name\":\"orders\",\"Alias\":\"o\","
+				+ "\"Recheck Cond\":\"(o.id = 1)\","
 				+ "\"Plans\":[{"
 				+ "\"Node Type\":\"Bitmap Index Scan\",\"Index Name\":\"orders_pkey\","
 				+ "\"Parent Relationship\":\"Outer\""
@@ -201,8 +203,103 @@ class OperatorDescriptionCatalogTest {
 				"aggregate function(s), such as count()");
 		assertDescContains(planId, "CTE Scan", "cte1", "materialized");
 		assertDescContains(planId, "Bitmap Heap Scan", "reads and emits rows in", "orders", "Bitmap Index Scan");
-		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey");
+		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey", "mark matching row locations",
+				"row count appears instead of mass", "mass cannot be determined");
 		assertDescContains(planId, "Index Only Scan", "finds rows in", "items_pkey");
+
+		JsonObject heapSouth = Database.row(
+				"select south_2_text, south_3_text, south_4_text\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId
+						+ " and node_type = 'Bitmap Heap Scan'");
+		assertEquals("orders", heapSouth.getString("south_2_text"));
+		assertEquals("as o", heapSouth.getString("south_3_text"));
+		assertTrue(heapSouth.getString("south_4_text").startsWith("Recheck Cond:"),
+				heapSouth.getString("south_4_text"));
+		assertTrue(heapSouth.getString("south_4_text").contains("o.id = 1"),
+				heapSouth.getString("south_4_text"));
+	}
+
+	@Test
+	void parallelBitmapHeapScanShowsRelationAliasRecheckOnDiagram() throws Exception {
+		// Text EXPLAIN stores Node Type as "Parallel Bitmap Heap Scan" (stackoverflow 8.2).
+		String json = "[{\"Plan\":{"
+				+ "\"Node Type\":\"Parallel Bitmap Heap Scan\","
+				+ "\"Parallel Aware\":true,"
+				+ "\"Relation Name\":\"report\",\"Alias\":\"r\","
+				+ "\"Recheck Cond\":\"(org_id = 479360)\","
+				+ "\"Rows Removed by Index Recheck\":21,"
+				+ "\"Plans\":[{"
+				+ "\"Node Type\":\"Bitmap Index Scan\",\"Index Name\":\"idx_kr_org_date_camp\","
+				+ "\"Index Cond\":\"(org_id = 479360)\""
+				+ "}]"
+				+ "}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'parallel-bitmap-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+
+		JsonObject heapSouth = Database.row(
+				"select node_type, south_2_text, south_3_text, south_4_text\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId
+						+ " and node_type like '%Bitmap Heap Scan%'");
+		assertEquals("report", heapSouth.getString("south_2_text"), String.valueOf(heapSouth));
+		assertEquals("as r", heapSouth.getString("south_3_text"), String.valueOf(heapSouth));
+		assertTrue(heapSouth.getString("south_4_text").startsWith("Recheck Cond:"),
+				String.valueOf(heapSouth));
+		assertTrue(heapSouth.getString("south_4_text").contains("org_id = 479360"),
+				String.valueOf(heapSouth));
+	}
+
+	@Test
+	void bitmapOperatorsPreferRowCountUnderMass() throws Exception {
+		String json = "[{\"Plan\":{"
+				+ "\"Node Type\":\"Bitmap Heap Scan\",\"Relation Name\":\"orders\","
+				+ "\"Plan Rows\":10,\"Plan Width\":40,\"Actual Rows\":10,\"Actual Loops\":1,"
+				+ "\"Plans\":[{"
+				+ "\"Node Type\":\"BitmapOr\",\"Plan Rows\":12,\"Plan Width\":0,"
+				+ "\"Actual Rows\":0,\"Actual Loops\":1,\"Plans\":[{"
+				+ "\"Node Type\":\"Bitmap Index Scan\",\"Index Name\":\"orders_a\","
+				+ "\"Index Cond\":\"(a = 1)\",\"Plan Rows\":5,\"Plan Width\":0,"
+				+ "\"Actual Rows\":5,\"Actual Loops\":1"
+				+ "},{"
+				+ "\"Node Type\":\"Bitmap Index Scan\",\"Index Name\":\"orders_b\","
+				+ "\"Index Cond\":\"(b = 2)\",\"Plan Rows\":7,\"Plan Width\":0,"
+				+ "\"Actual Rows\":7,\"Actual Loops\":1"
+				+ "}]"
+				+ "}]"
+				+ "}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'bitmap-mass-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		// Default Line Thickness is Actual Mass; bitmap nodes should still label by rows.
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+
+		assertDescContains(planId, "BitmapOr", "Plan Width is 0", "Line Thickness is Mass",
+				"Actual Rows as 0");
+
+		JsonObject index = Database.row(
+				"select arrow_text, actual_rows_label_string, actual_data_size_label_string\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId
+						+ " and node_type = 'Bitmap Index Scan'\n"
+						+ "order by operator_display_number limit 1");
+		assertEquals(index.getString("actual_rows_label_string"), index.getString("arrow_text"));
+		assertFalse(Objects.equals(index.getString("actual_data_size_label_string"),
+				index.getString("arrow_text")));
+
+		JsonObject combine = Database.row(
+				"select arrow_text, estimated_rows_label_string, actual_data_size_label_string\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'BitmapOr'");
+		assertEquals(combine.getString("estimated_rows_label_string"), combine.getString("arrow_text"));
+		assertFalse(Objects.equals(combine.getString("actual_data_size_label_string"),
+				combine.getString("arrow_text")));
 	}
 
 	@Test
