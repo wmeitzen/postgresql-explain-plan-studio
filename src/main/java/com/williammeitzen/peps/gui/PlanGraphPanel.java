@@ -1386,6 +1386,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 					mapAnnotations.put("sort_space_type", operator_value_where_operator_name_is(jsnPropertyRows, "Sort Space Type"));
 					mapAnnotations.put("sort_space_used", operator_value_where_operator_name_is(jsnPropertyRows, "Sort Space Used"));
 					mapAnnotations.put("startup_cost", operator_value_where_operator_name_is(jsnPropertyRows, "Startup Cost"));
+					mapAnnotations.put("storage", operator_value_where_operator_name_is(jsnPropertyRows, "Storage"));
 					mapAnnotations.put("strategy", operator_value_where_operator_name_is(jsnPropertyRows, "Strategy"));
 					mapAnnotations.put("subplan_name", operator_value_where_operator_name_is(jsnPropertyRows, "Subplan Name"));
 					mapAnnotations.put("temp_read_blocks", operator_value_where_operator_name_is(jsnPropertyRows, "Temp Read Blocks"));
@@ -11223,12 +11224,12 @@ order by id_explain_plan_property;
 						+ ", one_time_filter, function_call, sampling_method\n"
 						+ ", operation, command, subplan_name\n"
 						+ ", workers_planned, workers_launched\n"
-						+ ", cache_key, hash_batches, sort_space_type\n"
+						+ ", cache_key, hash_batches, sort_space_type, storage\n"
 						+ ", parent_id_explain_plan_property\n"
 						+ ", total_actual_rows, total_estimated_rows\n"
 						+ ", actual_data_size_bytes, estimated_data_size_bytes\n"
 						+ ", total_actual_rows_is_exact, total_actual_mass_is_exact\n"
-						+ ", heap_fetches\n"
+						+ ", heap_fetches, actual_loops\n"
 						+ ", coalesce(operator_display_number, id_explain_plan_property) as n\n"
 						+ "from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + idExplainPlan + "\n"
@@ -11284,7 +11285,7 @@ order by id_explain_plan_property;
 		case "GATHER MERGE":
 			return describeGather(intIDExplainPlanProperty, titleBold, row, true);
 		case "MATERIALIZE":
-			return describeMaterialize(intIDExplainPlanProperty, titleBold);
+			return describeMaterialize(intIDExplainPlanProperty, titleBold, row);
 		case "APPEND":
 			return describeAppend(intIDExplainPlanProperty, titleBold, false);
 		case "MERGE APPEND":
@@ -11608,22 +11609,25 @@ order by id_explain_plan_property;
 		String child = firstChildLabel(id);
 		String parentJoin = parentOperatorLabel(row, "%Hash Join%");
 		String place = hashNodeLookupPlace(row);
-		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold).append(" creates ")
+		StringBuilder normal = new StringBuilder();
+		normal.append("creates ")
 				.append("in-memory".equals(place) ? "an in-memory" : "a disk")
 				.append(" lookup structure from");
 		if (!child.isEmpty()) {
-			sb.append(" ").append(child);
+			normal.append(" ").append(child);
 		} else {
-			sb.append(" its input");
+			normal.append(" its input");
 		}
 		if (!parentJoin.isEmpty()) {
-			sb.append(" for ").append(parentJoin);
+			normal.append(" for ").append(parentJoin);
 		} else {
-			sb.append(" for ").append(boldHtml("Hash Join"));
+			normal.append(" for ").append(boldHtml("Hash Join"));
 		}
-		sb.append(".");
-		return sb.toString();
+		if (isNeverExecutedLoops(row.get("actual_loops"))) {
+			return "Normally, this " + titleBold + " " + normal
+					+ ", but since Actual Loops = 0, the operator was never executed.";
+		}
+		return "This " + titleBold + " " + normal + ".";
 	}
 
 	/** Hash spills when {@code Hash Batches} / {@code Batches} &gt; 1; otherwise in-memory. */
@@ -11639,18 +11643,21 @@ order by id_explain_plan_property;
 		String rel = relationOrAlias(row);
 		String filter = planExpr(row.getString("filter"));
 		boolean filtered = !filter.isEmpty();
-		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold).append(" reads and emits ");
+		StringBuilder normal = new StringBuilder();
+		normal.append("reads and emits ");
 		if (filtered) {
-			sb.append("data where ").append(boldHtml(filter));
+			normal.append("data where ").append(boldHtml(filter));
 		} else {
-			sb.append("all data");
+			normal.append("all data");
 		}
 		if (!rel.isEmpty()) {
-			sb.append(" in ").append(boldHtml(rel));
+			normal.append(" in ").append(boldHtml(rel));
 		}
-		sb.append(".");
-		return sb.toString();
+		if (isNeverExecutedLoops(row.get("actual_loops"))) {
+			return "Normally, this " + titleBold + " " + normal
+					+ ", but since Actual Loops = 0, the operator was never executed.";
+		}
+		return "This " + titleBold + " " + normal + ".";
 	}
 
 	/** Filter / Cond / Merge Cond / Hash Cond with outer parentheses removed. */
@@ -11804,31 +11811,69 @@ order by id_explain_plan_property;
 	}
 
 	private String describeAggregate(int id, String titleBold, JsonObject row, boolean hashed) {
-		String keys = formatKeyList(id, "Group Key");
 		String strategy = blankIfNullish(row.getString("strategy"));
+		boolean sorted = "Sorted".equalsIgnoreCase(strategy);
+		String keys = formatKeyList(id, "Group Key");
+		if (keys.isEmpty() && sorted) {
+			int childId = firstChildPropertyId(id);
+			if (childId >= 0) {
+				keys = formatKeyList(childId, "Sort Key");
+			}
+		}
 		String child = firstChildLabel(id);
-		String output = formatOutputColumns(id);
+		String example = aggregateFunctionExampleFromSql();
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold).append(" groups rows");
+		sb.append("This ").append(titleBold).append(" groups the");
+		if (sorted) {
+			sb.append(" already sorted");
+		}
+		sb.append(" rows");
 		if (!child.isEmpty()) {
 			sb.append(" from ").append(child);
 		}
 		if (!keys.isEmpty()) {
 			sb.append(" by ").append(keys);
-		} else {
-			sb.append(" for an aggregate function (like sum())");
 		}
 		if (hashed) {
 			sb.append(" using an in-memory lookup structure");
-		} else if (!strategy.isEmpty()) {
-			sb.append(" (Strategy ").append(boldHtml(strategy)).append(")");
 		}
-		if (!output.isEmpty()) {
-			sb.append(", returning ").append(output);
-		}
+		sb.append(" and returns the requested aggregate function(s), such as ").append(example);
 		sb.append(".");
 		return sb.toString();
 	}
+
+	/**
+	 * First of the five common aggregates ({@code count}/{@code sum}/{@code avg}/{@code min}/{@code max})
+	 * found in this plan's SQL command. Defaults to {@code count()} when none are present.
+	 */
+	private String aggregateFunctionExampleFromSql() {
+		String sql = planSqlCommandText();
+		if (sql == null || sql.isBlank()) {
+			return "count()";
+		}
+		java.util.regex.Matcher m = COMMON_AGGREGATE_FUNCTION_CALL.matcher(sql);
+		if (m.find()) {
+			return m.group(1).toLowerCase(java.util.Locale.ROOT) + "()";
+		}
+		return "count()";
+	}
+
+	/** SQL text for the current plan, or empty. */
+	private String planSqlCommandText() {
+		if (idExplainPlan == null) {
+			return "";
+		}
+		JsonObject row = Database.row(
+				"select explain_sql_command as sql from explain_plans\n"
+						+ "where id_explain_plan = " + idExplainPlan);
+		if (row == null || row.get("sql") == null) {
+			return "";
+		}
+		return String.valueOf(row.get("sql"));
+	}
+
+	private static final Pattern COMMON_AGGREGATE_FUNCTION_CALL = Pattern.compile(
+			"(?i)\\b(count|sum|avg|min|max)\\s*\\(");
 
 	private String describeLimit(int id, String titleBold) {
 		String child = firstChildLabel(id);
@@ -11885,17 +11930,40 @@ order by id_explain_plan_property;
 		return sb.toString();
 	}
 
-	private String describeMaterialize(int id, String titleBold) {
+	private String describeMaterialize(int id, String titleBold, JsonObject row) {
 		String child = firstChildLabel(id);
+		String parent = parentLabel(id);
+		String storage = blankIfNullish(row.getString("storage"));
+		boolean childIsSort = firstChildNodeType(id).toLowerCase(java.util.Locale.ROOT).contains("sort");
 		StringBuilder sb = new StringBuilder();
-		sb.append("This ").append(titleBold)
-				.append(" stores the result of");
+		sb.append("This ").append(titleBold).append(" retains the");
+		if (childIsSort) {
+			sb.append(" sorted");
+		}
+		sb.append(" rows produced by");
 		if (!child.isEmpty()) {
 			sb.append(" ").append(child);
 		} else {
 			sb.append(" its child");
 		}
-		sb.append(" in memory so a parent can reuse those rows without re-executing the child.");
+		if (storage.equalsIgnoreCase("Memory")) {
+			sb.append(" in memory");
+		} else if (storage.equalsIgnoreCase("Disk")) {
+			sb.append(" on disk");
+		}
+		sb.append(", allowing ");
+		if (!parent.isEmpty()) {
+			sb.append(parent);
+		} else {
+			sb.append("a parent");
+		}
+		sb.append(" to read them multiple times without having to re-execute ");
+		if (!child.isEmpty()) {
+			sb.append("the ").append(child).append(" operation");
+		} else {
+			sb.append("its child");
+		}
+		sb.append(".");
 		return sb.toString();
 	}
 
@@ -12407,6 +12475,52 @@ order by id_explain_plan_property;
 			return "";
 		}
 		return formatOperatorRef(child, rolePhrase);
+	}
+
+	/** Immediate child's {@code node_type}, or empty. */
+	private String firstChildNodeType(int parentPropertyId) {
+		JsonObject child = firstChildAnnotation(parentPropertyId);
+		if (!hasAnnotationRow(child)) {
+			return "";
+		}
+		return blankIfNullish(child.getString("node_type"));
+	}
+
+	/** Immediate child's property id, or {@code -1}. */
+	private int firstChildPropertyId(int parentPropertyId) {
+		JsonObject child = firstChildAnnotation(parentPropertyId);
+		if (!hasAnnotationRow(child) || child.get("id") == null) {
+			return -1;
+		}
+		return child.getInteger("id");
+	}
+
+	private JsonObject firstChildAnnotation(int parentPropertyId) {
+		return Database.row(
+				"select id_explain_plan_property as id, node_type\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + idExplainPlan + "\n"
+						+ "and parent_id_explain_plan_property = " + parentPropertyId + "\n"
+						+ "and node_type is not null and trim(node_type) <> ''\n"
+						+ "order by y_cart, id_explain_plan_property limit 1");
+	}
+
+	/** Immediate parent operator label, or empty. */
+	private String parentLabel(int childPropertyId) {
+		JsonObject parent = Database.row(
+				"select coalesce(P.operator_display_number, P.id_explain_plan_property) as n\n"
+						+ ", P.node_type, P.relation_name, P.index_name, P.alias\n"
+						+ "from explain_plan_operator_annotations as C\n"
+						+ "join explain_plan_operator_annotations as P\n"
+						+ "  on P.id_explain_plan = C.id_explain_plan\n"
+						+ " and P.id_explain_plan_property = C.parent_id_explain_plan_property\n"
+						+ "where C.id_explain_plan = " + idExplainPlan + "\n"
+						+ "and C.id_explain_plan_property = " + childPropertyId + "\n"
+						+ "and P.node_type is not null and trim(P.node_type) <> ''");
+		if (!hasAnnotationRow(parent)) {
+			return "";
+		}
+		return formatOperatorRef(parent, null);
 	}
 
 	/** First child operator label (no relationship filter), or empty. */

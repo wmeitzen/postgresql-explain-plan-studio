@@ -61,7 +61,8 @@ class OperatorDescriptionCatalogTest {
 		assertDescContains(planId, "Index Scan", "finds rows in", "using");
 		assertDescContains(planId, "Sort", "Disk Sort", "sorts", "by");
 		assertDescContains(planId, "Gather", "parallel workers", "undefined order", "from", "Append");
-		assertDescContains(planId, "Materialize", "stores the result", "in memory");
+		assertDescContains(planId, "Materialize", "retains the", "rows produced by",
+				"to read them multiple times", "without having to re-execute");
 		assertDescContains(planId, "Append", "concatenates rows", "likely UNION ALL");
 		assertDescContains(planId, "Unique", "duplicate rows");
 		assertDescContains(planId, "Hash", "creates an in-memory lookup structure", "Hash Join");
@@ -196,7 +197,8 @@ class OperatorDescriptionCatalogTest {
 		assertTrue(graph.buildPlanData(planId, json));
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
 
-		assertDescContains(planId, "Aggregate", "groups rows", "in-memory lookup structure", "a.x");
+		assertDescContains(planId, "Aggregate", "groups the rows", "in-memory lookup structure", "a.x",
+				"aggregate function(s), such as count()");
 		assertDescContains(planId, "CTE Scan", "cte1", "materialized");
 		assertDescContains(planId, "Bitmap Heap Scan", "reads and emits rows in", "orders", "Bitmap Index Scan");
 		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey");
@@ -213,6 +215,140 @@ class OperatorDescriptionCatalogTest {
 				"are visible to this query");
 		assertFalse(graph.getOperatorDescription(indexOnlyAnnotation(someId)).contains("(out of"));
 		assertFalse(graph.getOperatorDescription(indexOnlyAnnotation(someId)).contains("without reading the table"));
+	}
+
+	@Test
+	void groupAggregateSortedUsesAlreadySortedAndCountDefault() throws Exception {
+		String json = "[{\"Plan\":{\"Node Type\":\"GroupAggregate\",\"Strategy\":\"Sorted\",\"Plans\":["
+				+ "{\"Node Type\":\"Sort\",\"Parent Relationship\":\"Outer\",\"Sort Key\":[\"s_i_id\"],\"Plans\":["
+				+ "{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"stock\",\"Parent Relationship\":\"Outer\",\"Plans\":[]}"
+				+ "]}"
+				+ "]}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name, explain_sql_command) values ("
+				+ planId + ", 'groupagg-" + planId + "',"
+				+ " 'explain select s_i_id, count(*) from stock group by s_i_id');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		JsonObject op = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId
+						+ " and (node_type = 'GroupAggregate' or node_type = 'Aggregate')");
+		String desc = graph.getOperatorDescription(op.getInteger("id"));
+		assertTrue(desc.contains("groups the already sorted rows from <b>Sort</b>"), desc);
+		assertTrue(desc.contains("by <b>s_i_id</b>"), desc);
+		assertTrue(desc.contains("aggregate function(s), such as count()"), desc);
+		assertFalse(desc.contains("Strategy"), desc);
+	}
+
+	@Test
+	void aggregateExampleUsesFirstCommonFunctionFromSql() throws Exception {
+		String json = "[{\"Plan\":{\"Node Type\":\"Aggregate\",\"Strategy\":\"Sorted\","
+				+ "\"Group Key\":[\"g\"],\"Plans\":["
+				+ "{\"Node Type\":\"Sort\",\"Parent Relationship\":\"Outer\",\"Plans\":[]}"
+				+ "]}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name, explain_sql_command) values ("
+				+ planId + ", 'agg-sql-" + planId + "',"
+				+ " 'select g, avg(x), sum(y) from t group by g');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		JsonObject op = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Aggregate'");
+		String desc = graph.getOperatorDescription(op.getInteger("id"));
+		assertTrue(desc.contains("such as avg()"), desc);
+		assertFalse(desc.contains("such as sum()"), desc);
+		assertFalse(desc.contains("such as count()"), desc);
+	}
+
+	@Test
+	void seqScanNeverExecutedUsesNormallyWording() throws Exception {
+		String json = "[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"item\","
+				+ "\"Actual Rows\":0,\"Actual Loops\":0,\"Plans\":[]}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'seq-never-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		JsonObject op = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Seq Scan'");
+		String desc = graph.getOperatorDescription(op.getInteger("id"));
+		assertTrue(desc.startsWith("Normally, this <b>Seq Scan</b> reads and emits all data in <b>item</b>"), desc);
+		assertTrue(desc.contains("but since Actual Loops = 0, the operator was never executed."), desc);
+		assertFalse(desc.startsWith("This "), desc);
+	}
+
+	@Test
+	void hashNeverExecutedUsesNormallyWording() throws Exception {
+		String json = "[{\"Plan\":{\"Node Type\":\"Hash Join\",\"Plans\":["
+				+ "{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"empty\",\"Parent Relationship\":\"Outer\","
+				+ "\"Actual Rows\":0,\"Actual Loops\":1,\"Plans\":[]},"
+				+ "{\"Node Type\":\"Hash\",\"Parent Relationship\":\"Inner\",\"Actual Rows\":0,\"Actual Loops\":0,\"Plans\":["
+				+ "{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"item\",\"Parent Relationship\":\"Outer\","
+				+ "\"Actual Rows\":0,\"Actual Loops\":0,\"Plans\":[]}"
+				+ "]}"
+				+ "]}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'hash-never-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		JsonObject op = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Hash'");
+		String desc = graph.getOperatorDescription(op.getInteger("id"));
+		assertTrue(desc.startsWith("Normally, this <b>Hash</b> creates an in-memory lookup structure from"), desc);
+		assertTrue(desc.contains("but since Actual Loops = 0, the operator was never executed."), desc);
+		assertFalse(desc.startsWith("This "), desc);
+	}
+
+	@Test
+	void materializeMentionsStorageOnlyWhenPresent() throws Exception {
+		int noStorage = ingestMaterialize(null);
+		String plain = graph.getOperatorDescription(materializeAnnotation(noStorage));
+		assertTrue(plain.contains("retains the sorted rows produced by <b>Sort</b>"), plain);
+		assertTrue(plain.contains("to read them multiple times without having to re-execute the <b>Sort</b>"), plain);
+		assertFalse(plain.contains(" in memory"), plain);
+		assertFalse(plain.contains(" on disk"), plain);
+
+		int memory = ingestMaterialize("Memory");
+		String mem = graph.getOperatorDescription(materializeAnnotation(memory));
+		assertTrue(mem.contains(" in memory, allowing "), mem);
+		assertFalse(mem.contains(" on disk"), mem);
+
+		int disk = ingestMaterialize("Disk");
+		String diskDesc = graph.getOperatorDescription(materializeAnnotation(disk));
+		assertTrue(diskDesc.contains(" on disk, allowing "), diskDesc);
+		assertFalse(diskDesc.contains(" in memory"), diskDesc);
+	}
+
+	private static int ingestMaterialize(String storage) throws Exception {
+		String storageJson = storage == null ? "" : ",\"Storage\":\"" + storage + "\"";
+		String json = "[{\"Plan\":{\"Node Type\":\"Merge Join\",\"Plans\":["
+				+ "{\"Node Type\":\"Materialize\",\"Parent Relationship\":\"Inner\"" + storageJson + ",\"Plans\":["
+				+ "{\"Node Type\":\"Sort\",\"Parent Relationship\":\"Outer\",\"Plans\":[]}"
+				+ "]}"
+				+ "]}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'mat-storage-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		return planId;
+	}
+
+	private static int materializeAnnotation(int planId) {
+		JsonObject op = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Materialize'");
+		return op.getInteger("id");
 	}
 
 	private static int ingestIndexOnly(int heapFetches, int actualRows) throws Exception {

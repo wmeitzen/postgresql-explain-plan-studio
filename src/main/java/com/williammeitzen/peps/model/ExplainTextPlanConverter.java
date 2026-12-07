@@ -100,6 +100,13 @@ public final class ExplainTextPlanConverter {
 	private static final Pattern PEAK_MEMORY_USAGE = Pattern.compile(
 			"^\\s*Peak Memory Usage:\\s*([\\d.]+)\\s*kB\\s*$", Pattern.CASE_INSENSITIVE);
 	/**
+	 * Materialize / tuplestore ANALYZE line (PostgreSQL 18+), e.g.
+	 * {@code Storage: Memory  Maximum Storage: 17kB}.
+	 */
+	private static final Pattern STORAGE = Pattern.compile(
+			"^\\s*Storage:\\s*(Memory|Disk)(?:\\s+Maximum Storage:\\s*([\\d.]+)\\s*kB)?\\s*$",
+			Pattern.CASE_INSENSITIVE);
+	/**
 	 * Hash node ANALYZE line, e.g.
 	 * {@code Buckets: 1024  Batches: 1  Memory Usage: 9kB}.
 	 */
@@ -520,7 +527,7 @@ public final class ExplainTextPlanConverter {
 				|| t.startsWith("Presorted Key:") || t.startsWith("Full-sort Groups:")
 				|| t.startsWith("Pre-sorted Groups:") || t.startsWith("Tuples:")
 				|| t.startsWith("Rows Removed by") || t.startsWith("Peak Memory Usage:")
-				|| t.startsWith("Disk:") || t.startsWith("Conflict")
+				|| t.startsWith("Storage:") || t.startsWith("Disk:") || t.startsWith("Conflict")
 				|| t.startsWith("WAL:") || t.startsWith("JIT:")
 				|| t.startsWith("Subplans Removed:") || t.startsWith("Target Tables:")
 				|| t.matches("(?i)^Buckets:\\s*.*") || t.matches("(?i)^Memory:\\s*.*")) {
@@ -1105,6 +1112,14 @@ public final class ExplainTextPlanConverter {
 		Matcher peakMem = PEAK_MEMORY_USAGE.matcher(body);
 		if (peakMem.matches()) {
 			node.put("Peak Memory Usage", Double.valueOf(peakMem.group(1)));
+			return;
+		}
+		Matcher storage = STORAGE.matcher(body);
+		if (storage.matches()) {
+			node.put("Storage", storage.group(1));
+			if (storage.group(2) != null) {
+				node.put("Maximum Storage", Double.valueOf(storage.group(2)));
+			}
 			return;
 		}
 
