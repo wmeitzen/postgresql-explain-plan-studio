@@ -31,6 +31,8 @@ class SqlitePlanFormatParityHarnessTest {
 	private static final Pattern EXPLAIN_PREFIX = Pattern.compile(
 			"(?is)^\\s*explain\\s*(?:\\([^)]*\\))?\\s*");
 
+	private static final Pattern GENERATED_NAME = Pattern.compile(".* \\((text|json)\\)( \\d+)?");
+
 	private static Connection sqlite;
 	private static boolean anyConnected;
 
@@ -206,6 +208,9 @@ class SqlitePlanFormatParityHarnessTest {
 				PlanRow row = new PlanRow();
 				row.id = rs.getInt(1);
 				row.planName = rs.getString(2);
+				if (row.planName != null && GENERATED_NAME.matcher(row.planName).matches()) {
+					continue; // harness copies from earlier runs, including "(text) 2" style names
+				}
 				row.server = rs.getString(3);
 				row.port = rs.getString(4);
 				row.database = rs.getString(5);
