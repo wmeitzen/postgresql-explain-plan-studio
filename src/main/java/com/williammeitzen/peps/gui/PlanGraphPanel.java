@@ -44,6 +44,7 @@ import java.util.Date;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1900,7 +1901,335 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		}
 		alignUnaryChainsToChildCrossAxis(intIDExplainPlan);
 		pullJoinLeafInnersBesideParent(intIDExplainPlan);
+		reduceConnectorCrossings(intIDExplainPlan);
 		densifyYCartRanks(intIDExplainPlan);
+	}
+
+	/** Max passes of {@link #reduceConnectorCrossings}; each pass accepts one improving move. */
+	private static final int MAX_CROSSING_REDUCTION_PASSES = 50;
+	/** Largest row offset tried when swapping two operators at the same depth. */
+	private static final int MAX_CROSSING_SWAP_ROWS = 3;
+	/** Max sweeps of {@code ConnectorGrid.raiseSubtrees} over all subtrees. */
+	private static final int MAX_RAISE_PASSES = 20;
+
+	/**
+	 * Number of connector crossings in the layout, from the stored {@code x_cart}/{@code y_cart}
+	 * cells. Used to verify that a plan's connectors do not cross.
+	 */
+	int connectorCrossings(int intIDExplainPlan) {
+		ConnectorGrid grid = loadConnectorGrid(intIDExplainPlan);
+		return grid == null ? -1 : grid.crossings();
+	}
+
+	/**
+	 * Swap or shift operator subtrees on the cross axis so connectors that share a depth
+	 * channel do not cross, then raise subtrees into rows left empty above them. Depth
+	 * ({@code x_cart}) never changes. A crossing move is kept only when it lowers the crossing
+	 * count; a raise only when it does not add a crossing. No two operators share a cell.
+	 */
+	private void reduceConnectorCrossings(int intIDExplainPlan) {
+		ConnectorGrid grid = loadConnectorGrid(intIDExplainPlan);
+		if (grid == null) {
+			return;
+		}
+		int crossings = grid.crossings();
+		Map<Integer, Integer> originalRow = new HashMap<>(grid.row);
+		for (int pass = 0; pass < MAX_CROSSING_REDUCTION_PASSES && crossings > 0; pass++) {
+			boolean improved = false;
+			search:
+			for (int a : grid.conflictedChildren()) {
+				// Move whole single-child chains so unary parents stay on their child's row.
+				int topA = grid.unaryChainTop(a);
+				List<Map<Integer, Integer>> candidates = new ArrayList<>();
+				candidates.add(Collections.singletonMap(topA, -1));
+				candidates.add(Collections.singletonMap(topA, 1));
+				int rowA = grid.row.get(a);
+				for (int b : grid.nodesAtDepth(grid.depth.get(a))) {
+					int delta = grid.row.get(b) - rowA;
+					int topB = grid.unaryChainTop(b);
+					if (b != a && topB != topA && delta != 0 && Math.abs(delta) <= MAX_CROSSING_SWAP_ROWS) {
+						Map<Integer, Integer> swap = new HashMap<>();
+						swap.put(topA, delta);
+						swap.put(topB, -delta);
+						candidates.add(swap);
+					}
+				}
+				for (Map<Integer, Integer> candidate : candidates) {
+					Map<Integer, Integer> previous = grid.shiftSubtrees(candidate);
+					if (previous == null) {
+						continue;
+					}
+					int after = grid.crossings();
+					if (after < crossings) {
+						crossings = after;
+						improved = true;
+						break search;
+					}
+					grid.restore(previous);
+				}
+			}
+			if (!improved) {
+				break;
+			}
+		}
+		grid.raiseSubtrees(crossings);
+
+		List<Integer> moved = new ArrayList<>();
+		for (Map.Entry<Integer, Integer> e : grid.row.entrySet()) {
+			if (!e.getValue().equals(originalRow.get(e.getKey()))) {
+				moved.add(e.getKey());
+			}
+		}
+		if (moved.isEmpty()) {
+			return;
+		}
+		// Park moved rows on temporary unique values first so swapped cells never collide.
+		StringBuilder sql = new StringBuilder("begin transaction;\n");
+		for (int id : moved) {
+			sql.append("update explain_plan_operator_annotations set y_cart = ").append(-1000000 - id)
+					.append(" where id_explain_plan = ").append(intIDExplainPlan)
+					.append(" and id_explain_plan_property = ").append(id).append(";\n");
+		}
+		for (int id : moved) {
+			sql.append("update explain_plan_operator_annotations set y_cart = ").append(grid.row.get(id))
+					.append(" where id_explain_plan = ").append(intIDExplainPlan)
+					.append(" and id_explain_plan_property = ").append(id).append(";\n");
+		}
+		sql.append("update explain_plan_operator_annotations as C set\n")
+				.append("parent_y_cart = (\n")
+				.append("  select P.y_cart from explain_plan_operator_annotations as P\n")
+				.append("  where P.id_explain_plan = C.id_explain_plan\n")
+				.append("  and P.id_explain_plan_property = C.parent_id_explain_plan_property\n")
+				.append(")\n")
+				.append("where C.id_explain_plan = ").append(intIDExplainPlan).append(";\n");
+		sql.append("commit;\n");
+		Database.dml(sql.toString());
+	}
+
+	/** Reads one plan's operator cells; returns null if the cells are missing or share a cell. */
+	private static ConnectorGrid loadConnectorGrid(int intIDExplainPlan) {
+		JsonArray rows = Database.rows(
+				"select id_explain_plan_property as id, parent_id_explain_plan_property as parent_id\n"
+						+ ", x_cart as x, y_cart as y\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + intIDExplainPlan);
+		if (rows == null || rows.isEmpty()) {
+			return null;
+		}
+		ConnectorGrid grid = new ConnectorGrid();
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject r = (JsonObject) rows.get(i);
+			Integer id = r.getInteger("id");
+			Integer x = r.getInteger("x");
+			Integer y = r.getInteger("y");
+			if (id == null || x == null || y == null) {
+				return null;
+			}
+			if (grid.cellOwner.putIfAbsent(x + ":" + y, id) != null) {
+				return null;
+			}
+			grid.depth.put(id, x);
+			grid.row.put(id, y);
+			Object parentId = r.get("parent_id");
+			if (parentId != null) {
+				int parent = ((Number) parentId).intValue();
+				grid.parent.put(id, parent);
+				grid.kids.computeIfAbsent(parent, k -> new ArrayList<>()).add(id);
+			}
+		}
+		return grid;
+	}
+
+	/** Operator cells (depth = x_cart, row = y_cart) and parent links for crossing cleanup. */
+	private static final class ConnectorGrid {
+		final Map<Integer, Integer> depth = new HashMap<>();
+		final Map<Integer, Integer> row = new HashMap<>();
+		final Map<Integer, Integer> parent = new HashMap<>();
+		final Map<Integer, List<Integer>> kids = new HashMap<>();
+		final Map<String, Integer> cellOwner = new HashMap<>();
+
+		/**
+		 * Connectors of one depth channel cross when they come from different parents and the
+		 * parent rows and child rows are in opposite order.
+		 */
+		int crossings() {
+			return crossingPairs().size();
+		}
+
+		/** Children whose connector crosses another connector in the same depth channel. */
+		List<Integer> conflictedChildren() {
+			Set<Integer> conflicted = new LinkedHashSet<>();
+			for (int[][] pair : crossingPairs()) {
+				conflicted.add(pair[0][0]);
+				conflicted.add(pair[1][0]);
+			}
+			return new ArrayList<>(conflicted);
+		}
+
+		/** Crossing connector pairs; each entry is {child, parent, parentRow, childRow} twice. */
+		private List<int[][]> crossingPairs() {
+			Map<Integer, List<int[]>> byDepth = new HashMap<>();
+			for (Map.Entry<Integer, Integer> e : parent.entrySet()) {
+				int child = e.getKey();
+				int p = e.getValue();
+				if (!row.containsKey(p) || !depth.containsKey(child)) {
+					continue;
+				}
+				byDepth.computeIfAbsent(depth.get(child), k -> new ArrayList<>())
+						.add(new int[] {child, p, row.get(p), row.get(child)});
+			}
+			List<int[][]> pairs = new ArrayList<>();
+			for (List<int[]> edges : byDepth.values()) {
+				for (int i = 0; i < edges.size(); i++) {
+					for (int j = i + 1; j < edges.size(); j++) {
+						int[] e1 = edges.get(i);
+						int[] e2 = edges.get(j);
+						if (e1[1] == e2[1]) {
+							continue;
+						}
+						long parentOrder = (long) e1[2] - e2[2];
+						long childOrder = (long) e1[3] - e2[3];
+						if (parentOrder * childOrder < 0) {
+							pairs.add(new int[][] {e1, e2});
+						}
+					}
+				}
+			}
+			return pairs;
+		}
+
+		List<Integer> nodesAtDepth(int x) {
+			List<Integer> ids = new ArrayList<>();
+			for (Map.Entry<Integer, Integer> e : depth.entrySet()) {
+				if (e.getValue() == x) {
+					ids.add(e.getKey());
+				}
+			}
+			return ids;
+		}
+
+		/**
+		 * Raise each subtree (whole single-child chains together) one row at a time while its
+		 * cells are free, it stays at or below its parent's row and below earlier siblings, and
+		 * the crossing count stays at or under {@code maxCrossings}. Upper rows go first so
+		 * lower subtrees can follow into the space they leave.
+		 */
+		void raiseSubtrees(int maxCrossings) {
+			for (int pass = 0; pass < MAX_RAISE_PASSES; pass++) {
+				List<Integer> tops = new ArrayList<>();
+				for (int id : row.keySet()) {
+					if (parent.containsKey(id) && row.containsKey(parent.get(id)) && unaryChainTop(id) == id) {
+						tops.add(id);
+					}
+				}
+				tops.sort(Comparator.comparingInt((Integer id) -> row.get(id)).thenComparingInt(id -> depth.get(id)));
+				boolean raised = false;
+				for (int top : tops) {
+					while (canRise(top)) {
+						Map<Integer, Integer> previous = shiftSubtrees(Collections.singletonMap(top, -1));
+						if (previous == null) {
+							break;
+						}
+						if (crossings() > maxCrossings) {
+							restore(previous);
+							break;
+						}
+						raised = true;
+					}
+				}
+				if (!raised) {
+					return;
+				}
+			}
+		}
+
+		private boolean canRise(int top) {
+			int newRow = row.get(top) - 1;
+			int p = parent.get(top);
+			if (newRow < row.get(p)) {
+				return false;
+			}
+			for (int sibling : kids.getOrDefault(p, Collections.emptyList())) {
+				int siblingRow = row.get(sibling);
+				if (sibling != top && siblingRow < row.get(top) && newRow <= siblingRow) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/** Highest ancestor reachable through parents that have only this one child. */
+		int unaryChainTop(int id) {
+			Integer p = parent.get(id);
+			while (p != null && row.containsKey(p) && kids.getOrDefault(p, Collections.emptyList()).size() == 1) {
+				id = p;
+				p = parent.get(id);
+			}
+			return id;
+		}
+
+		/** The node and all its descendants. */
+		List<Integer> subtree(int root) {
+			List<Integer> out = new ArrayList<>();
+			Deque<Integer> stack = new ArrayDeque<>();
+			stack.push(root);
+			while (!stack.isEmpty()) {
+				int id = stack.pop();
+				out.add(id);
+				for (int kid : kids.getOrDefault(id, Collections.emptyList())) {
+					stack.push(kid);
+				}
+			}
+			return out;
+		}
+
+		/**
+		 * Shifts each listed subtree by its row delta. Returns the previous rows, or null
+		 * (and changes nothing) if a row would be below 1 or a cell would be shared.
+		 */
+		Map<Integer, Integer> shiftSubtrees(Map<Integer, Integer> deltaByRoot) {
+			Map<Integer, Integer> newRow = new HashMap<>();
+			for (Map.Entry<Integer, Integer> e : deltaByRoot.entrySet()) {
+				for (int id : subtree(e.getKey())) {
+					newRow.put(id, row.get(id) + e.getValue());
+				}
+			}
+			Set<String> targets = new HashSet<>();
+			for (Map.Entry<Integer, Integer> e : newRow.entrySet()) {
+				if (e.getValue() < 1) {
+					return null;
+				}
+				String key = depth.get(e.getKey()) + ":" + e.getValue();
+				if (!targets.add(key)) {
+					return null;
+				}
+				Integer owner = cellOwner.get(key);
+				if (owner != null && !newRow.containsKey(owner)) {
+					return null;
+				}
+			}
+			Map<Integer, Integer> previous = new HashMap<>();
+			for (int id : newRow.keySet()) {
+				previous.put(id, row.get(id));
+				cellOwner.remove(depth.get(id) + ":" + row.get(id));
+			}
+			for (Map.Entry<Integer, Integer> e : newRow.entrySet()) {
+				row.put(e.getKey(), e.getValue());
+				cellOwner.put(depth.get(e.getKey()) + ":" + e.getValue(), e.getKey());
+			}
+			return previous;
+		}
+
+		/** Undoes a successful {@link #shiftSubtrees} call. */
+		void restore(Map<Integer, Integer> previous) {
+			for (int id : previous.keySet()) {
+				cellOwner.remove(depth.get(id) + ":" + row.get(id));
+			}
+			for (Map.Entry<Integer, Integer> e : previous.entrySet()) {
+				row.put(e.getKey(), e.getValue());
+				cellOwner.put(depth.get(e.getKey()) + ":" + e.getValue(), e.getKey());
+			}
+		}
 	}
 
 	/**
@@ -1957,64 +2286,96 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 	}
 
 	/**
-	 * Place leaf {@code Inner} children at {@code parent.y_cart + 1} (or the next free
-	 * slot in their depth column). Climb packing often parks them many rows below the
-	 * Outer spine even though different depths may share a cross-axis row.
+	 * Place Inner subtrees that are a single-child chain ending in a leaf (for example a
+	 * Hash over one scan) at {@code parent.y_cart + 1}, or the next row where every column of
+	 * the chain is free and the move adds no connector crossing; otherwise the chain stays.
+	 * The whole chain moves together so it stays on one row. Climb packing
+	 * often parks these many rows below the Outer spine even though different depths may
+	 * share a cross-axis row.
 	 */
 	private void pullJoinLeafInnersBesideParent(int intIDExplainPlan) {
 		JsonArray rows = Database.rows(
-				"select C.id_explain_plan_property as id\n"
-						+ ", C.x_cart as x\n"
-						+ ", C.y_cart as cy\n"
-						+ ", P.y_cart as py\n"
-						+ "from explain_plan_operator_annotations as C\n"
-						+ "join explain_plan_operator_annotations as P\n"
-						+ "  on P.id_explain_plan = C.id_explain_plan\n"
-						+ " and P.id_explain_plan_property = C.parent_id_explain_plan_property\n"
-						+ "where C.id_explain_plan = " + intIDExplainPlan + "\n"
-						+ "and lower(coalesce(C.parent_relationship, '')) = 'inner'\n"
-						+ "and not exists (\n"
-						+ "  select 1 from explain_plan_operator_annotations as K\n"
-						+ "  where K.id_explain_plan = C.id_explain_plan\n"
-						+ "  and K.parent_id_explain_plan_property = C.id_explain_plan_property\n"
-						+ ")\n"
-						+ "and C.y_cart > P.y_cart + 1\n"
-						+ "order by C.x_cart, C.id_explain_plan_property");
+				"select id_explain_plan_property as id, parent_id_explain_plan_property as parent_id\n"
+						+ ", lower(coalesce(parent_relationship, '')) as rel, x_cart as x, y_cart as y\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + intIDExplainPlan);
 		if (rows == null || rows.isEmpty()) {
 			return;
 		}
-		JsonArray occupiedRows = Database.rows(
-				"select x_cart as x, y_cart as y, id_explain_plan_property as id\n"
-						+ "from explain_plan_operator_annotations\n"
-						+ "where id_explain_plan = " + intIDExplainPlan);
-		java.util.Set<String> occupied = new java.util.HashSet<>();
-		if (occupiedRows != null) {
-			for (int i = 0; i < occupiedRows.size(); i++) {
-				JsonObject o = (JsonObject) occupiedRows.get(i);
-				occupied.add(o.getInteger("x") + ":" + o.getInteger("y"));
+		Map<Integer, PlanCellPosition> cells = new HashMap<>();
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject r = (JsonObject) rows.get(i);
+			PlanCellPosition c = new PlanCellPosition();
+			c.id = r.getInteger("id");
+			Object parentId = r.get("parent_id");
+			c.parentId = parentId == null ? -1 : ((Number) parentId).intValue();
+			c.inner = "inner".equals(r.getString("rel"));
+			c.x = r.getInteger("x");
+			c.y = r.getInteger("y");
+			cells.put(c.id, c);
+		}
+		for (PlanCellPosition c : cells.values()) {
+			if (c.parentId != -1 && cells.containsKey(c.parentId)) {
+				cells.get(c.parentId).kids.add(c.id);
 			}
 		}
+		ConnectorGrid grid = loadConnectorGrid(intIDExplainPlan);
+		if (grid == null) {
+			return;
+		}
+		List<PlanCellPosition> inners = new ArrayList<>();
+		for (PlanCellPosition c : cells.values()) {
+			if (c.inner && c.parentId != -1 && cells.containsKey(c.parentId)) {
+				inners.add(c);
+			}
+		}
+		inners.sort(Comparator.comparingInt((PlanCellPosition c) -> c.x).thenComparingInt(c -> c.id));
+
 		StringBuilder sql = new StringBuilder("begin transaction;\n");
 		boolean any = false;
-		for (int i = 0; i < rows.size(); i++) {
-			JsonObject row = (JsonObject) rows.get(i);
-			int id = row.getInteger("id");
-			int x = row.getInteger("x");
-			int cy = row.getInteger("cy");
-			int target = row.getInteger("py") + 1;
-			occupied.remove(x + ":" + cy);
-			int y = target;
-			while (occupied.contains(x + ":" + y)) {
-				y++;
+		for (PlanCellPosition inner : inners) {
+			PlanCellPosition parent = cells.get(inner.parentId);
+			List<PlanCellPosition> chain = new ArrayList<>();
+			PlanCellPosition cur = inner;
+			boolean singleChainToLeaf = true;
+			while (true) {
+				chain.add(cur);
+				if (cur.kids.isEmpty()) {
+					break;
+				}
+				if (cur.kids.size() > 1) {
+					singleChainToLeaf = false;
+					break;
+				}
+				cur = cells.get(cur.kids.get(0));
 			}
-			if (y == cy) {
-				occupied.add(x + ":" + cy);
+			if (!singleChainToLeaf || inner.y <= parent.y + 1) {
 				continue;
 			}
-			occupied.add(x + ":" + y);
-			sql.append("update explain_plan_operator_annotations set y_cart = ").append(y)
-					.append(" where id_explain_plan = ").append(intIDExplainPlan)
-					.append(" and id_explain_plan_property = ").append(id).append(";\n");
+			// A chain is its whole subtree, so the grid can move it; skip rows that add a crossing.
+			int crossingsBefore = grid.crossings();
+			int y = -1;
+			for (int target = parent.y + 1; target < inner.y; target++) {
+				Map<Integer, Integer> previous = grid.shiftSubtrees(Collections.singletonMap(inner.id, target - inner.y));
+				if (previous == null) {
+					continue;
+				}
+				if (grid.crossings() > crossingsBefore) {
+					grid.restore(previous);
+					continue;
+				}
+				y = target;
+				break;
+			}
+			if (y < 0) {
+				continue;
+			}
+			for (PlanCellPosition c : chain) {
+				sql.append("update explain_plan_operator_annotations set y_cart = ").append(y)
+						.append(" where id_explain_plan = ").append(intIDExplainPlan)
+						.append(" and id_explain_plan_property = ").append(c.id).append(";\n");
+				c.y = y;
+			}
 			any = true;
 		}
 		if (!any) {
@@ -2024,6 +2385,15 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		Database.dml(sql.toString());
 	}
 
+	/** One operator's grid cell while pulling Inner chains beside their parents. */
+	private static final class PlanCellPosition {
+		int id;
+		int parentId;
+		boolean inner;
+		int x;
+		int y;
+		final List<Integer> kids = new ArrayList<>();
+	}
 	/** Remap {@code y_cart} to dense 1..N ranks so climb packing does not leave empty rows. */
 	private void densifyYCartRanks(int intIDExplainPlan) {
 		JsonArray ranks = Database.rows(
