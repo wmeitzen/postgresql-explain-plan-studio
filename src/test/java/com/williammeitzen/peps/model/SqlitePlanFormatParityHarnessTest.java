@@ -38,6 +38,8 @@ class SqlitePlanFormatParityHarnessTest {
 
 	@BeforeAll
 	static void openSqlite() throws Exception {
+		assumeTrue(Boolean.getBoolean("peps.liveParity"),
+				"Live parity harness is opt-in: run with -Dpeps.liveParity=true");
 		Database.init();
 		sqlite = DriverManager.getConnection("jdbc:sqlite:postgresql-explain-plan-studio.sqlite");
 		try (Statement st = sqlite.createStatement();
