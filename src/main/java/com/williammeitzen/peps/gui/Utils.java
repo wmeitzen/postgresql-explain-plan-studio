@@ -1,8 +1,11 @@
 package com.williammeitzen.peps.gui;
 
+import java.awt.Component;
 import java.awt.Font;
 import java.awt.FontFormatException;
+import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -31,6 +34,7 @@ import javax.swing.JComponent;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import javax.swing.TransferHandler;
 import javax.swing.text.DefaultEditorKit;
 import javax.swing.text.JTextComponent;
@@ -41,6 +45,42 @@ import javax.swing.text.JTextComponent;
 //import org.json.simple.Jsoner;
 
 public class Utils {
+
+	/**
+	 * If {@code dialog} would appear outside the application window, center it on
+	 * that window. Call after the dialog has its final size (pack / setSize).
+	 *
+	 * @param dialog dialog to place
+	 * @param application main frame or any component inside it (may be null)
+	 */
+	public static void centerDialogOnAppIfOutside(Window dialog, Component application) {
+		if (dialog == null) {
+			return;
+		}
+		Window app = null;
+		if (application instanceof Window) {
+			app = (Window) application;
+		} else if (application != null) {
+			app = SwingUtilities.getWindowAncestor(application);
+		}
+		if (app == null) {
+			app = dialog.getOwner();
+		}
+		if (app == null) {
+			return;
+		}
+		if (dialog.getWidth() <= 0 || dialog.getHeight() <= 0) {
+			dialog.pack();
+		}
+		Rectangle appBounds = app.getBounds();
+		Rectangle dialogBounds = dialog.getBounds();
+		// Outside (or unset size): center on the application window.
+		if (dialogBounds.width <= 0 || dialogBounds.height <= 0
+				|| !appBounds.intersects(dialogBounds)
+				|| !appBounds.contains(dialogBounds)) {
+			dialog.setLocationRelativeTo(app);
+		}
+	}
 
 	/**
 	 * On macOS the LAF binds paste/cut/copy to Cmd (Meta); Ctrl+V does nothing.
@@ -623,6 +663,81 @@ public class Utils {
 			body = stripTrailingFractionalZeros(body);
 		}
 		return body;
+	}
+
+	/**
+	 * Cost Slider tick / end labels: tiny plan totals keep enough fraction digits to
+	 * stay distinct; larger totals use compact k/M/… form with the fewest digits
+	 * (e.g. {@code 676k}, {@code 1.4M}, {@code 2.7M}).
+	 */
+	static String formatCostSliderLabel(double cost, double fullScale) {
+		if (fullScale > 0 && fullScale < 1) {
+			return formatCostWithFractionDigits(cost, fractionDigitsForScale(fullScale));
+		}
+		return formattedCost(cost);
+	}
+
+	/**
+	 * Quarter-mark labels for {@code fullScale}, each a distinct string when possible.
+	 * Returns 25%, 50%, 75%, and 100% labels.
+	 */
+	static String[] formatCostSliderTickLabels(double fullScale) {
+		double[] marks = {
+				fullScale * 0.25,
+				fullScale * 0.50,
+				fullScale * 0.75,
+				fullScale
+		};
+		String[] labels = new String[marks.length];
+		for (int i = 0; i < marks.length; i++) {
+			labels[i] = formatCostSliderLabel(marks[i], fullScale);
+		}
+		if (fullScale > 0 && fullScale < 1) {
+			return labels;
+		}
+		// If abbreviation collapsed two marks, bump abbreviated fraction digits until distinct.
+		for (int extraDigits = 1; extraDigits <= 3 && !allDistinct(labels); extraDigits++) {
+			for (int i = 0; i < marks.length; i++) {
+				labels[i] = formattedCostWithAbbrevFractionDigits(marks[i], extraDigits);
+			}
+		}
+		return labels;
+	}
+
+	private static boolean allDistinct(String[] labels) {
+		java.util.HashSet<String> seen = new java.util.HashSet<>();
+		for (String label : labels) {
+			if (!seen.add(label)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Like {@link #formattedCost(double)} but forces at least {@code abbrevFractionDigits} after k/M/…. */
+	static String formattedCostWithAbbrevFractionDigits(double cost, int abbrevFractionDigits) {
+		if (exceedsDisplayCap(cost)) {
+			return ">999T";
+		}
+		int digits = Math.max(0, abbrevFractionDigits);
+		String[] dictionary = { "", "k", "M", "B", "Tr", "Quadr", "Quint", "Sext", "Oct", "Noni" };
+		int index = 0;
+		double scaled = cost;
+		for (index = 0; index < dictionary.length; index++) {
+			if (scaled < 1000) {
+				break;
+			}
+			scaled = scaled / 1000;
+		}
+		if (index >= dictionary.length) {
+			return ">999T";
+		}
+		if (index == 0) {
+			return formattedCost(cost);
+		}
+		String body = String.format(Locale.ROOT, "%." + digits + "f", scaled);
+		body = stripTrailingFractionalZeros(body);
+		return body + dictionary[index];
 	}
 
 	private static String stripTrailingFractionalZeros(String formatted) {

@@ -356,79 +356,77 @@ public class MainFrame extends JFrame {
 		});
 
 		class AboutDialog extends JDialog {
-		  //public AboutDialog(JFrame parent) {
-			public AboutDialog() {
-				//super(modalBlocker, "hello", true);
+			AboutDialog(JFrame owner) {
+				super(owner, "PostgreSQL Explain Plan Studio " + applicationVersion(), true);
 				setLayout(new BoxLayout(getContentPane(), BoxLayout.Y_AXIS));
 				String strDownloadURL = "https://github.com/wmeitzen/postgresql-explain-plan-studio/";
 				String strSupportURL = "https://github.com/wmeitzen/postgresql-explain-plan-studio/issues/";
-		
+
 				Box b = Box.createVerticalBox();
-			    b.add(Box.createGlue());
-			    b.add(new JLabel("Java source code and product"));
-			    b.add(new JLabel("By William Meitzen"));
-			    // Soft sky on Dark; stronger blue on Light/Default for contrast.
-			    Color linkColor = UiTheme.isDark()
-			    		? new Color(0x93, 0xC5, 0xFD)
-			    		: new Color(0x25, 0x63, 0xEB);
-			    JLabel downloadLink = new JLabel("At " + strDownloadURL);
-			    downloadLink.setForeground(linkColor);
-			    downloadLink.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-			    b.add(downloadLink);
-			    JLabel supportLink = new JLabel("Support: " + strSupportURL);
-			    supportLink.setForeground(linkColor);
-			    supportLink.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-			    b.add(supportLink);
-			    b.add(new JLabel("Application version: " + applicationVersion()));
-			    b.add(new JLabel("SQLite database schema version: " + Database.dbSchemaVersionNumber()));
-			    b.add(Box.createGlue());
-			    getContentPane().add(b, "Center");
+				b.add(Box.createGlue());
+				b.add(new JLabel("Java source code and product"));
+				b.add(new JLabel("By William Meitzen"));
+				// Soft sky on Dark; stronger blue on Light/Default for contrast.
+				Color linkColor = UiTheme.isDark()
+						? new Color(0x93, 0xC5, 0xFD)
+						: new Color(0x25, 0x63, 0xEB);
+				JLabel downloadLink = new JLabel("At " + strDownloadURL);
+				downloadLink.setForeground(linkColor);
+				downloadLink.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+				b.add(downloadLink);
+				JLabel supportLink = new JLabel("Support: " + strSupportURL);
+				supportLink.setForeground(linkColor);
+				supportLink.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+				b.add(supportLink);
+				b.add(new JLabel("Application version: " + applicationVersion()));
+				b.add(new JLabel("SQLite database schema version: " + Database.dbSchemaVersionNumber()));
+				b.add(Box.createGlue());
+				getContentPane().add(b, "Center");
 
-			    downloadLink.addMouseListener(new MouseAdapter() {
-			        @Override
-			        public void mouseClicked(MouseEvent e) {
-			        	try {
-			                Desktop.getDesktop().browse(new URI(strDownloadURL));
-			            } catch (IOException | URISyntaxException e1) {
-			                e1.printStackTrace();
-			            }
-			        }
-			    });
-			    
-			    supportLink.addMouseListener(new MouseAdapter() {
-			        @Override
-			        public void mouseClicked(MouseEvent e) {
-			        	try {
-			                Desktop.getDesktop().browse(new URI(strSupportURL));
-			            } catch (IOException | URISyntaxException e1) {
-			                e1.printStackTrace();
-			            }
-			        }
-			    });
-			    
-			    JPanel p2 = new JPanel();
-			    JButton ok = new JButton("Ok");
-			    p2.add(ok);
-			    getContentPane().add(p2, "South");
-				super.setLocationRelativeTo(this);
-				super.setTitle("PostgreSQL Explain Plan Studio " + applicationVersion());
+				downloadLink.addMouseListener(new MouseAdapter() {
+					@Override
+					public void mouseClicked(MouseEvent e) {
+						try {
+							Desktop.getDesktop().browse(new URI(strDownloadURL));
+						} catch (IOException | URISyntaxException e1) {
+							e1.printStackTrace();
+						}
+					}
+				});
 
-			    ok.addActionListener(new ActionListener() {
-			      public void actionPerformed(ActionEvent evt) {
-			        setVisible(false);
-			        dispose();
-			      }
-			    });
-			    setSize(500, 200);
+				supportLink.addMouseListener(new MouseAdapter() {
+					@Override
+					public void mouseClicked(MouseEvent e) {
+						try {
+							Desktop.getDesktop().browse(new URI(strSupportURL));
+						} catch (IOException | URISyntaxException e1) {
+							e1.printStackTrace();
+						}
+					}
+				});
 
-		  }
+				JPanel p2 = new JPanel();
+				JButton ok = new JButton("Ok");
+				p2.add(ok);
+				getContentPane().add(p2, "South");
+
+				ok.addActionListener(new ActionListener() {
+					public void actionPerformed(ActionEvent evt) {
+						setVisible(false);
+						dispose();
+					}
+				});
+				setSize(500, 200);
+				setLocationRelativeTo(owner);
+				Utils.centerDialogOnAppIfOutside(this, owner);
+			}
 		}
-		
+
 		helpMenuAboutItem.addActionListener(new ActionListener() {
 			public void actionPerformed(ActionEvent event) {
-		        AboutDialog aboutDialog = new AboutDialog();
-		        aboutDialog.setVisible(true);
-		      }
+				AboutDialog aboutDialog = new AboutDialog(MainFrame.this);
+				aboutDialog.setVisible(true);
+			}
 		});
 
 		return menuBar;

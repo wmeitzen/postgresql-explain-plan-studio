@@ -898,8 +898,16 @@ public class FormPanel extends JPanel {
 		}
 
 		JDialog.setDefaultLookAndFeelDecorated(true);
-		int response = JOptionPane.showConfirmDialog(null, msg, "Confirm",
-				JOptionPane.YES_NO_OPTION, messageType);
+		Window appWindow = SwingUtilities.getWindowAncestor(this);
+		Component confirmParent = appWindow != null ? appWindow : this;
+		JOptionPane pane = new JOptionPane(msg, messageType, JOptionPane.YES_NO_OPTION);
+		JDialog confirmDialog = pane.createDialog(confirmParent, "Confirm");
+		confirmDialog.setLocationRelativeTo(confirmParent);
+		Utils.centerDialogOnAppIfOutside(confirmDialog, confirmParent);
+		confirmDialog.setVisible(true);
+		confirmDialog.dispose();
+		Object selected = pane.getValue();
+		int response = selected instanceof Integer ? ((Integer) selected).intValue() : JOptionPane.CLOSED_OPTION;
 		if (response != JOptionPane.YES_OPTION) {
 			return;
 		}

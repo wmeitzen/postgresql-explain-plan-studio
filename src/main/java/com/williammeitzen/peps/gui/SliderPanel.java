@@ -1367,28 +1367,28 @@ public class SliderPanel extends JPanel implements Scrollable {
 			costSlider.setMaximum(5000);
 			costSlider.setMajorTickSpacing(100);
 
+			// Compact k/M ticks for large plans; enough fraction digits for tiny totals.
+			String[] tickLabels = Utils.formatCostSliderTickLabels(fltPlanTotalCost);
 			dblPercent = 0.25;
 			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
-					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost * dblPercent, costDisplayFractionDigits)));
+					new JLabel(tickLabels[0]));
 			dblPercent = 0.50;
 			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
-					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost * dblPercent, costDisplayFractionDigits)));
+					new JLabel(tickLabels[1]));
 			dblPercent = 0.75;
 			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
-					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost * dblPercent, costDisplayFractionDigits)));
+					new JLabel(tickLabels[2]));
 
 			if (bolShowProperties == true) { System.out.println("costSlider.getMajorTickSpacing(): " + costSlider.getMajorTickSpacing()); }
 			costSlider.setPaintTicks(true);
 			costSlider.setPaintLabels(true);
-		}
 
-		if (fltPlanTotalCost != null) {
-			strElapsedCost = Double.toString(fltPlanTotalCost);
+			strElapsedCost = tickLabels[3];
 			if (bolShowProperties == true) { System.out.println("strElapsedCost: " + strElapsedCost); }
-			//position.put(costSlider.getMaximum(), new JLabel(strElapsedCost));
-			position.put(costSlider.getMaximum(),
-					new JLabel(Utils.formatCostWithFractionDigits(fltPlanTotalCost, costDisplayFractionDigits)));
-			if (bolShowProperties == true) { System.out.println("dblRoundedToInt(" + fltPlanTotalCost + "): " + dblRoundedToInt(fltPlanTotalCost)); }
+			position.put(costSlider.getMaximum(), new JLabel(tickLabels[3]));
+			if (bolShowProperties == true) {
+				System.out.println("dblRoundedToInt(" + fltPlanTotalCost + "): " + dblRoundedToInt(fltPlanTotalCost));
+			}
 			costSlider.setLabelTable(position);
 		}
 	}
