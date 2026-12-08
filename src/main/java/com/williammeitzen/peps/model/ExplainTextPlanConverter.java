@@ -705,9 +705,25 @@ public final class ExplainTextPlanConverter {
 			return nodeType == null ? "" : nodeType;
 		}
 		String t = nodeType.trim().replaceAll("\\s+", " ");
+		Matcher async = Pattern.compile("(?i)^Async\\s+(.+)$").matcher(t);
+		if (async.matches()) {
+			t = async.group(1).trim();
+		}
 		Matcher parallel = Pattern.compile("(?i)^Parallel\\s+(.+)$").matcher(t);
 		if (parallel.matches()) {
 			t = parallel.group(1).trim();
+		}
+		Matcher hashSetOp = Pattern.compile("(?i)^HashSetOp(?:\\s+(.+))?$").matcher(t);
+		if (hashSetOp.matches()) {
+			return "SetOp";
+		}
+		Matcher foreignDml = Pattern.compile("(?i)^Foreign\\s+(Insert|Update|Delete)$").matcher(t);
+		if (foreignDml.matches()) {
+			return "Foreign Scan";
+		}
+		Matcher customProvider = Pattern.compile("(?i)^Custom\\s+Scan\\s*\\((.+)\\)$").matcher(t);
+		if (customProvider.matches()) {
+			return "Custom Scan";
 		}
 		Matcher dml = Pattern.compile("(?i)^(Insert|Update|Delete|Merge)$").matcher(t);
 		if (dml.matches() || (operation != null && !operation.isBlank()
@@ -766,6 +782,11 @@ public final class ExplainTextPlanConverter {
 		}
 
 		String t = original;
+		Matcher async = Pattern.compile("(?i)^Async\\s+(.+)$").matcher(t);
+		if (async.matches()) {
+			node.put("Async Capable", Boolean.TRUE);
+			t = async.group(1).trim();
+		}
 
 		// Parallel Seq Scan / Parallel Index Scan / …
 		Matcher parallel = Pattern.compile("(?i)^Parallel\\s+(.+)$").matcher(t);
@@ -779,6 +800,28 @@ public final class ExplainTextPlanConverter {
 			}
 			// Keep full text name (Parallel Seq Scan) as Node Type.
 			node.put("Node Type", capitalizeWords(original));
+			return;
+		}
+		Matcher hashSetOp = Pattern.compile("(?i)^HashSetOp(?:\\s+(.+))?$").matcher(t);
+		if (hashSetOp.matches()) {
+			node.put("Node Type", "SetOp");
+			node.put("Strategy", "Hashed");
+			String cmd = hashSetOp.group(1);
+			if (cmd != null && !cmd.isBlank()) {
+				node.put("Command", capitalizeWords(cmd));
+			}
+			return;
+		}
+		Matcher customProvider = Pattern.compile("(?i)^Custom\\s+Scan\\s*\\((.+)\\)$").matcher(t);
+		if (customProvider.matches()) {
+			node.put("Node Type", "Custom Scan");
+			node.put("Custom Plan Provider", customProvider.group(1).trim());
+			return;
+		}
+		Matcher foreignDml = Pattern.compile("(?i)^Foreign\\s+(Insert|Update|Delete)$").matcher(t);
+		if (foreignDml.matches()) {
+			node.put("Node Type", "Foreign Scan");
+			node.put("Operation", capitalizeWord(foreignDml.group(1)));
 			return;
 		}
 

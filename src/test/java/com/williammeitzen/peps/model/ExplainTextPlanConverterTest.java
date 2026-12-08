@@ -429,6 +429,35 @@ class ExplainTextPlanConverterTest {
 		assertEquals("Insert", insert.get("Operation"));
 		assertEquals("ModifyTable",
 				ExplainTextPlanConverter.resolveIconNodeType("Insert", null, "Insert", null));
+
+		JsonObject hashSetOp = new JsonObject();
+		ExplainTextPlanConverter.applyNormalizedNodeType(hashSetOp, "HashSetOp Except All");
+		assertEquals("SetOp", hashSetOp.get("Node Type"));
+		assertEquals("Hashed", hashSetOp.get("Strategy"));
+		assertEquals("Except All", hashSetOp.get("Command"));
+		assertEquals("SetOp",
+				ExplainTextPlanConverter.resolveIconNodeType("HashSetOp Except All", null, null, "Hashed"));
+
+		JsonObject foreignInsert = new JsonObject();
+		ExplainTextPlanConverter.applyNormalizedNodeType(foreignInsert, "Foreign Insert");
+		assertEquals("Foreign Scan", foreignInsert.get("Node Type"));
+		assertEquals("Insert", foreignInsert.get("Operation"));
+		assertEquals("Foreign Scan",
+				ExplainTextPlanConverter.resolveIconNodeType("Foreign Insert", null, "Insert", null));
+
+		JsonObject asyncForeign = new JsonObject();
+		ExplainTextPlanConverter.applyNormalizedNodeType(asyncForeign, "Async Foreign Scan");
+		assertEquals("Foreign Scan", asyncForeign.get("Node Type"));
+		assertEquals(Boolean.TRUE, asyncForeign.get("Async Capable"));
+		assertEquals("Foreign Scan",
+				ExplainTextPlanConverter.resolveIconNodeType("Async Foreign Scan", null, null, null));
+
+		JsonObject customProvider = new JsonObject();
+		ExplainTextPlanConverter.applyNormalizedNodeType(customProvider, "Custom Scan (example_provider)");
+		assertEquals("Custom Scan", customProvider.get("Node Type"));
+		assertEquals("example_provider", customProvider.get("Custom Plan Provider"));
+		assertEquals("Custom Scan",
+				ExplainTextPlanConverter.resolveIconNodeType("Custom Scan (example_provider)", null, null, null));
 	}
 
 	@Test
