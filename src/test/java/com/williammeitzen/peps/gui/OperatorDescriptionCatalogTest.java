@@ -131,6 +131,7 @@ class OperatorDescriptionCatalogTest {
 				+ "\"Alias\":\"peps_demo_dml\",\"Filter\":\"(peps_demo_dml.id = 3)\","
 				+ "\"Plan Rows\":1,\"Plan Width\":6,"
 				+ "\"Actual Rows\":1,\"Actual Loops\":1,"
+				+ "\"Rows Removed by Filter\":2523,"
 				+ "\"Output\":[\"peps_demo_dml.id\"]"
 				+ "}}]";
 		int planId = nextId++;
@@ -141,7 +142,7 @@ class OperatorDescriptionCatalogTest {
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
 		assertDescContains(planId, "Seq Scan",
 				"reads and emits data where", "peps_demo_dml.id = 3",
-				"in");
+				"in", "The filter", "removes", "2.5k rows", "and emits the rest");
 		JsonObject scan = Database.row(
 				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + planId + " and node_type = 'Seq Scan'");
@@ -149,6 +150,33 @@ class OperatorDescriptionCatalogTest {
 		assertFalse(desc.contains("applying Filter"), desc);
 		assertFalse(desc.contains("all data"), desc);
 		assertFalse(desc.contains("weighing"), desc);
+	}
+
+	@Test
+	void seqScanFilterSentenceTruncatesAndUsesApproxRowsRemoved() throws Exception {
+		String longFilter = "c.is_active AND (c.customer_type <> 'internal')";
+		String json = "[{\"Plan\":{"
+				+ "\"Node Type\":\"Seq Scan\",\"Relation Name\":\"customers\","
+				+ "\"Alias\":\"c\",\"Filter\":\"" + longFilter + "\","
+				+ "\"Plan Rows\":24612,\"Plan Width\":40,"
+				+ "\"Actual Rows\":24182,\"Actual Loops\":3,"
+				+ "\"Rows Removed by Filter\":841"
+				+ "}}]";
+		int planId = nextId++;
+		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
+				+ planId + ", 'seq-filter-trunc-" + planId + "');");
+		graph.clearPlanData(planId);
+		assertTrue(graph.buildPlanData(planId, json));
+		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
+		JsonObject scan = Database.row(
+				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId + " and node_type = 'Seq Scan'");
+		String desc = graph.getOperatorDescription(scan.getInteger("id"));
+		assertTrue(desc.contains("reads and emits data where <b>c.is_active AND (c.customer_type &lt;&gt; 'internal')</b>"),
+				desc);
+		assertTrue(desc.contains(
+				"The filter <b>c.is_active AND (c.customer_type ...</b> removes ~2.5k rows and emits the rest."),
+				desc);
 	}
 
 	@Test

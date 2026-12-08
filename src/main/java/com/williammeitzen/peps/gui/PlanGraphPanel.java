@@ -11303,6 +11303,7 @@ order by id_explain_plan_property;
 						+ ", total_actual_rows, total_estimated_rows\n"
 						+ ", actual_data_size_bytes, estimated_data_size_bytes\n"
 						+ ", total_actual_rows_is_exact, total_actual_mass_is_exact\n"
+						+ ", total_rows_removed_by_filter, total_rows_removed_by_filter_is_exact\n"
 						+ ", heap_fetches, actual_loops\n"
 						+ ", coalesce(operator_display_number, id_explain_plan_property) as n\n"
 						+ "from explain_plan_operator_annotations\n"
@@ -11727,11 +11728,45 @@ order by id_explain_plan_property;
 		if (!rel.isEmpty()) {
 			normal.append(" in ").append(boldHtml(rel));
 		}
+		StringBuilder sb = new StringBuilder();
 		if (isNeverExecutedLoops(row.get("actual_loops"))) {
-			return "Normally, this " + titleBold + " " + normal
-					+ ", but since Actual Loops = 0, the operator was never executed.";
+			sb.append("Normally, this ").append(titleBold).append(' ').append(normal)
+					.append(", but since Actual Loops = 0, the operator was never executed.");
+		} else {
+			sb.append("This ").append(titleBold).append(' ').append(normal).append('.');
 		}
-		return "This " + titleBold + " " + normal + ".";
+		appendSeqScanFilterRemoval(sb, filter, row);
+		return sb.toString();
+	}
+
+	/**
+	 * When a Seq Scan has a Filter and Rows Removed by Filter &gt; 0, append
+	 * {@code The filter <expr> removes [~]N rows and emits the rest.} with the
+	 * expression truncated to 32 characters.
+	 */
+	private void appendSeqScanFilterRemoval(StringBuilder sb, String filter, JsonObject row) {
+		if (filter == null || filter.isEmpty()) {
+			return;
+		}
+		Double removed = toDouble(row.get("total_rows_removed_by_filter"));
+		if (removed == null || !Double.isFinite(removed.doubleValue()) || removed.doubleValue() <= 0d) {
+			return;
+		}
+		boolean exact = true;
+		Object exactFlag = row.get("total_rows_removed_by_filter_is_exact");
+		if (exactFlag instanceof Number) {
+			exact = ((Number) exactFlag).intValue() == 1;
+		} else if (exactFlag != null) {
+			String s = exactFlag.toString().trim();
+			exact = "1".equals(s) || "true".equalsIgnoreCase(s);
+		}
+		String truncated = truncatePlanText(filter, 32);
+		sb.append(" The filter ").append(boldHtml(truncated)).append(" removes ");
+		if (!exact) {
+			sb.append('~');
+		}
+		// Utils.units already includes a " rows" / "k rows" suffix
+		sb.append(Utils.units(removed.doubleValue())).append(" and emits the rest.");
 	}
 
 	/** Filter / Cond / Merge Cond / Hash Cond with outer parentheses removed. */
