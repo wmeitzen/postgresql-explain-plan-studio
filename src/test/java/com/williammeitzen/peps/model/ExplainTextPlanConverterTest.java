@@ -238,6 +238,47 @@ class ExplainTextPlanConverterTest {
 	}
 
 	@Test
+	void parsesMergeCondIndexSearchesAndTidCond() throws Exception {
+		JsonObject merge = planFromText(""
+				+ "Merge Join  (cost=1.00..2.00 rows=1 width=8)"
+				+ " (actual time=0.01..0.02 rows=1 loops=1)\n"
+				+ "  Merge Cond: (a.id = b.id)\n"
+				+ "  ->  Index Scan using a_pkey on a  (cost=0.00..1.00 rows=1 width=4)"
+				+ " (actual time=0.001..0.001 rows=1 loops=1)\n"
+				+ "        Index Cond: (id = 1)\n"
+				+ "        Index Searches: 3\n");
+		assertEquals("Merge Join", merge.get("Node Type"));
+		assertEquals("a.id = b.id", merge.get("Merge Cond"));
+		JsonObject index = (JsonObject) ((JsonArray) merge.get("Plans")).get(0);
+		assertEquals(3L, ((Number) index.get("Index Searches")).longValue());
+
+		JsonObject tid = planFromText(""
+				+ "Tid Range Scan on aa  (cost=0.00..1.00 rows=1 width=6)\n"
+				+ "  TID Cond: ((aa.ctid >= '(0,1)'::tid) AND (aa.ctid < '(8,0)'::tid))\n");
+		assertEquals("Tid Range Scan", tid.get("Node Type"));
+		assertEquals("(aa.ctid >= '(0,1)') AND (aa.ctid < '(8,0)')", tid.get("TID Cond"));
+	}
+
+	@Test
+	void parsesIoTimingsAndTuplesLine() throws Exception {
+		JsonObject scan = planFromText(""
+				+ "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)"
+				+ " (actual time=0.01..0.02 rows=1 loops=1)\n"
+				+ "  I/O Timings: shared read=412.731, temp read=91.284 write=103.551\n");
+		assertEquals(412.731d, ((Number) scan.get("Shared I/O Read Time")).doubleValue(), 0.0001);
+		assertEquals(91.284d, ((Number) scan.get("Temp I/O Read Time")).doubleValue(), 0.0001);
+		assertEquals(103.551d, ((Number) scan.get("Temp I/O Write Time")).doubleValue(), 0.0001);
+
+		JsonObject merge = planFromText(""
+				+ "ModifyTable  (cost=0.00..1.00 rows=0 width=0)"
+				+ " (actual time=0.01..0.02 rows=0 loops=1)\n"
+				+ "  Tuples: inserted=1 updated=2 deleted=1\n");
+		assertEquals(1L, ((Number) merge.get("Tuples Inserted")).longValue());
+		assertEquals(2L, ((Number) merge.get("Tuples Updated")).longValue());
+		assertEquals(1L, ((Number) merge.get("Tuples Deleted")).longValue());
+	}
+
+	@Test
 	void bitmapIndexScanWithoutIndexNameDoesNotKeepDanglingOn() throws Exception {
 		String text = ""
 				+ "Bitmap Heap Scan on orderitemattribute a"

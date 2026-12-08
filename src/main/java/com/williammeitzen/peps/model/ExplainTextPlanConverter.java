@@ -45,6 +45,8 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Output:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern HASH_COND = Pattern.compile(
 			"^\\s*Hash Cond:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern MERGE_COND = Pattern.compile(
+			"^\\s*Merge Cond:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern JOIN_FILTER = Pattern.compile(
 			"^\\s*Join Filter:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern ONE_TIME_FILTER = Pattern.compile(
@@ -55,6 +57,25 @@ public final class ExplainTextPlanConverter {
 			"^\\s*Index Cond:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern RECHECK_COND = Pattern.compile(
 			"^\\s*Recheck Cond:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern TID_COND = Pattern.compile(
+			"^\\s*TID Cond:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+	/** PG 18+ index descent count, e.g. {@code Index Searches: 3}. */
+	private static final Pattern INDEX_SEARCHES = Pattern.compile(
+			"^\\s*Index Searches:\\s*([\\d.]+)\\s*$", Pattern.CASE_INSENSITIVE);
+	/**
+	 * {@code I/O Timings: shared read=412.731, temp read=91.284 write=103.551}
+	 * → Shared/Local/Temp I/O Read|Write Time (FORMAT JSON names).
+	 */
+	private static final Pattern IO_TIMINGS = Pattern.compile(
+			"^\\s*I/O Timings:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern IO_TIMING_SCOPE = Pattern.compile(
+			"(?i)(shared(?:/local)?|local|temp)\\s+((?:read|write)=[\\d.]+(?:\\s+(?:read|write)=[\\d.]+)*)");
+	/**
+	 * ModifyTable / Merge ANALYZE line, e.g.
+	 * {@code Tuples: inserted=1 updated=2 deleted=1}.
+	 */
+	private static final Pattern TUPLES_LINE = Pattern.compile(
+			"^\\s*Tuples:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SORT_KEY = Pattern.compile(
 			"^\\s*Sort Key:\\s*(.+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern PRESORTED_KEY = Pattern.compile(
@@ -539,6 +560,8 @@ public final class ExplainTextPlanConverter {
 				|| t.startsWith("Storage:") || t.startsWith("Disk:") || t.startsWith("Conflict")
 				|| t.startsWith("WAL:") || t.startsWith("JIT:")
 				|| t.startsWith("Subplans Removed:") || t.startsWith("Target Tables:")
+				|| t.startsWith("Index Searches:") || t.startsWith("I/O Timings:")
+				|| t.startsWith("Merge Cond:") || t.startsWith("TID Cond:")
 				|| t.matches("(?i)^Buckets:\\s*.*") || t.matches("(?i)^Memory:\\s*.*")) {
 			return true;
 		}
@@ -560,11 +583,14 @@ public final class ExplainTextPlanConverter {
 			return false;
 		}
 		if (body.startsWith("Buffers:") || body.startsWith("Output:") || body.startsWith("Workers ")
-				|| body.startsWith("Hash Cond:") || body.startsWith("Join Filter:")
+				|| body.startsWith("Hash Cond:") || body.startsWith("Merge Cond:")
+				|| body.startsWith("Join Filter:")
 				|| body.startsWith("One-Time Filter:") || body.startsWith("Filter:")
-				|| body.startsWith("Index Cond:")
+				|| body.startsWith("Index Cond:") || body.startsWith("TID Cond:")
 				|| body.startsWith("Recheck Cond:") || body.startsWith("Sort Key:")
 				|| body.startsWith("Sort Method:") || body.startsWith("Group Key:")
+				|| body.startsWith("Index Searches:") || body.startsWith("I/O Timings:")
+				|| body.startsWith("Tuples:")
 				|| body.startsWith("CTE Name:") || body.startsWith("Inner Unique:")
 				|| body.startsWith("Outer Unique:") || body.startsWith("Planning")
 				|| body.startsWith("Execution")) {
@@ -1052,11 +1078,28 @@ public final class ExplainTextPlanConverter {
 			return;
 		}
 		putExpressionIfMatch(node, body, HASH_COND, "Hash Cond");
+		putExpressionIfMatch(node, body, MERGE_COND, "Merge Cond");
 		putExpressionIfMatch(node, body, JOIN_FILTER, "Join Filter");
 		putExpressionIfMatch(node, body, ONE_TIME_FILTER, "One-Time Filter");
 		putExpressionIfMatch(node, body, FILTER, "Filter");
 		putExpressionIfMatch(node, body, INDEX_COND, "Index Cond");
 		putExpressionIfMatch(node, body, RECHECK_COND, "Recheck Cond");
+		putExpressionIfMatch(node, body, TID_COND, "TID Cond");
+		Matcher indexSearches = INDEX_SEARCHES.matcher(body);
+		if (indexSearches.matches()) {
+			node.put("Index Searches", parseRowCount(indexSearches.group(1)));
+			return;
+		}
+		Matcher ioTimings = IO_TIMINGS.matcher(body);
+		if (ioTimings.matches()) {
+			parseIoTimings(node, ioTimings.group(1));
+			return;
+		}
+		Matcher tuplesLine = TUPLES_LINE.matcher(body);
+		if (tuplesLine.matches()) {
+			parseTuplesLine(node, tuplesLine.group(1));
+			return;
+		}
 		if (putSortMethodLine(node, body)) {
 			return;
 		}
@@ -1353,6 +1396,56 @@ public final class ExplainTextPlanConverter {
 				if (key != null) {
 					node.put(key, value);
 				}
+			}
+		}
+	}
+
+	/**
+	 * Text {@code I/O Timings: shared read=…, temp read=… write=…} → FORMAT JSON
+	 * {@code Shared I/O Read Time} / {@code Temp I/O Write Time} / …
+	 */
+	private static void parseIoTimings(JsonObject node, String timingsText) {
+		if (timingsText == null || timingsText.isBlank()) {
+			return;
+		}
+		Matcher scope = IO_TIMING_SCOPE.matcher(timingsText);
+		while (scope.find()) {
+			String rawScope = scope.group(1).toLowerCase(Locale.ROOT);
+			String jsonScope;
+			if (rawScope.startsWith("shared")) {
+				jsonScope = "Shared";
+			} else if (rawScope.startsWith("local")) {
+				jsonScope = "Local";
+			} else if (rawScope.startsWith("temp")) {
+				jsonScope = "Temp";
+			} else {
+				continue;
+			}
+			Matcher kv = Pattern.compile("(?i)(read|write)=([\\d.]+)").matcher(scope.group(2));
+			while (kv.find()) {
+				String kind = kv.group(1).equalsIgnoreCase("read") ? "Read" : "Write";
+				node.put(jsonScope + " I/O " + kind + " Time", Double.valueOf(kv.group(2)));
+			}
+		}
+	}
+
+	/**
+	 * Text {@code Tuples: inserted=1 updated=2 deleted=1} → FORMAT JSON sibling fields.
+	 */
+	private static void parseTuplesLine(JsonObject node, String tuplesText) {
+		if (tuplesText == null || tuplesText.isBlank()) {
+			return;
+		}
+		Matcher kv = Pattern.compile("(?i)(inserted|updated|deleted)=(\\d+)").matcher(tuplesText);
+		while (kv.find()) {
+			String kind = kv.group(1).toLowerCase(Locale.ROOT);
+			long value = Long.parseLong(kv.group(2));
+			if ("inserted".equals(kind)) {
+				node.put("Tuples Inserted", value);
+			} else if ("updated".equals(kind)) {
+				node.put("Tuples Updated", value);
+			} else if ("deleted".equals(kind)) {
+				node.put("Tuples Deleted", value);
 			}
 		}
 	}

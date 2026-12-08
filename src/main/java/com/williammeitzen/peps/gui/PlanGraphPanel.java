@@ -5511,7 +5511,7 @@ from explain_plan_operator_annotations
 						strSouth3Text = jsnObject.getString("merge_cond");
 						strSouth3Text = removeDatatypes(strSouth3Text);
 						strSouth3Text = removeParenthesis(strSouth3Text);
-						strSouth3Text = prefaceAndTruncate("Merge cond: ", strSouth3Text, 40);
+						strSouth3Text = prefaceAndTruncate("", strSouth3Text, 40);
 						strSouth4Text = jsnObject.getString("join_filter");
 						strSouth4Text = removeDatatypes(strSouth4Text);
 						strSouth4Text = removeParenthesis(strSouth4Text);
@@ -5524,7 +5524,7 @@ from explain_plan_operator_annotations
 						strSouth2Text = jsnObject.getString("merge_cond");
 						strSouth2Text = removeDatatypes(strSouth2Text);
 						strSouth2Text = removeParenthesis(strSouth2Text);
-						strSouth2Text = prefaceAndTruncate("Merge cond: ", strSouth2Text, 40);
+						strSouth2Text = prefaceAndTruncate("", strSouth2Text, 40);
 						strSouth3Text = jsnObject.getString("join_filter");
 						strSouth3Text = removeDatatypes(strSouth3Text);
 						strSouth3Text = removeParenthesis(strSouth3Text);
