@@ -136,7 +136,8 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private boolean suppressDiagramBusyCursor = false;
 
 	private Integer GRAPH_TOP_MARGIN = 25; // zoom has no effect on margins
-	private Integer GRAPH_LEFT_MARGIN = 0; // zoom has no effect on margins
+	/** Frames the leftmost operator box stroke (column layout starts at x=0). */
+	private Integer GRAPH_LEFT_MARGIN = 25; // zoom has no effect on margins
 	private Integer GRAPH_BOTTOM_MARGIN = 50; // zoom has no effect on margins
 	private Integer GRAPH_RIGHT_MARGIN = 50; // zoom has no effect on margins
 	private Color OPERATOR_BOX_COLOR = new Color(0x47, 0x55, 0x69); // slate
