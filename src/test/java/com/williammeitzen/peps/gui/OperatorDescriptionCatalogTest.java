@@ -232,7 +232,8 @@ class OperatorDescriptionCatalogTest {
 		assertDescContains(planId, "CTE Scan", "cte1", "materialized");
 		assertDescContains(planId, "Bitmap Heap Scan", "reads and emits rows in", "orders", "Bitmap Index Scan");
 		assertDescContains(planId, "Bitmap Index Scan", "orders_pkey", "mark matching row locations",
-				"row count appears instead of mass", "mass cannot be determined");
+				"row count is shown because the", "emits bitmaps, not row data (Plan Width = 0)",
+				"mass cannot be calculated");
 		assertDescContains(planId, "Index Only Scan", "finds rows in", "items_pkey");
 
 		JsonObject heapSouth = Database.row(

@@ -11279,8 +11279,8 @@ order by id_explain_plan_property;
 	 *     object and any Filter / Cond. Seq Scan uses
 	 *     {@code reads and emits [all data|data where …]}. Index Scan / Index Only
 	 *     keep a named Output emit list. No row, column, or mass tail. Bitmap Index
-	 *     Scan notes that row count appears instead of mass when Mass is selected
-	 *     (cannot be determined / estimated).</li>
+	 *     Scan notes that row count is shown when Mass is selected because it emits
+	 *     bitmaps (Plan Width = 0), so mass cannot be calculated.</li>
 	 * <li><b>Combiners</b> (joins, Gather, Append, Sort, Hash, Memoize, …): mechanism
 	 *     only.</li>
 	 * <li><b>Projectors / writers</b> (Aggregate, WindowAgg, Result, ModifyTable):
@@ -11877,11 +11877,8 @@ order by id_explain_plan_property;
 		LineThicknesses thickness = getLineThicknessBy();
 		if (thickness == LineThicknesses.ACTUAL_DATA_MASS
 				|| thickness == LineThicknesses.ESTIMATED_DATA_MASS) {
-			String massVerb = thickness == LineThicknesses.ESTIMATED_DATA_MASS
-					? "estimated"
-					: "determined";
-			sb.append(" The row count appears instead of mass because mass cannot be ")
-					.append(massVerb).append(".");
+			sb.append(" The row count is shown because the ").append(titleBold)
+					.append(" emits bitmaps, not row data (Plan Width = 0), so mass cannot be calculated.");
 		}
 		return sb.toString();
 	}
