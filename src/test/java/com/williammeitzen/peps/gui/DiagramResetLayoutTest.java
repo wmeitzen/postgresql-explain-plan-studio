@@ -72,10 +72,16 @@ class DiagramResetLayoutTest {
 				}
 				DefaultSingleCDockable graph = dockable(diagram, "graphDockable");
 				DefaultSingleCDockable zoom = dockable(diagram, "zoomDockable");
+				DefaultSingleCDockable sliders = dockable(diagram, "slidersDockable");
 				DefaultSingleCDockable props = dockable(diagram, "propertiesDockable");
 				assertTrue(graph.getContentPane().getWidth() > 500, "Graph should be wide");
 				assertTrue(graph.getContentPane().getHeight() > 300, "Graph should be tall");
-				assertTrue(zoom.getContentPane().getWidth() < 250, "Zoom should be a narrow side strip");
+				assertTrue(zoom.getContentPane().getWidth() < 250, "Zoom should be a narrow strip");
+				assertTrue(zoom.getContentPane().getHeight() < graph.getContentPane().getHeight(),
+						"Zoom should sit in the bottom strip beside Sliders");
+				assertTrue(sliders.getContentPane().getLocationOnScreen().x
+								< zoom.getContentPane().getLocationOnScreen().x,
+						"Zoom should be to the right of Sliders");
 				assertTrue(props.getContentPane().getWidth() > 250, "Properties should be a side panel");
 			} catch (Exception ex) {
 				throw new RuntimeException(ex);
@@ -117,7 +123,9 @@ class DiagramResetLayoutTest {
 				System.out.println("SHARED zoom=" + zoom.getContentPane().getWidth() + "x"
 						+ zoom.getContentPane().getHeight() + " graph=" + graph.getContentPane().getWidth()
 						+ "x" + graph.getContentPane().getHeight());
-				assertTrue(zoom.getContentPane().getWidth() < 250, "Zoom should be a narrow side strip");
+				assertTrue(zoom.getContentPane().getWidth() < 250, "Zoom should be a narrow strip");
+				assertTrue(zoom.getContentPane().getHeight() < graph.getContentPane().getHeight(),
+						"Zoom should sit in the bottom strip beside Sliders");
 			} catch (Exception ex) {
 				throw new RuntimeException(ex);
 			} finally {

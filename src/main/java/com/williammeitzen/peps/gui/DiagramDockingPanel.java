@@ -36,8 +36,9 @@ import bibliothek.util.xml.XElement;
 import bibliothek.util.xml.XIO;
 
 /**
- * Nested docking host for a single Plan Diagram tab: Graph, Zoom, Properties,
- * Sliders, and SQL can be rearranged only inside this panel (no float out to the desktop).
+ * Nested docking host for a single Plan Diagram tab: Graph, Properties, SQL,
+ * Sliders, and Zoom (default: Zoom to the right of Sliders) can be rearranged
+ * only inside this panel (no float out to the desktop).
  * Layout XML is shared via {@code config.diagram_docking_layout}.
  */
 public class DiagramDockingPanel extends JPanel {
@@ -240,7 +241,7 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	/**
-	 * Fresh-install diagram layout: Graph, Zoom strip, Properties, Sliders, SQL — all visible.
+	 * Fresh-install diagram layout: Graph, Properties/SQL, Sliders with Zoom to its right — all visible.
 	 * Clears any persisted diagram docking XML so the next launch stays reset too.
 	 */
 	public void resetToDefaultLayout() {
@@ -409,27 +410,28 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	/**
-	 * Redeploy Graph | Zoom | Properties / SQL | Sliders from intended wants.
+	 * Redeploy Graph | Properties / SQL | Sliders + Zoom from intended wants.
 	 * Closing a dockable clears Docking Frames location history; plain
 	 * {@code setVisible(true)} often restores it in the wrong split. Redeploying
 	 * puts each panel back in the intended strip. Properties and SQL share the
-	 * right-hand inspector stack; Sliders stay in the bottom strip.
+	 * right-hand inspector stack; Sliders sit in the bottom strip with Zoom
+	 * immediately to their right (under the graph).
 	 */
 	private void redeployDefaultLayout() {
 		suppressVisibilityTracking = true;
 		try {
 			CGrid grid = new CGrid(control);
 			if (zoomDockable != null) {
-				grid.add(0, 0, 4.0, 4.6, graphDockable);
-				grid.add(4.0, 0, 0.7, 4.6, zoomDockable);
+				grid.add(0, 0, 4.7, 4.6, graphDockable);
+				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
+				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
+				grid.add(0, 4.6, 4.0, 1.4, slidersDockable);
+				grid.add(4.0, 4.6, 0.7, 1.4, zoomDockable);
+			} else {
+				grid.add(0, 0, 4.7, 4.6, graphDockable);
 				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
 				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
 				grid.add(0, 4.6, 4.7, 1.4, slidersDockable);
-			} else {
-				grid.add(0, 0, 4.0, 4.6, graphDockable);
-				grid.add(4.0, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
-				grid.select(4.0, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 4.6, 4.0, 1.4, slidersDockable);
 			}
 			control.getContentArea().deploy(grid);
 
