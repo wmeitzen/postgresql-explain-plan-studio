@@ -681,9 +681,9 @@ public class PlanDiagramToolbar extends JPanel {
 		}
 		switch (value) {
 		case ACTUAL_DATA_MASS:
-			return "Actual Mass";
+			return "Mass (Actual Rows)";
 		case ESTIMATED_DATA_MASS:
-			return "Estimated Mass";
+			return "Mass (Estimated Rows)";
 		case ACTUAL_ROWS:
 			return "Actual Rows";
 		case ESTIMATED_ROWS:

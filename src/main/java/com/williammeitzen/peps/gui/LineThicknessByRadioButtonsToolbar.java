@@ -39,10 +39,10 @@ public class LineThicknessByRadioButtonsToolbar extends JToolBar implements Acti
 		
 		lineThicknessByButtonGroup = new ButtonGroup();
 
-		lineThicknessByActualMassButton = new JRadioButton("Actual Mass");
+		lineThicknessByActualMassButton = new JRadioButton("Mass (Actual Rows)");
 		lineThicknessByActualMassButton.addActionListener(this);
 
-		lineThicknessByEstimatedMassButton = new JRadioButton("Estimated Mass");
+		lineThicknessByEstimatedMassButton = new JRadioButton("Mass (Estimated Rows)");
 		lineThicknessByEstimatedMassButton.addActionListener(this);
 
 		lineThicknessByActualRowsButton = new JRadioButton("Actual Rows");

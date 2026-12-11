@@ -306,7 +306,7 @@ class OperatorDescriptionCatalogTest {
 				+ planId + ", 'bitmap-mass-" + planId + "');");
 		graph.clearPlanData(planId);
 		assertTrue(graph.buildPlanData(planId, json));
-		// Default Line Thickness is Actual Mass; bitmap nodes should still label by rows.
+		// Default Line Thickness is Mass (Actual Rows); bitmap nodes should still label by rows.
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
 
 		assertDescContains(planId, "BitmapOr", "Plan Width is 0", "Line Thickness is Mass",

@@ -163,13 +163,15 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private int ARROW_MINIMUM_HORIZONTAL_DISTANCE = 15;
 	
 	private String ACTUAL_MASS_ARROW_FONT_NAME = "Arial";
-	private int ACTUAL_MASS_ARROW_FONT_STYLE = Font.BOLD;
+	/** Plain: mass is actual/estimated rows × Plan Width, not measured bytes. */
+	private int ACTUAL_MASS_ARROW_FONT_STYLE = Font.PLAIN;
 	private int ACTUAL_MASS_ARROW_FONT_SIZE = 13;
 	private Color ACTUAL_MASS_ARROW_FONT_COLOR = new Color(0xDC, 0x26, 0x26);
 	
 	private String ESTIMATED_MASS_ARROW_FONT_NAME = "Arial";
 	private int ESTIMATED_MASS_ARROW_FONT_STYLE = Font.PLAIN;
-	private int ESTIMATED_MASS_ARROW_FONT_SIZE = 12;
+	/** Same size as actual-mass arrows; both are Plan Width estimates. */
+	private int ESTIMATED_MASS_ARROW_FONT_SIZE = 13;
 	private Color ESTIMATED_MASS_ARROW_FONT_COLOR = new Color(0xDC, 0x26, 0x26);
 	
 	private String ACTUAL_ROWS_ARROW_FONT_NAME = "Arial";
@@ -5737,9 +5739,9 @@ from explain_plan_operator_annotations
 			strSQL += "  when (select total_actual_rows from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select printf('%,d', total_actual_rows) from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
 			strSQL += ", south_2_text = 'Estimated rows: ' || case\n";
 			strSQL += "  when (select plan_rows from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select printf('%,d', plan_rows) from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
-			strSQL += ", south_3_text = 'Actual data mass: ' || case\n";
+			strSQL += ", south_3_text = 'Mass (Actual Rows): ' || case\n";
 			strSQL += "  when (select actual_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select actual_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
-			strSQL += ", south_4_text = 'Estimated data mass: ' || case\n";
+			strSQL += ", south_4_text = 'Mass (Estimated Rows): ' || case\n";
 			strSQL += "  when (select estimated_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select estimated_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
 			strSQL += "where EPOA.id_explain_plan = " + intIDExplainPlan + "\n";
 			strSQL += "and EPOA.id_explain_plan_property = -1;\n";
@@ -6272,7 +6274,7 @@ from explain_plan_operator_workers
 
 		// assign values
 		strSQL = "update explain_plan_operator_workers as EPOW set\n"
-			+ "actual_data_size_label_string = " + returnLabelStringColumnAssignment("Actual Mass: {percentage}% ({units})", "Actual Mass: {units}", "actual_data_size_percentage_string", "actual_data_size_units_string") + "\n"
+			+ "actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: {units}", "actual_data_size_percentage_string", "actual_data_size_units_string") + "\n"
 			+ ", actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: {units}", "actual_rows_percentage_string", "actual_rows_units_string") + "\n"
 			+ ", difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: {units}", "difference_time_percentage_string", "difference_time_units_string") + "\n" 
 			+ ", exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: {units}", "exclusive_time_percentage_string", "exclusive_time_units_string") + "\n" 
@@ -6318,7 +6320,7 @@ from explain_plan_operator_annotations
 */
 		// assign values
 		strSQL = "update explain_plan_operator_annotations as EPOA set\n"
-			+ "parallel_leader_actual_data_size_label_string = " + returnLabelStringColumnAssignment("Actual Mass: {percentage}% ({units})", "Actual Mass: {units}", "parallel_leader_actual_data_size_percentage_string", "parallel_leader_actual_data_size_units_string") + "\n"
+			+ "parallel_leader_actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: {units}", "parallel_leader_actual_data_size_percentage_string", "parallel_leader_actual_data_size_units_string") + "\n"
 			+ ", parallel_leader_actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: {units}", "parallel_leader_actual_rows_percentage_string", "parallel_leader_actual_rows_units_string") + "\n"
 			+ ", parallel_leader_difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: {units}", "parallel_leader_difference_time_percentage_string", "parallel_leader_difference_time_units_string") + "\n" // already set, I think
 			+ ", parallel_leader_exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: {units}", "parallel_leader_exclusive_time_percentage_string", "parallel_leader_exclusive_time_units_string") + "\n" 
@@ -6879,7 +6881,7 @@ from explain_plan_operator_annotations order by id_explain_plan_property, worker
 		// Bitmap Index Scan / BitmapAnd / BitmapOr emit TID bitmaps only: Plan Width is
 		// always 0 (no columns), so mass is meaningless. Prefer row counts under Mass.
 		// BitmapAnd/Or also always report Actual Rows as 0 (Postgres limitation), so use
-		// estimated rows when Actual Mass is selected.
+		// estimated rows when Mass (Actual Rows) is selected.
 		if ("ACTUAL_DATA_MASS".equals(strLineThicknessBy) || "ESTIMATED_DATA_MASS".equals(strLineThicknessBy)) {
 			strSQL += "update explain_plan_operator_annotations set\n"
 					+ "arrow_text = case\n"
@@ -10391,7 +10393,7 @@ order by id_explain_plan_property;
 		StringBuilder block = new StringBuilder();
 		if (massOutOfBalance && actualMassBytes != null) {
 			double expectedMass = actualMassBytes.doubleValue() * evenSplitPct / 100.0;
-			block.append("Actual Mass is expected to be near ")
+			block.append("Mass is expected to be near ")
 					.append(formatExpectationPercent(evenSplitPct))
 					.append(" (")
 					.append(Utils.bytesExtraPrecision(expectedMass))
@@ -10689,12 +10691,12 @@ order by id_explain_plan_property;
 					"from explain_plan_operator_annotations\n" +
 					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_2_text is not null\n" +
 					"UNION ALL\n" +
-					"select 0, 4, 'Actual data mass',\n" +
+					"select 0, 4, 'Mass (Actual Rows)',\n" +
 					"  case when instr(south_3_text, ': ') > 0 then substr(south_3_text, instr(south_3_text, ': ') + 2) else south_3_text end\n" +
 					"from explain_plan_operator_annotations\n" +
 					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_3_text is not null\n" +
 					"UNION ALL\n" +
-					"select 0, 5, 'Estimated data mass',\n" +
+					"select 0, 5, 'Mass (Estimated Rows)',\n" +
 					"  case when instr(south_4_text, ': ') > 0 then substr(south_4_text, instr(south_4_text, ': ') + 2) else south_4_text end\n" +
 					"from explain_plan_operator_annotations\n" +
 					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_4_text is not null\n" +
