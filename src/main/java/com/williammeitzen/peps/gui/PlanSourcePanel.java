@@ -1184,15 +1184,23 @@ public class PlanSourcePanel extends JPanel {
 			showJsonPlanExecutionError("Could not build the plan diagram from the pasted plan.");
 			return;
 		}
-		String displayPlan = anonymize ? getJsonPlanTextForDiagram() : pasted;
 		BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
 		model.label = "Pasted plan";
 		model.batchSql = pasted;
-		model.planText = displayPlan;
-		model.planTabTitle = BatchResultsHost.planTabTitleFor(displayPlan);
 		model.showDiagramTab = batchResultsHost != null && batchResultsHost.getSharedDiagram() != null;
 		model.hostSharedDiagram = model.showDiagramTab;
-		model.selectTab = BatchResultsHost.TAB_DIAGRAM;
+		if (anonymize) {
+			// Editor already has the original; results show the scrubbed plan + diagram.
+			String displayPlan = getJsonPlanTextForDiagram();
+			model.planText = displayPlan;
+			model.planTabTitle = "Anonymized " + BatchResultsHost.planTabTitleFor(displayPlan);
+			model.diagramTabTitle = "Anonymized Diagram";
+			model.selectTab = model.diagramTabTitle;
+		} else {
+			// Plan text is already in the editor tab — only show the diagram (no tab strip).
+			model.planText = null;
+			model.selectTab = BatchResultsHost.TAB_DIAGRAM;
+		}
 		if (batchResultsHost != null) {
 			batchResultsHost.showGroups(java.util.List.of(model));
 		}

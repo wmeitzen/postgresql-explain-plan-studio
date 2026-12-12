@@ -285,7 +285,10 @@ public class BatchResultsHost extends JPanel {
 				hint.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
 				diagramHost.add(hint, BorderLayout.NORTH);
 			}
-			tabs.addTab(TAB_DIAGRAM, diagramHost);
+			String diagramTitle = model.diagramTabTitle != null && !model.diagramTabTitle.isBlank()
+					? model.diagramTabTitle
+					: TAB_DIAGRAM;
+			tabs.addTab(diagramTitle, diagramHost);
 		}
 		if (model.resultsComponent != null) {
 			tabs.addTab(TAB_RESULTS, model.resultsComponent);
@@ -435,6 +438,8 @@ public class BatchResultsHost extends JPanel {
 		public String planText;
 		/** Override for plan result tab; default from {@link #planTabTitleFor(String)}. */
 		public String planTabTitle;
+		/** Override for the diagram tab title; default {@link #TAB_DIAGRAM}. */
+		public String diagramTabTitle;
 		public boolean showDiagramTab;
 		public boolean hostSharedDiagram;
 		public boolean statusOnly;
