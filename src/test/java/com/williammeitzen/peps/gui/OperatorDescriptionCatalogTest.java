@@ -80,7 +80,8 @@ class OperatorDescriptionCatalogTest {
 
 		int gmId = ingest("explain-text/12-parallel-workers-detail-and-planning.txt");
 		assertDescContains(gmId, "Gather Merge", "preserving any ordering", "from");
-		assertDescContains(gmId, "Parallel Seq Scan", "reads and emits data where", "parallel_test");
+		assertDescContains(gmId, "Parallel Seq Scan", "reads", "from", "parallel_test",
+				"emits the", "that match");
 		assertDescContains(gmId, "Sort", "sorts", "data_value");
 	}
 
@@ -141,14 +142,15 @@ class OperatorDescriptionCatalogTest {
 		assertTrue(graph.buildPlanData(planId, json));
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
 		assertDescContains(planId, "Seq Scan",
-				"reads and emits data where", "peps_demo_dml.id = 3",
-				"in", "The filter", "removes", "2.5k rows", "and emits the rest");
+				"reads 2.5k rows from", "peps_demo_dml",
+				"emits the 1 row that match", "peps_demo_dml.id = 3");
 		JsonObject scan = Database.row(
 				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + planId + " and node_type = 'Seq Scan'");
 		String desc = graph.getOperatorDescription(scan.getInteger("id"));
 		assertFalse(desc.contains("applying Filter"), desc);
 		assertFalse(desc.contains("all data"), desc);
+		assertFalse(desc.contains("The filter"), desc);
 		assertFalse(desc.contains("weighing"), desc);
 	}
 
@@ -172,10 +174,10 @@ class OperatorDescriptionCatalogTest {
 				"select id_explain_plan_property as id from explain_plan_operator_annotations\n"
 						+ "where id_explain_plan = " + planId + " and node_type = 'Seq Scan'");
 		String desc = graph.getOperatorDescription(scan.getInteger("id"));
-		assertTrue(desc.contains("reads and emits data where <b>c.is_active AND (c.customer_type &lt;&gt; 'internal')</b>"),
-				desc);
+		// loops=3 → totals are approximate; filter truncated to 32 chars in the emit clause
+		assertTrue(desc.contains("reads ~75k rows from <b>customers</b>"), desc);
 		assertTrue(desc.contains(
-				"The filter <b>c.is_active AND (c.customer_type ...</b> removes ~2.5k rows and emits the rest."),
+				"emits the ~73k rows that match <b>c.is_active AND (c.customer_type ...</b>"),
 				desc);
 	}
 
@@ -306,7 +308,7 @@ class OperatorDescriptionCatalogTest {
 				+ planId + ", 'bitmap-mass-" + planId + "');");
 		graph.clearPlanData(planId);
 		assertTrue(graph.buildPlanData(planId, json));
-		// Default Line Thickness is Mass (Actual Rows); bitmap nodes should still label by rows.
+		// Default Line Thickness is Mass (using Actual Rows); bitmap nodes should still label by rows.
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);
 
 		assertDescContains(planId, "BitmapOr", "Plan Width is 0", "Line Thickness is Mass",

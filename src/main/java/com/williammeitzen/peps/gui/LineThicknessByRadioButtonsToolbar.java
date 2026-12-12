@@ -39,17 +39,17 @@ public class LineThicknessByRadioButtonsToolbar extends JToolBar implements Acti
 		
 		lineThicknessByButtonGroup = new ButtonGroup();
 
-		lineThicknessByActualMassButton = new JRadioButton("Mass (Actual Rows)");
-		lineThicknessByActualMassButton.addActionListener(this);
-
-		lineThicknessByEstimatedMassButton = new JRadioButton("Mass (Estimated Rows)");
-		lineThicknessByEstimatedMassButton.addActionListener(this);
-
 		lineThicknessByActualRowsButton = new JRadioButton("Actual Rows");
 		lineThicknessByActualRowsButton.addActionListener(this);
 
 		lineThicknessByEstimatedRowsButton = new JRadioButton("Estimated Rows");
 		lineThicknessByEstimatedRowsButton.addActionListener(this);
+
+		lineThicknessByActualMassButton = new JRadioButton("Mass (using Actual Rows)");
+		lineThicknessByActualMassButton.addActionListener(this);
+
+		lineThicknessByEstimatedMassButton = new JRadioButton("Mass (using Est Rows)");
+		lineThicknessByEstimatedMassButton.addActionListener(this);
 
 		lineThicknessByActualVsEstimatedRowsRatioButton = new JRadioButton("Actual vs Estimated Rows Ratio");
 		lineThicknessByActualVsEstimatedRowsRatioButton.addActionListener(this);
@@ -57,18 +57,18 @@ public class LineThicknessByRadioButtonsToolbar extends JToolBar implements Acti
 		lineThicknessByActualVsEstimatedMassRatioButton = new JRadioButton("Actual vs Estimated Mass Ratio");
 		lineThicknessByActualVsEstimatedMassRatioButton.addActionListener(this);
 
-		lineThicknessByButtonGroup.add(lineThicknessByActualMassButton);
-		lineThicknessByButtonGroup.add(lineThicknessByEstimatedMassButton);
 		lineThicknessByButtonGroup.add(lineThicknessByActualRowsButton);
 		lineThicknessByButtonGroup.add(lineThicknessByEstimatedRowsButton);
+		lineThicknessByButtonGroup.add(lineThicknessByActualMassButton);
+		lineThicknessByButtonGroup.add(lineThicknessByEstimatedMassButton);
 		lineThicknessByButtonGroup.add(lineThicknessByActualVsEstimatedRowsRatioButton);
 		lineThicknessByButtonGroup.add(lineThicknessByActualVsEstimatedMassRatioButton);
 		
 		add(lineThicknessByLabel);
-		add(lineThicknessByActualMassButton);
-		add(lineThicknessByEstimatedMassButton);
 		add(lineThicknessByActualRowsButton);
 		add(lineThicknessByEstimatedRowsButton);
+		add(lineThicknessByActualMassButton);
+		add(lineThicknessByEstimatedMassButton);
 		add(lineThicknessByActualVsEstimatedRowsRatioButton);
 		add(lineThicknessByActualVsEstimatedMassRatioButton);
 

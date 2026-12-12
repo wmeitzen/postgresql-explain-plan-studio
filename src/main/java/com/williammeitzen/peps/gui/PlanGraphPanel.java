@@ -5739,9 +5739,9 @@ from explain_plan_operator_annotations
 			strSQL += "  when (select total_actual_rows from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select printf('%,d', total_actual_rows) from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
 			strSQL += ", south_2_text = 'Estimated rows: ' || case\n";
 			strSQL += "  when (select plan_rows from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select printf('%,d', plan_rows) from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
-			strSQL += ", south_3_text = 'Mass (Actual Rows): ' || case\n";
+			strSQL += ", south_3_text = 'Mass (using Actual Rows): ' || case\n";
 			strSQL += "  when (select actual_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select actual_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
-			strSQL += ", south_4_text = 'Mass (Estimated Rows): ' || case\n";
+			strSQL += ", south_4_text = 'Mass (using Est Rows): ' || case\n";
 			strSQL += "  when (select estimated_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) is null then 'n/a' else (select estimated_data_size_units_string from explain_plan_operator_annotations where id_explain_plan = EPOA.id_explain_plan and id_explain_plan_property > -1 order by id_explain_plan_property limit 1) end\n";
 			strSQL += "where EPOA.id_explain_plan = " + intIDExplainPlan + "\n";
 			strSQL += "and EPOA.id_explain_plan_property = -1;\n";
@@ -6881,7 +6881,7 @@ from explain_plan_operator_annotations order by id_explain_plan_property, worker
 		// Bitmap Index Scan / BitmapAnd / BitmapOr emit TID bitmaps only: Plan Width is
 		// always 0 (no columns), so mass is meaningless. Prefer row counts under Mass.
 		// BitmapAnd/Or also always report Actual Rows as 0 (Postgres limitation), so use
-		// estimated rows when Mass (Actual Rows) is selected.
+		// estimated rows when Mass (using Actual Rows) is selected.
 		if ("ACTUAL_DATA_MASS".equals(strLineThicknessBy) || "ESTIMATED_DATA_MASS".equals(strLineThicknessBy)) {
 			strSQL += "update explain_plan_operator_annotations set\n"
 					+ "arrow_text = case\n"
@@ -10691,12 +10691,12 @@ order by id_explain_plan_property;
 					"from explain_plan_operator_annotations\n" +
 					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_2_text is not null\n" +
 					"UNION ALL\n" +
-					"select 0, 4, 'Mass (Actual Rows)',\n" +
+					"select 0, 4, 'Mass (using Actual Rows)',\n" +
 					"  case when instr(south_3_text, ': ') > 0 then substr(south_3_text, instr(south_3_text, ': ') + 2) else south_3_text end\n" +
 					"from explain_plan_operator_annotations\n" +
 					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_3_text is not null\n" +
 					"UNION ALL\n" +
-					"select 0, 5, 'Mass (Estimated Rows)',\n" +
+					"select 0, 5, 'Mass (using Est Rows)',\n" +
 					"  case when instr(south_4_text, ': ') > 0 then substr(south_4_text, instr(south_4_text, ': ') + 2) else south_4_text end\n" +
 					"from explain_plan_operator_annotations\n" +
 					"where id_explain_plan = " + idExplainPlan + " and id_explain_plan_property = -1 and south_4_text is not null\n" +
@@ -11279,11 +11279,12 @@ order by id_explain_plan_property;
 	 * <ol>
 	 * <li>Lead with mechanism + named objects (strip outer parens on Filter/Cond).</li>
 	 * <li><b>Sources</b> (heap/index/values/CTE/function/foreign scans): name the
-	 *     object and any Filter / Cond. Seq Scan uses
-	 *     {@code reads and emits [all data|data where …]}. Index Scan / Index Only
-	 *     keep a named Output emit list. No row, column, or mass tail. Bitmap Index
-	 *     Scan notes that row count is shown when Mass is selected because it emits
-	 *     bitmaps (Plan Width = 0), so mass cannot be calculated.</li>
+	 *     object and any Filter / Cond. Seq Scan with no Filter uses
+	 *     {@code reads and emits all data in …}; with a Filter it names read/emit
+	 *     row totals (actual+removed → emit) and the Filter. Index Scan / Index Only
+	 *     keep a named Output emit list. Bitmap Index Scan notes that row count is
+	 *     shown when Mass is selected because it emits bitmaps (Plan Width = 0), so
+	 *     mass cannot be calculated.</li>
 	 * <li><b>Combiners</b> (joins, Gather, Append, Sort, Hash, Memoize, …): mechanism
 	 *     only.</li>
 	 * <li><b>Projectors / writers</b> (Aggregate, WindowAgg, Result, ModifyTable):
@@ -11717,59 +11718,84 @@ order by id_explain_plan_property;
 		return "in-memory";
 	}
 
+	/**
+	 * Unfiltered: {@code reads and emits all data in <rel>}. Filtered: names
+	 * read count (actual + rows removed when known) and emit count with the
+	 * Filter; uses {@code ~} when counts are estimated or multi-loop averages.
+	 */
 	private String describeSeqScan(int id, String titleBold, JsonObject row) {
 		String rel = relationOrAlias(row);
 		String filter = planExpr(row.getString("filter"));
-		boolean filtered = !filter.isEmpty();
-		StringBuilder normal = new StringBuilder();
-		normal.append("reads and emits ");
-		if (filtered) {
-			normal.append("data where ").append(boldHtml(filter));
-		} else {
-			normal.append("all data");
+		boolean never = isNeverExecutedLoops(row.get("actual_loops"));
+		String body = seqScanBody(rel, filter, row, never);
+		if (never) {
+			return "Normally, this " + titleBold + " " + body
+					+ ", but since Actual Loops = 0, the operator was never executed.";
 		}
-		if (!rel.isEmpty()) {
-			normal.append(" in ").append(boldHtml(rel));
-		}
-		StringBuilder sb = new StringBuilder();
-		if (isNeverExecutedLoops(row.get("actual_loops"))) {
-			sb.append("Normally, this ").append(titleBold).append(' ').append(normal)
-					.append(", but since Actual Loops = 0, the operator was never executed.");
-		} else {
-			sb.append("This ").append(titleBold).append(' ').append(normal).append('.');
-		}
-		appendSeqScanFilterRemoval(sb, filter, row);
-		return sb.toString();
+		return "This " + titleBold + " " + body + ".";
 	}
 
-	/**
-	 * When a Seq Scan has a Filter and Rows Removed by Filter &gt; 0, append
-	 * {@code The filter <expr> removes [~]N rows and emits the rest.} with the
-	 * expression truncated to 32 characters.
-	 */
-	private void appendSeqScanFilterRemoval(StringBuilder sb, String filter, JsonObject row) {
+	private String seqScanBody(String rel, String filter, JsonObject row, boolean never) {
 		if (filter == null || filter.isEmpty()) {
-			return;
+			StringBuilder body = new StringBuilder("reads and emits all data");
+			if (!rel.isEmpty()) {
+				body.append(" in ").append(boldHtml(rel));
+			}
+			return body.toString();
 		}
+
+		Double actual = toDouble(row.get("total_actual_rows"));
+		Double estimated = toDouble(row.get("total_estimated_rows"));
 		Double removed = toDouble(row.get("total_rows_removed_by_filter"));
-		if (removed == null || !Double.isFinite(removed.doubleValue()) || removed.doubleValue() <= 0d) {
-			return;
+		boolean hasActual = !never && actual != null && Double.isFinite(actual.doubleValue());
+		boolean hasEstimated = estimated != null && Double.isFinite(estimated.doubleValue());
+
+		Double emit = null;
+		boolean emitApprox = false;
+		Double read = null;
+		boolean readApprox = false;
+		if (hasActual) {
+			boolean actualExact = isTruthyFlag(row.get("total_actual_rows_is_exact"));
+			emit = actual;
+			emitApprox = !actualExact;
+			if (removed != null && Double.isFinite(removed.doubleValue()) && removed.doubleValue() > 0d) {
+				read = Double.valueOf(actual.doubleValue() + removed.doubleValue());
+				readApprox = !actualExact || !isTruthyFlag(row.get("total_rows_removed_by_filter_is_exact"));
+			} else {
+				read = actual;
+				readApprox = !actualExact;
+			}
+		} else if (hasEstimated) {
+			emit = estimated;
+			read = estimated;
+			emitApprox = true;
+			readApprox = true;
 		}
-		boolean exact = true;
-		Object exactFlag = row.get("total_rows_removed_by_filter_is_exact");
-		if (exactFlag instanceof Number) {
-			exact = ((Number) exactFlag).intValue() == 1;
-		} else if (exactFlag != null) {
-			String s = exactFlag.toString().trim();
-			exact = "1".equals(s) || "true".equalsIgnoreCase(s);
+
+		if (emit == null || read == null) {
+			StringBuilder body = new StringBuilder("reads and emits data where ")
+					.append(boldHtml(filter));
+			if (!rel.isEmpty()) {
+				body.append(" in ").append(boldHtml(rel));
+			}
+			return body.toString();
 		}
-		String truncated = truncatePlanText(filter, 32);
-		sb.append(" The filter ").append(boldHtml(truncated)).append(" removes ");
-		if (!exact) {
-			sb.append('~');
+
+		StringBuilder body = new StringBuilder("reads ")
+				.append(approxUnits(read.doubleValue(), readApprox));
+		if (!rel.isEmpty()) {
+			body.append(" from ").append(boldHtml(rel));
 		}
-		// Utils.units already includes a " rows" / "k rows" suffix
-		sb.append(Utils.units(removed.doubleValue())).append(" and emits the rest.");
+		body.append(", and emits the ")
+				.append(approxUnits(emit.doubleValue(), emitApprox))
+				.append(" that match ")
+				.append(boldHtml(truncatePlanText(filter, 32)));
+		return body.toString();
+	}
+
+	/** {@code Utils.units} value, optionally prefixed with {@code ~}. */
+	private static String approxUnits(double count, boolean approx) {
+		return (approx ? "~" : "") + Utils.units(count);
 	}
 
 	/** Filter / Cond / Merge Cond / Hash Cond with outer parentheses removed. */
