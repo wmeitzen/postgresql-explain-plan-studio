@@ -307,6 +307,102 @@ public final class Database {
 		//return List<bolExceptionOccurred, strError, strJsonPlan>;
 	}
 
+	/**
+	 * Run one SQL batch with {@link Statement#execute(String)}.
+	 * Returns {@code [exceptionOccurred, error, kind, payload]} where kind is
+	 * {@code "plan"} (payload = plan text), {@code "update"} (payload = status like
+	 * {@code INSERT 0 3} / {@code SET}), or {@code "result"} (payload =
+	 * {@code List<String[]>} header+rows, capped).
+	 */
+	public static List<Object> pg_executeStatement(String strSQL) {
+		Statement objS = null;
+		boolean bolExceptionOccurred = false;
+		String strError = null;
+		String kind = null;
+		Object payload = null;
+
+		if (strSQL == null || strSQL.isBlank()) {
+			return Arrays.asList(false, null, "update", "");
+		}
+		if (cancelRequested.get()) {
+			return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null);
+		}
+		try {
+			objS = objPGConnection.createStatement();
+			registerCancellableStatement(objS);
+			boolean hasResultSet = objS.execute(strSQL);
+			if (hasResultSet) {
+				try (ResultSet rs = objS.getResultSet()) {
+					ResultSetMetaData meta = rs.getMetaData();
+					int cols = meta.getColumnCount();
+					boolean looksLikeExplain = cols == 1
+							&& ("QUERY PLAN".equalsIgnoreCase(meta.getColumnLabel(1))
+									|| "QUERY PLAN".equalsIgnoreCase(meta.getColumnName(1)));
+					if (looksLikeExplain) {
+						StringBuilder planBuilder = new StringBuilder();
+						boolean first = true;
+						while (rs.next()) {
+							if (cancelRequested.get()) {
+								return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null);
+							}
+							String row = rs.getString(1);
+							if (row == null) {
+								continue;
+							}
+							if (!first) {
+								planBuilder.append('\n');
+							}
+							planBuilder.append(row);
+							first = false;
+						}
+						kind = "plan";
+						payload = planBuilder.length() == 0 ? null : planBuilder.toString();
+					} else {
+						java.util.ArrayList<String[]> rows = new java.util.ArrayList<>();
+						String[] header = new String[cols];
+						for (int c = 1; c <= cols; c++) {
+							header[c - 1] = meta.getColumnLabel(c);
+						}
+						rows.add(header);
+						int limit = 500;
+						while (rs.next() && rows.size() <= limit) {
+							if (cancelRequested.get()) {
+								return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null);
+							}
+							String[] row = new String[cols];
+							for (int c = 1; c <= cols; c++) {
+								row[c - 1] = rs.getString(c);
+							}
+							rows.add(row);
+						}
+						kind = "result";
+						payload = rows;
+					}
+				}
+			} else {
+				int count = objS.getUpdateCount();
+				String trimmed = strSQL.stripLeading();
+				String command = trimmed.isEmpty() ? "OK"
+						: trimmed.split("\\s+", 2)[0].toUpperCase(java.util.Locale.ROOT);
+				kind = "update";
+				payload = count < 0 ? command : (command + " " + count);
+			}
+		} catch (SQLException e) {
+			bolExceptionOccurred = true;
+			strError = isCancelledException(e) ? QUERY_CANCELLED_MESSAGE
+					: ("Error from Database.pg_executeStatement():\n" + e.getMessage() + "\n");
+		} finally {
+			if (objS != null) {
+				unregisterCancellableStatement(objS);
+				try {
+					objS.close();
+				} catch (SQLException ignored) {
+				}
+			}
+		}
+		return Arrays.asList(bolExceptionOccurred, strError, kind, payload);
+	}
+
 	// 
     //public static void pg_dml(String strSQLStrings, String strSeparator) {
 	public static List<Object> pg_dml(String strSQLStrings, String strSeparator) {

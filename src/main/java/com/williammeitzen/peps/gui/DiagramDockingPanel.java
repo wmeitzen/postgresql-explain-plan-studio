@@ -40,10 +40,21 @@ import bibliothek.util.xml.XIO;
  * Sliders, and Zoom (default: Zoom to the right of Sliders) can be rearranged
  * only inside this panel (no float out to the desktop).
  * Layout XML is shared via {@code config.diagram_docking_layout}.
+ * <p>
+ * While {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false, only the graph is
+ * shown (Properties / Sliders / Zoom / SQL stay built but hidden) so the SQL
+ * workspace can reclaim height.
  */
 public class DiagramDockingPanel extends JPanel {
 
 	private static final long serialVersionUID = 1L;
+
+	/**
+	 * Temporary gate: false = graph-only diagram (no Properties, Sliders, Zoom,
+	 * or SQL highlighting dock). Flip back to true when those panels are redesigned
+	 * for the under-SQL results host.
+	 */
+	public static final boolean AUXILIARY_DIAGRAM_DOCKS_ENABLED = false;
 
 	/** Stable IDs so layout XML restores across sessions and new plan tabs. */
 	private static final String ID_GRAPH = "diagram-graph";
@@ -219,21 +230,34 @@ public class DiagramDockingPanel extends JPanel {
 			installLayoutPersistenceListeners(zoomDockable);
 		}
 
-		wantZoom = true;
-		wantProperties = true;
-		wantSliders = true;
-		wantSql = true;
-		boolean restored = restoreLayout();
-		if (!restored) {
-			redeployDefaultLayout();
+		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			wantZoom = true;
+			wantProperties = true;
+			wantSliders = true;
+			wantSql = true;
+			boolean restored = restoreLayout();
+			if (!restored) {
+				redeployDefaultLayout();
+			} else {
+				syncWantsFromDockables();
+				migrateSqlDockableIfNeeded();
+			}
 		} else {
-			syncWantsFromDockables();
-			migrateSqlDockableIfNeeded();
+			wantZoom = false;
+			wantProperties = false;
+			wantSliders = false;
+			wantSql = false;
+			redeployDefaultLayout();
+			if (toolbar != null) {
+				toolbar.setZoomSliderCheckboxSelected(false);
+			}
 		}
 
 		add(control.getContentArea(), BorderLayout.CENTER);
-		SwingUtilities.invokeLater(() -> sqlPanel.showOperator(
-				graphPanel == null ? null : graphPanel.getSelectedOperatorId()));
+		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			SwingUtilities.invokeLater(() -> sqlPanel.showOperator(
+					graphPanel == null ? null : graphPanel.getSelectedOperatorId()));
+		}
 	}
 
 	public DiagramSqlPanel getSqlPanel() {
@@ -246,12 +270,14 @@ public class DiagramDockingPanel extends JPanel {
 	 */
 	public void resetToDefaultLayout() {
 		clearSavedLayout();
-		wantZoom = true;
-		wantProperties = true;
-		wantSliders = true;
-		wantSql = true;
+		wantZoom = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+		wantProperties = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+		wantSliders = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+		wantSql = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
 		redeployDefaultLayout();
-		saveLayout();
+		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			saveLayout();
+		}
 		fireViewMenuSync();
 	}
 
@@ -345,6 +371,9 @@ public class DiagramDockingPanel extends JPanel {
 	 * beside Properties (same selection-driven inspector column) without a full reset.
 	 */
 	private void migrateSqlDockableIfNeeded() {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			return;
+		}
 		if (!lastRestoreMissingSql && !lastRestoreNeedsSqlBesideProperties) {
 			return;
 		}
@@ -421,6 +450,21 @@ public class DiagramDockingPanel extends JPanel {
 		suppressVisibilityTracking = true;
 		try {
 			CGrid grid = new CGrid(control);
+			if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+				grid.add(0, 0, 1, 1, graphDockable);
+				control.getContentArea().deploy(grid);
+				graphDockable.setVisible(true);
+				propertiesDockable.setVisible(false);
+				slidersDockable.setVisible(false);
+				sqlDockable.setVisible(false);
+				if (zoomDockable != null) {
+					zoomDockable.setVisible(false);
+					if (toolbar != null) {
+						toolbar.setZoomSliderCheckboxSelected(false);
+					}
+				}
+				return;
+			}
 			if (zoomDockable != null) {
 				grid.add(0, 0, 4.7, 4.6, graphDockable);
 				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
@@ -455,10 +499,15 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	public boolean isPropertiesVisible() {
-		return wantProperties;
+		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && wantProperties;
 	}
 
 	public void setPropertiesVisible(boolean visible) {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			wantProperties = false;
+			fireViewMenuSync();
+			return;
+		}
 		wantProperties = visible;
 		redeployDefaultLayout();
 		scheduleSaveLayout();
@@ -466,10 +515,15 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	public boolean isSlidersVisible() {
-		return wantSliders;
+		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && wantSliders;
 	}
 
 	public void setSlidersVisible(boolean visible) {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			wantSliders = false;
+			fireViewMenuSync();
+			return;
+		}
 		wantSliders = visible;
 		redeployDefaultLayout();
 		scheduleSaveLayout();
@@ -477,10 +531,15 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	public boolean isSqlVisible() {
-		return wantSql;
+		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && wantSql;
 	}
 
 	public void setSqlVisible(boolean visible) {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			wantSql = false;
+			fireViewMenuSync();
+			return;
+		}
 		wantSql = visible;
 		redeployDefaultLayout();
 		scheduleSaveLayout();
@@ -488,15 +547,20 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	public boolean hasZoomDockable() {
-		return zoomDockable != null;
+		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && zoomDockable != null;
 	}
 
 	public boolean isZoomVisible() {
-		return zoomDockable != null && wantZoom;
+		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && zoomDockable != null && wantZoom;
 	}
 
 	public void setZoomVisible(boolean visible) {
-		if (zoomDockable == null) {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED || zoomDockable == null) {
+			wantZoom = false;
+			if (toolbar != null) {
+				toolbar.setZoomSliderCheckboxSelected(false);
+			}
+			fireViewMenuSync();
 			return;
 		}
 		wantZoom = visible;

@@ -65,7 +65,8 @@ public class DockingLayout {
 			}
 		};
 		documentsHost.add(documentsContent, BorderLayout.CENTER);
-		documentsDockable = new DefaultSingleCDockable(ID_DOCUMENTS, "Documents", documentsHost);
+		// No parent "Documents" title — the center is the plan workspace itself.
+		documentsDockable = new DefaultSingleCDockable(ID_DOCUMENTS, "", documentsHost);
 		documentsDockable.setCloseable(false);
 		documentsDockable.setExternalizable(false);
 		documentsDockable.setMinimizable(false);
@@ -84,6 +85,8 @@ public class DockingLayout {
 		if (!restoreLayout()) {
 			applyDefaultLayout();
 		}
+		// Saved layouts may still carry the old "Documents" title.
+		documentsDockable.setTitleText("");
 	}
 
 	public static DockingLayout getInstance() {

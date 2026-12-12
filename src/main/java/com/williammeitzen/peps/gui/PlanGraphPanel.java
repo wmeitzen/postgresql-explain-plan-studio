@@ -445,7 +445,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		if (!source.hasUsableJsonPlan()) {
 			return false;
 		}
-		String fingerprint = PlanSourcePanel.normalizeJsonPlanText(source.getJsonPlanText());
+		String fingerprint = PlanSourcePanel.normalizeJsonPlanText(source.getJsonPlanTextForDiagram());
 		if (hasGeneratedPlanValues() && !source.shouldRebuildDiagramFromJson(fingerprint)) {
 			return true;
 		}
@@ -8658,14 +8658,23 @@ order by id_explain_plan_property;
 		strSQL += "where id_explain_plan = " + idExplainPlan;
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		jsnRows = Database.rows(strSQL);
+		boolean hasLayoutBounds = false;
 		if (jsnRows != null) {
 			for (int intRow = 0; intRow < jsnRows.size(); intRow++) {
 				jsnRow = (JsonObject) jsnRows.get(intRow);
-				int row_boundary_bottom = jsnRow.getInteger("row_boundary_bottom");
-				int column_boundary_right = jsnRow.getInteger("column_boundary_right");
-				setXDimension(GRAPH_LEFT_MARGIN + column_boundary_right + GRAPH_RIGHT_MARGIN);
-				setYDimension(GRAPH_TOP_MARGIN + row_boundary_bottom + GRAPH_BOTTOM_MARGIN);
+				// max() returns a row of nulls when this plan has no generated layout yet.
+				Integer rowBottom = jsnRow.getInteger("row_boundary_bottom");
+				Integer columnRight = jsnRow.getInteger("column_boundary_right");
+				if (rowBottom == null || columnRight == null) {
+					continue;
+				}
+				hasLayoutBounds = true;
+				setXDimension(GRAPH_LEFT_MARGIN + columnRight.intValue() + GRAPH_RIGHT_MARGIN);
+				setYDimension(GRAPH_TOP_MARGIN + rowBottom.intValue() + GRAPH_BOTTOM_MARGIN);
 			}
+		}
+		if (!hasLayoutBounds) {
+			return;
 		}
 
 		// draw and fill boxes w/worker info
@@ -13679,7 +13688,7 @@ order by id_explain_plan_property;
 
 	/**
 	 * Operators whose painted/label text contains {@code query} (case-insensitive substring).
-	 * Empty query → empty list. Stable order: x_cart, y_cart, id.
+	 * Empty query → empty list. Order is operator number, then id.
 	 */
 	public List<Integer> findOperatorIdsMatching(String query) {
 		return findOperatorIdsMatching(query, false, false, false, false, false);
@@ -13752,7 +13761,7 @@ order by id_explain_plan_property;
 					.append("') escape '\\'\n")
 					.append(")\n");
 		}
-		sql.append("order by x_cart, y_cart, id_explain_plan_property;\n");
+		sql.append("order by coalesce(operator_display_number, id_explain_plan_property), id_explain_plan_property;\n");
 		JsonArray rows = Database.rows(sql.toString());
 		if (rows == null) {
 			return ids;

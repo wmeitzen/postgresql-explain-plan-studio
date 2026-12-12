@@ -236,4 +236,19 @@ class PlanAnonymizerTest {
 						.get("Plan")).get("Total Cost")).doubleValue(),
 				0.0001);
 	}
+
+	@Test
+	void searchPathSchemaIsAnonymizedWithTheRestOfTheScript() {
+		String sql = "set search_path = mgd, public;\n\n"
+				+ "explain (format json)\n"
+				+ "select c.cellline_key from mgd.cellline c;";
+		PlanAnonymizer.Result result = PlanAnonymizer.anonymize("", "", sql, "", true);
+		assertFalse(result.sql.contains("mgd"), () -> result.sql);
+		assertTrue(result.sql.contains("search_path"));
+		assertTrue(result.sql.contains("public"));
+		String setLine = PlanAnonymizer.applyForwardMap(
+				"set search_path = mgd, public;", result.forwardMap);
+		assertFalse(setLine.contains("mgd"), () -> setLine);
+		assertTrue(setLine.contains("public"));
+	}
 }

@@ -1,6 +1,8 @@
 package com.williammeitzen.peps.gui;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Container;
 import java.lang.reflect.Field;
@@ -29,7 +31,48 @@ class DiagramResetLayoutTest {
 	}
 
 	@Test
+	void graphOnlyWhenAuxiliaryDocksDisabled() throws Exception {
+		assumeTrue(!DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED);
+		Object[] state = new Object[2];
+		SwingUtilities.invokeAndWait(() -> {
+			PlanGraphPanel graph = new PlanGraphPanel(new JTabbedPane());
+			DiagramDockingPanel diagram = new DiagramDockingPanel(graph, new PlanDiagramToolbar(), 3);
+			JFrame frame = new JFrame();
+			frame.setContentPane(diagram);
+			frame.setSize(1400, 900);
+			frame.setVisible(true);
+			diagram.resetToDefaultLayout();
+			frame.validate();
+			state[0] = frame;
+			state[1] = diagram;
+		});
+		Thread.sleep(500);
+
+		SwingUtilities.invokeAndWait(() -> {
+			try {
+				DiagramDockingPanel diagram = (DiagramDockingPanel) state[1];
+				DefaultSingleCDockable graph = dockable(diagram, "graphDockable");
+				assertTrue(graph.isVisible());
+				assertFalse(dockable(diagram, "propertiesDockable").isVisible());
+				assertFalse(dockable(diagram, "slidersDockable").isVisible());
+				assertFalse(dockable(diagram, "sqlDockable").isVisible());
+				DefaultSingleCDockable zoom = dockable(diagram, "zoomDockable");
+				if (zoom != null) {
+					assertFalse(zoom.isVisible());
+				}
+				assertTrue(graph.getContentPane().getWidth() > 400);
+				assertTrue(graph.getContentPane().getHeight() > 300);
+			} catch (Exception ex) {
+				throw new RuntimeException(ex);
+			} finally {
+				((JFrame) state[0]).dispose();
+			}
+		});
+	}
+
+	@Test
 	void resetAfterMovingZoomRestoresDefaultLayout() throws Exception {
+		assumeTrue(DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED);
 		Object[] state = new Object[2];
 		SwingUtilities.invokeAndWait(() -> {
 			PlanGraphPanel graph = new PlanGraphPanel(new JTabbedPane());
@@ -93,6 +136,7 @@ class DiagramResetLayoutTest {
 
 	@Test
 	void resetActiveDiagramAfterAnotherDiagramSharesToolbar() throws Exception {
+		assumeTrue(DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED);
 		Object[] state = new Object[3];
 		SwingUtilities.invokeAndWait(() -> {
 			PlanDiagramToolbar toolbar = new PlanDiagramToolbar();
@@ -133,6 +177,7 @@ class DiagramResetLayoutTest {
 			}
 		});
 	}
+
 	private static DefaultSingleCDockable dockable(DiagramDockingPanel diagram, String fieldName) throws Exception {
 		Field f = DiagramDockingPanel.class.getDeclaredField(fieldName);
 		f.setAccessible(true);

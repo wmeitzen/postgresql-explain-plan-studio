@@ -7,6 +7,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Image;
@@ -26,6 +27,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import java.text.SimpleDateFormat;
 import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Matcher;
@@ -57,8 +59,11 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
+import javax.swing.UIManager;
 import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.ChangeEvent;
+import javax.swing.event.ChangeListener;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
@@ -121,7 +126,8 @@ public class PlanSourcePanel extends JPanel {
 	private JTextField planSourceFromQueryPasswordField;
 	private JCheckBox planSourceFromQueryRememberPasswordCheckbox;
 
-	private JCheckBox anonymizeCheckbox;
+	/** True after Execute then Anonymize until the next plain Execute. */
+	private boolean anonymizeResults;
 	private JCheckBox anonymizeAliasesCheckbox;
 	private JLabel anonymizeStatusLabel;
 	private JPanel anonymizeRow;
@@ -161,7 +167,18 @@ public class PlanSourcePanel extends JPanel {
 	private JLabel jsonPlanLabel;
 	private JScrollPane planSourceFromQuerySQLTextAreaScrollPane;
 	private JButton planSourceFromQueryButton;
+	private JButton executeAnonymousButton;
+	private JButton showThenAnonymizeButton;
+	private JTabbedPane editorTabs;
+	/** True when the results area is showing a pasted plan rather than Execute batches. */
+	private boolean showingPastedPlan;
 	private JButton cancelQueryButton;
+	private BatchResultsHost batchResultsHost;
+	private JSplitPane workspaceSplit;
+	/** Last execute outputs keyed by batch index. Updated only when Execute finishes. */
+	private final java.util.Map<Integer, BatchExecuteOutcome> lastBatchOutcomes = new java.util.HashMap<>();
+	/** Script that produced {@link #lastBatchOutcomes} (selection or full editor). */
+	private String lastExecutedScript;
 	private SwingWorker<?, ?> activeExecuteWorker;
 	private JLabel sourceModeLabel;
 	private JRadioButton sourceModePasteRadio;
@@ -181,7 +198,7 @@ public class PlanSourcePanel extends JPanel {
 	private String planName;
 	private String planSourceButtonClicked;
 	private JTabbedPane objCurrentPlanTabs;
-	private boolean planTextIsDirty = true;
+	private boolean planTextIsDirty = false;
 	private boolean lineThicknessByIsDirty = true;
 	private boolean zoomPercentageIsDirty = true;
 	private boolean percentageByIsDirty = true;
@@ -314,32 +331,27 @@ public class PlanSourcePanel extends JPanel {
 		planSourceFromQueryUserField.getDocument().addDocumentListener(clearAuthCredentialErrorListener);
 		planSourceFromQueryPasswordField.getDocument().addDocumentListener(clearAuthCredentialErrorListener);
 
-		anonymizeCheckbox = new JCheckBox("Anonymize");
 		anonymizeAliasesCheckbox = new JCheckBox("Anonymize aliases");
 		anonymizeAliasesCheckbox.setSelected(true);
-		anonymizeAliasesCheckbox.setEnabled(false);
 		anonymizeStatusLabel = new JLabel("");
 		anonymizeStatusLabel.setFont(anonymizeStatusLabel.getFont().deriveFont(Font.ITALIC));
 		preCommandAnonymizeBadge = createAnonymizeBadge();
 		postCommandAnonymizeBadge = createAnonymizeBadge();
 		sqlAnonymizeBadge = createAnonymizeBadge();
 		planAnonymizeBadge = createAnonymizeBadge();
-		anonymizeCheckbox.addItemListener(e -> {
-			if (syncingAnonymizeView) {
-				return;
-			}
-			anonymizeAliasesCheckbox.setEnabled(anonymizeCheckbox.isSelected());
-			applyAnonymizeView(true);
-			persistAnonymizeFlags();
-			notifyAnonymizeModeListener();
-		});
 		anonymizeAliasesCheckbox.addItemListener(e -> {
-			if (syncingAnonymizeView || !anonymizeCheckbox.isSelected()) {
+			if (syncingAnonymizeView || !anonymizeResults) {
 				return;
 			}
 			cachedAnonymizeResult = null;
 			applyAnonymizeView(true);
 			persistAnonymizeFlags();
+			if (showingPastedPlan) {
+				showPastedPlanDiagram(true);
+			} else {
+				rebuildDiagramForDisplayMode();
+				refreshBatchResultsFromEditor(true);
+			}
 			notifyAnonymizeModeListener();
 		});
 
@@ -348,7 +360,7 @@ public class PlanSourcePanel extends JPanel {
 		planSourceFromQueryPostCommandLabel = new JLabel("After EXPLAIN:");
 		planSourceFromQueryPostCommandField = new JTextField(36);
 		
-		planSourceFromQuerySQLLabel = new JLabel("EXPLAIN (with options) and SQL command:");
+		planSourceFromQuerySQLLabel = new JLabel("SQL");
 		planSourceFromQuerySQLTextArea = new JTextArea(8, 40);
 		planSourceFromQuerySQLTextArea.setLineWrap(true);
 		planSourceFromQuerySQLTextArea.setWrapStyleWord(true);
@@ -535,8 +547,19 @@ public class PlanSourcePanel extends JPanel {
 		//jsonPlanTextArea.addComponentListener(jsonPlanTextAreaListener);
 		jsonPlanTextArea.getDocument().addDocumentListener(jsonPlanTextAreaDocumentListener);
 
-		showPlanGraphButton = new JButton("Show JSON Plan Diagram");
-		showPlanGraphButton.setEnabled(false);
+		showPlanGraphButton = new JButton("Show Plan Diagram");
+		showPlanGraphButton.addActionListener(new ActionListener() {
+			public void actionPerformed(ActionEvent e) {
+				clearShowDiagramCue();
+				showPastedPlanDiagram(false);
+			}
+		});
+		showThenAnonymizeButton = new JButton("Show then Anonymize");
+		showThenAnonymizeButton.addActionListener(new ActionListener() {
+			public void actionPerformed(ActionEvent e) {
+				showPastedPlanDiagram(true);
+			}
+		});
 		showDiagramCue = new PulsingArrowCue();
 		showPlanGraphButtonRow = new JPanel(new BorderLayout(12, 0));
 		showPlanGraphButtonRow.setOpaque(false);
@@ -545,25 +568,6 @@ public class PlanSourcePanel extends JPanel {
 		showBtnWrap.add(showPlanGraphButton);
 		showPlanGraphButtonRow.add(showBtnWrap, BorderLayout.WEST);
 		showPlanGraphButtonRow.add(showDiagramCue, BorderLayout.CENTER);
-		showPlanGraphButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent e) {
-				clearShowDiagramCue();
-				if (bolShowTiming == true) { System.out.println("before PlanSourcePanel.showPlanGraphButton.addActionListener(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-				if (!canOpenPlanDiagramTab()) {
-					return;
-				}
-				// Wait cursor must be cleared here: paintComponent only clears when a
-				// rebuild runs, so a cached diagram would otherwise leave WAIT stuck.
-				PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, true);
-				try {
-					setPlanSourceButtonClicked(SHOW_JSON_PLAN_DIAGRAM);
-					selectPlanDiagramTab();
-				} finally {
-					PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, false);
-				}
-				if (bolShowTiming == true) { System.out.println("after PlanSourcePanel.showPlanGraphButton.addActionListener(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
-			}
-		});
 
 		DocumentListener planSourceFromQueryDocumentListener = new DocumentListener() {
 
@@ -584,12 +588,19 @@ public class PlanSourcePanel extends JPanel {
 		planSourceFromQueryPostCommandField.getDocument().addDocumentListener(planSourceFromQueryDocumentListener);
 		planSourceFromQuerySQLTextArea.getDocument().addDocumentListener(planSourceFromQueryDocumentListener);
 
-		planSourceFromQueryButton = new JButton("Execute and Show Plan Diagram");
+		planSourceFromQueryButton = new JButton("Execute");
 		planSourceFromQueryButton.addActionListener(new ActionListener() {
 			public void actionPerformed(ActionEvent e) {
-				startExecuteAndShowPlanDiagram();
+				startExecute(false);
 			}
 		});
+		executeAnonymousButton = new JButton("Execute then Anonymize");
+		executeAnonymousButton.addActionListener(new ActionListener() {
+			public void actionPerformed(ActionEvent e) {
+				startExecute(true);
+			}
+		});
+		batchResultsHost = new BatchResultsHost();
 
 		cancelQueryButton = new JButton("Cancel Query");
 		cancelQueryButton.setEnabled(false);
@@ -615,12 +626,21 @@ public class PlanSourcePanel extends JPanel {
 		if (planSourceFromQueryButton != null) {
 			planSourceFromQueryButton.setEnabled(!executing);
 		}
+		if (executeAnonymousButton != null) {
+			executeAnonymousButton.setEnabled(!executing);
+		}
+		if (showPlanGraphButton != null) {
+			showPlanGraphButton.setEnabled(!executing);
+		}
+		if (showThenAnonymizeButton != null) {
+			showThenAnonymizeButton.setEnabled(!executing);
+		}
 		if (cancelQueryButton != null) {
 			cancelQueryButton.setEnabled(executing);
 		}
 	}
 
-	private void startExecuteAndShowPlanDiagram() {
+	private void startExecute(boolean anonymize) {
 		boolean bolShowProperties = false;
 
 		if (bolShowProperties == true) {
@@ -651,67 +671,108 @@ public class PlanSourcePanel extends JPanel {
 
 		PlanGraphPanel graphPanel = findPlanGraphPanel();
 		if (graphPanel == null) {
+			showJsonPlanExecutionError("Could not find the plan diagram for this plan.");
 			return;
 		}
 
 		clearJsonPlanErrorStyle();
 		setQueryExecuting(true);
+		showingPastedPlan = false;
 		PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, true);
+		captureOriginalsFromFieldsIfEditable();
+		String selected = planSourceFromQuerySQLTextArea.getSelectedText();
+		final String scriptToRun = selected != null && !selected.isBlank() ? selected : getSQLQueryText();
+		final List<String> batches = com.williammeitzen.peps.model.SqlBatchSplitter.split(scriptToRun);
+		if (batches.isEmpty()) {
+			setQueryExecuting(false);
+			PlanGraphPanel.setDiagramBusyCursor(PlanSourcePanel.this, false);
+			showJsonPlanExecutionError("Select a statement or enter SQL, then click Execute.");
+			return;
+		}
+		final boolean previousAnonymize = anonymizeResults;
+		anonymizeResults = anonymize;
+		final java.util.Map<Integer, String> progressStatus = new java.util.LinkedHashMap<>();
+		final int[] progressRunning = new int[] { 0 };
+		showBatchProgress(batches, 0, progressStatus);
 
-		SwingWorker<PlanGraphPanel.ServerExplainResult, Void> worker =
-				new SwingWorker<PlanGraphPanel.ServerExplainResult, Void>() {
+		SwingWorker<BatchRunResult, BatchTick> worker = new SwingWorker<BatchRunResult, BatchTick>() {
 			@Override
-			protected PlanGraphPanel.ServerExplainResult doInBackground() {
-				return graphPanel.fetchExplainFromServer(PlanSourcePanel.this);
+			protected BatchRunResult doInBackground() {
+				return runBatchesAgainstServer(batches, this::publishTick);
+			}
+
+			private void publishTick(BatchTick tick) {
+				publish(tick);
+			}
+
+			@Override
+			protected void process(java.util.List<BatchTick> chunks) {
+				for (BatchTick tick : chunks) {
+					if (tick.started) {
+						progressRunning[0] = tick.index;
+					} else {
+						progressStatus.put(Integer.valueOf(tick.index), tick.status);
+						if (progressRunning[0] == tick.index) {
+							progressRunning[0] = -1;
+						}
+					}
+				}
+				showBatchProgress(batches, progressRunning[0], progressStatus);
 			}
 
 			@Override
 			protected void done() {
 				try {
-					PlanGraphPanel.ServerExplainResult result;
+					BatchRunResult result;
 					try {
 						result = get();
 					} catch (Exception ex) {
+						anonymizeResults = previousAnonymize;
 						showJsonPlanExecutionError(ex.getMessage() != null
 								? ex.getMessage()
-								: "Could not execute EXPLAIN.");
+								: "Could not execute SQL.");
 						return;
 					}
-
 					if (result == null) {
-						showJsonPlanExecutionError(
-								"Could not build the plan diagram. Check connection settings and SQL.");
+						anonymizeResults = previousAnonymize;
+						showJsonPlanExecutionError("Could not execute SQL. Check connection settings.");
 						return;
 					}
 					if (result.cancelled || Database.isQueryCancelledMessage(result.error)) {
+						anonymizeResults = previousAnonymize;
 						showJsonPlanExecutionError(Database.QUERY_CANCELLED_MESSAGE);
 						return;
 					}
 					if (result.exceptionOccurred) {
-						showJsonPlanExecutionError(result.error != null
-								? result.error
-								: "Could not execute EXPLAIN.");
+						anonymizeResults = previousAnonymize;
+						showJsonPlanExecutionError(result.error != null ? result.error : "Could not execute SQL.");
 						return;
 					}
 
 					clearJsonPlanErrorStyle();
-					setJsonPlanText(result.planText);
-					if (graphPanel.getIdExplainPlan() != null) {
-						Database.updateExplainPlanText(graphPanel.getIdExplainPlan(), getJsonPlanText());
-					}
-					setShowPlanGraphButton(true);
-
-					boolean ok = graphPanel.ensurePlanDataGenerated(PlanSourcePanel.this);
-					if (ok) {
-						FormPanel formPanel = findFormPanel();
-						if (formPanel != null) {
-							formPanel.updatePlanDiagramTabEnabled();
+					lastExecutedScript = scriptToRun;
+					lastBatchOutcomes.clear();
+					lastBatchOutcomes.putAll(result.outcomes);
+					String lastPlan = result.lastPlanText;
+					if (lastPlan != null) {
+						setJsonPlanText(lastPlan);
+						if (graphPanel.getIdExplainPlan() != null) {
+							Database.updateExplainPlanText(graphPanel.getIdExplainPlan(), getJsonPlanText());
 						}
-						selectPlanDiagramTab();
-					} else if (!isJsonPlanShowingError()) {
-						showJsonPlanExecutionError(
-								"Could not build the plan diagram. Check connection settings and SQL.");
+						setShowPlanGraphButton(true);
+						boolean ok = graphPanel.ensurePlanDataGenerated(PlanSourcePanel.this);
+						if (!ok && !isJsonPlanShowingError()) {
+							showJsonPlanExecutionError(
+									"Could not build the plan diagram. Check connection settings and SQL.");
+						}
 					}
+					FormPanel formPanel = findFormPanel();
+					if (formPanel != null) {
+						formPanel.updatePlanDiagramTabEnabled();
+					}
+					selectPlanDiagramTab();
+					persistAnonymizeFlags();
+					notifyAnonymizeModeListener();
 				} finally {
 					activeExecuteWorker = null;
 					setQueryExecuting(false);
@@ -721,6 +782,141 @@ public class PlanSourcePanel extends JPanel {
 		};
 		activeExecuteWorker = worker;
 		worker.execute();
+	}
+
+	private BatchRunResult runBatchesAgainstServer(List<String> batches,
+			java.util.function.Consumer<BatchTick> tick) {
+		BatchRunResult out = new BatchRunResult();
+		Database.beginCancellableWork();
+		try {
+			if (!batches.isEmpty()) {
+				tick.accept(BatchTick.started(0));
+			}
+			List<Object> init = Database.pg_init(
+					getPlanSourceFromQueryServerField(),
+					getPlanSourceFromQueryPortField(),
+					getPlanSourceFromQueryDatabaseField(),
+					getPlanSourceFromQueryUserField(),
+					getPlanSourceFromQueryPasswordField(),
+					"");
+			if (Boolean.TRUE.equals(init.get(0))) {
+				out.exceptionOccurred = true;
+				out.error = (String) init.get(1);
+				if (!batches.isEmpty()) {
+					tick.accept(BatchTick.finished(0, "Could not connect"));
+				}
+				return out;
+			}
+			String lastPlan = null;
+			for (int i = 0; i < batches.size(); i++) {
+				if (i > 0) {
+					tick.accept(BatchTick.started(i));
+				}
+				if (Database.isCancelRequested()) {
+					out.cancelled = true;
+					out.error = Database.QUERY_CANCELLED_MESSAGE;
+					tick.accept(BatchTick.finished(i, Database.QUERY_CANCELLED_MESSAGE));
+					return out;
+				}
+				List<Object> exec = Database.pg_executeStatement(batches.get(i));
+				boolean failed = Boolean.TRUE.equals(exec.get(0));
+				String err = (String) exec.get(1);
+				if (failed) {
+					out.exceptionOccurred = true;
+					out.error = err;
+					out.cancelled = Database.isQueryCancelledMessage(err);
+					tick.accept(BatchTick.finished(i, err == null ? "Failed" : err));
+					return out;
+				}
+				String kind = (String) exec.get(2);
+				Object payload = exec.get(3);
+				BatchExecuteOutcome outcome = new BatchExecuteOutcome();
+				String status;
+				if ("plan".equals(kind)) {
+					outcome.planText = payload == null ? null : String.valueOf(payload);
+					lastPlan = outcome.planText;
+					status = "Plan received";
+				} else if ("result".equals(kind) && payload instanceof List) {
+					@SuppressWarnings("unchecked")
+					List<String[]> rows = (List<String[]>) payload;
+					outcome.resultsComponent = buildResultsTable(rows);
+					status = (rows.size() - 1) + " row(s)";
+					outcome.statusMessage = status;
+				} else {
+					outcome.statusOnly = com.williammeitzen.peps.model.SqlBatchSplitter.looksLikeStatusOnly(batches.get(i));
+					status = payload == null ? "OK" : String.valueOf(payload);
+					outcome.statusMessage = status;
+				}
+				out.outcomes.put(i, outcome);
+				tick.accept(BatchTick.finished(i, status));
+			}
+			out.lastPlanText = lastPlan;
+			return out;
+		} finally {
+			Database.endCancellableWork();
+		}
+	}
+
+	private void showBatchProgress(List<String> batches, int runningIndex, java.util.Map<Integer, String> done) {
+		if (batchResultsHost == null) {
+			return;
+		}
+		java.util.ArrayList<BatchResultsHost.BatchGroupModel> models = new java.util.ArrayList<>();
+		for (int i = 0; i < batches.size(); i++) {
+			BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
+			model.batchSql = batches.get(i);
+			model.label = com.williammeitzen.peps.model.SqlBatchSplitter.labelFor(i + 1, batches.get(i));
+			model.running = i == runningIndex;
+			String status = done.get(Integer.valueOf(i));
+			if (!model.running && status != null) {
+				model.statusOnly = true;
+				model.statusMessage = status;
+			}
+			models.add(model);
+		}
+		batchResultsHost.showGroups(models);
+	}
+
+	private static final class BatchTick {
+		final int index;
+		final boolean started;
+		final String status;
+
+		private BatchTick(int index, boolean started, String status) {
+			this.index = index;
+			this.started = started;
+			this.status = status;
+		}
+
+		static BatchTick started(int index) {
+			return new BatchTick(index, true, null);
+		}
+
+		static BatchTick finished(int index, String status) {
+			return new BatchTick(index, false, status);
+		}
+	}
+
+	private static Component buildResultsTable(List<String[]> rows) {
+		if (rows == null || rows.isEmpty()) {
+			return new JLabel("No rows.");
+		}
+		String[] header = rows.get(0);
+		String[][] data = new String[Math.max(0, rows.size() - 1)][];
+		for (int r = 1; r < rows.size(); r++) {
+			data[r - 1] = rows.get(r);
+		}
+		javax.swing.JTable table = new javax.swing.JTable(data, header);
+		table.setAutoResizeMode(javax.swing.JTable.AUTO_RESIZE_OFF);
+		return new JScrollPane(table);
+	}
+
+	private static final class BatchRunResult {
+		boolean exceptionOccurred;
+		boolean cancelled;
+		String error;
+		String lastPlanText;
+		final java.util.Map<Integer, BatchExecuteOutcome> outcomes = new java.util.HashMap<>();
 	}
 
 	private JLabel createSectionHeader(String title) {
@@ -806,98 +1002,202 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	private JPanel buildConnectionForm() {
-		// Connection / plan identity live in Edit Connection (plans-tree context menu).
-		// Fields below are still constructed so Execute and persistence getters keep working.
-		sizeField(planSourceFromQueryPreCommandField, FIELD_WIDTH);
-		sizeField(planSourceFromQueryPostCommandField, FIELD_WIDTH);
+		// Connection / plan identity live in Edit Connection. Before/After and the plan
+		// paste field stay constructed for persistence/getters but are not on this form.
 		sizeTextArea(planSourceFromQuerySQLTextAreaScrollPane, AREA_WIDTH, AREA_HEIGHT);
 		sizeTextArea(jsonPlanTextAreaScrollPane, AREA_WIDTH, AREA_HEIGHT);
 
-		WidthTrackingForm panel = new WidthTrackingForm();
-		int row = 0;
+		sqlFieldHost = planSourceFromQuerySQLTextAreaScrollPane;
+		planFieldHost = jsonPlanTextAreaScrollPane;
+		preCommandFieldHost = planSourceFromQueryPreCommandField;
+		postCommandFieldHost = planSourceFromQueryPostCommandField;
 
-		panel.add(createSectionHeader("Anonymize"), sectionGbc(row++));
-
-		anonymizeRow = new JPanel(new BorderLayout(8, 0));
-		anonymizeRow.setOpaque(false);
-		JPanel anonymizeChecks = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-		anonymizeChecks.setOpaque(false);
-		anonymizeChecks.add(anonymizeCheckbox);
-		anonymizeChecks.add(anonymizeAliasesCheckbox);
-		anonymizeChecks.add(anonymizeStatusLabel);
-		anonymizeRow.add(anonymizeChecks, BorderLayout.WEST);
-		panel.add(anonymizeRow, fullWidthGbc(row++, new Insets(4, 8, 4, 8)));
-
-		sectionHeaderCommands = createSectionHeader("Commands");
-		panel.add(sectionHeaderCommands, sectionGbc(row++));
-
-		preCommandFieldHost = wrapWithAnonymizeBadge(planSourceFromQueryPreCommandField, preCommandAnonymizeBadge);
-		postCommandFieldHost = wrapWithAnonymizeBadge(planSourceFromQueryPostCommandField, postCommandAnonymizeBadge);
-		panel.add(planSourceFromQueryPreCommandLabel, labelGbc(0, row));
-		panel.add(preCommandFieldHost, fieldGbc(1, row++, 3));
-
-		panel.add(planSourceFromQueryPostCommandLabel, labelGbc(0, row));
-		panel.add(postCommandFieldHost, fieldGbc(1, row++, 3));
-
-		sqlFieldHost = wrapWithAnonymizeBadge(planSourceFromQuerySQLTextAreaScrollPane, sqlAnonymizeBadge);
-		planFieldHost = wrapWithAnonymizeBadge(jsonPlanTextAreaScrollPane, planAnonymizeBadge);
+		editorTabs = new JTabbedPane();
+		editorTabs.addTab("SQL", planSourceFromQuerySQLTextAreaScrollPane);
+		editorTabs.addTab("Explain plan text/JSON", jsonPlanTextAreaScrollPane);
+		editorTabs.addChangeListener(new ChangeListener() {
+			public void stateChanged(ChangeEvent e) {
+				syncEditorActions();
+			}
+		});
 
 		sqlBlock = new JPanel(new BorderLayout(0, 4));
 		sqlBlock.setOpaque(false);
-		sqlBlock.add(planSourceFromQuerySQLLabel, BorderLayout.NORTH);
-		sqlBlock.add(sqlFieldHost, BorderLayout.CENTER);
+		sqlBlock.setBorder(BorderFactory.createEmptyBorder(4, 8, 0, 8));
+		sqlBlock.add(editorTabs, BorderLayout.CENTER);
+
 		JPanel execRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
 		execRow.setOpaque(false);
 		execRow.add(planSourceFromQueryButton);
+		execRow.add(executeAnonymousButton);
 		execRow.add(cancelQueryButton);
+		execRow.add(showPlanGraphButton);
+		execRow.add(showThenAnonymizeButton);
+		execRow.add(Box.createHorizontalStrut(8));
+		execRow.add(anonymizeAliasesCheckbox);
+		execRow.add(anonymizeStatusLabel);
+		anonymizeRow = execRow;
 		sqlBlock.add(execRow, BorderLayout.SOUTH);
 		sqlBlock.setMinimumSize(new Dimension(120, 100));
+		sqlBlock.setPreferredSize(new Dimension(400, 220));
+		sqlBlock.setMaximumSize(new Dimension(Integer.MAX_VALUE, 220));
+		syncEditorActions();
 
-		JPanel jsonBlock = new JPanel(new BorderLayout(0, 4));
-		jsonBlock.setOpaque(false);
-		jsonBlock.add(jsonPlanLabel, BorderLayout.NORTH);
-		jsonBlock.add(planFieldHost, BorderLayout.CENTER);
-		jsonBlock.add(showPlanGraphButtonRow, BorderLayout.SOUTH);
-		jsonBlock.setMinimumSize(new Dimension(120, 100));
+		if (batchResultsHost == null) {
+			batchResultsHost = new BatchResultsHost();
+		}
+		batchResultsHost.setMinimumSize(new Dimension(120, 80));
+		batchResultsHost.setAlignmentX(Component.LEFT_ALIGNMENT);
+		sqlBlock.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-		sqlJsonSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, sqlBlock, jsonBlock);
-		sqlJsonSplit.setResizeWeight(0.5);
-		sqlJsonSplit.setContinuousLayout(true);
-		sqlJsonSplit.setBorder(null);
-		sqlJsonSplit.setDividerSize(6);
-		usePlainSplitDivider(sqlJsonSplit);
+		JPanel dragBar = createEditorDragBar();
+		dragBar.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-		// Horizontal divider on the right edge so width can be dragged like height.
-		widthSplit = wrapWithHorizontalWidthSplit(sqlJsonSplit, AREA_WIDTH);
-		JSplitPane sizedStack = widthSplit;
-		wireSeResizeGrips();
+		JPanel column = new JPanel();
+		column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+		column.setOpaque(false);
+		column.add(sqlBlock);
+		column.add(dragBar);
+		column.add(batchResultsHost);
 
-		GridBagConstraints stackGbc = fullWidthGbc(row++, new Insets(8, 8, 4, 8));
-		stackGbc.weightx = 1.0;
-		stackGbc.weighty = 1.0;
-		stackGbc.fill = GridBagConstraints.BOTH;
-		panel.add(sizedStack, stackGbc);
+		JScrollPane outer = new JScrollPane(new EditorColumn(column));
+		outer.setBorder(null);
+		outer.getVerticalScrollBar().setUnitIncrement(16);
+		outer.getHorizontalScrollBar().setUnitIncrement(16);
 
-		// Connection fields moved to Edit Connection; Commands + SQL always visible.
 		connectModeOnlyComponents = new Component[0];
 
-		// Absorb extra horizontal space so fields stay left-aligned at hybrid widths.
-		GridBagConstraints hSpacer = new GridBagConstraints();
-		hSpacer.gridx = 4;
-		hSpacer.gridy = 0;
-		hSpacer.weightx = 1.0;
-		hSpacer.fill = GridBagConstraints.HORIZONTAL;
-		panel.add(Box.createHorizontalGlue(), hSpacer);
-
-		GridBagConstraints vSpacer = new GridBagConstraints();
-		vSpacer.gridx = 0;
-		vSpacer.gridy = row;
-		vSpacer.gridwidth = 5;
-		vSpacer.weighty = 0.01;
-		vSpacer.fill = GridBagConstraints.VERTICAL;
-		panel.add(Box.createVerticalGlue(), vSpacer);
-
+		JPanel panel = new JPanel(new BorderLayout());
+		panel.setOpaque(false);
+		panel.add(outer, BorderLayout.CENTER);
 		return panel;
+	}
+
+	/**
+	 * The editor/results bar changes only the editor height. Batch sizes stay put
+	 * and the outer scrollbar reaches whatever was pushed down.
+	 */
+	private JPanel createEditorDragBar() {
+		VerticalResizeBar bar = new VerticalResizeBar(
+				"Drag to resize the editor. Results keep their size.",
+				() -> sqlBlock == null ? 220 : sqlBlock.getHeight(),
+				this::setSqlEditorHeight);
+		return bar;
+	}
+
+	private void setSqlEditorHeight(int height) {
+		if (sqlBlock == null) {
+			return;
+		}
+		int next = Math.max(100, height);
+		Dimension size = new Dimension(Math.max(120, sqlBlock.getWidth()), next);
+		sqlBlock.setPreferredSize(size);
+		sqlBlock.setMinimumSize(new Dimension(80, 100));
+		sqlBlock.setMaximumSize(new Dimension(Integer.MAX_VALUE, next));
+		sqlBlock.revalidate();
+		revalidate();
+		repaint();
+	}
+
+	/**
+	 * Scrolls the editor and the batch results together. The results are not
+	 * stretched when the editor grows.
+	 */
+	private static final class EditorColumn extends JPanel implements javax.swing.Scrollable {
+		EditorColumn(JComponent column) {
+			super(new BorderLayout());
+			add(column, BorderLayout.NORTH);
+		}
+
+		@Override
+		public Dimension getPreferredScrollableViewportSize() {
+			return getPreferredSize();
+		}
+
+		@Override
+		public int getScrollableUnitIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
+			return 16;
+		}
+
+		@Override
+		public int getScrollableBlockIncrement(java.awt.Rectangle visibleRect, int orientation, int direction) {
+			return Math.max(16, visibleRect.height - 16);
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportWidth() {
+			return true;
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportHeight() {
+			return false;
+		}
+	}
+
+	public boolean isShowingPastedPlan() {
+		return showingPastedPlan;
+	}
+
+	private void syncEditorActions() {
+		boolean planEditor = editorTabs != null && editorTabs.getSelectedIndex() == 1;
+		if (planSourceFromQueryButton != null) {
+			planSourceFromQueryButton.setVisible(!planEditor);
+		}
+		if (executeAnonymousButton != null) {
+			executeAnonymousButton.setVisible(!planEditor);
+		}
+		if (cancelQueryButton != null) {
+			cancelQueryButton.setVisible(!planEditor);
+		}
+		if (showPlanGraphButton != null) {
+			showPlanGraphButton.setVisible(planEditor);
+		}
+		if (showThenAnonymizeButton != null) {
+			showThenAnonymizeButton.setVisible(planEditor);
+		}
+	}
+
+	/** Build a diagram from the pasted text or JSON plan. Does not run SQL. */
+	private void showPastedPlanDiagram(boolean anonymize) {
+		String pasted = jsonPlanTextArea.getText();
+		if (pasted == null || pasted.isBlank()) {
+			showJsonPlanExecutionError("Paste a text or JSON plan, then click Show Plan Diagram.");
+			return;
+		}
+		if (sniffPlanFormat(pasted) != PlanFormat.JSON && sniffPlanFormat(pasted) != PlanFormat.TEXT) {
+			showJsonPlanExecutionError("Paste a text EXPLAIN plan or JSON plan, then click Show Plan Diagram.");
+			return;
+		}
+		PlanGraphPanel graph = findPlanGraphPanel();
+		if (graph == null) {
+			showJsonPlanExecutionError("Could not find the plan diagram for this plan.");
+			return;
+		}
+		anonymizeResults = anonymize;
+		showingPastedPlan = true;
+		setJsonPlanText(pasted);
+		jsonRenderedInDiagram = null;
+		setPlanTextIsDirty(true);
+		boolean ok = graph.ensurePlanDataGenerated(this);
+		if (!ok && !isJsonPlanShowingError()) {
+			showJsonPlanExecutionError("Could not build the plan diagram from the pasted plan.");
+			return;
+		}
+		String displayPlan = anonymize ? getJsonPlanTextForDiagram() : pasted;
+		BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
+		model.label = "Pasted plan";
+		model.batchSql = pasted;
+		model.planText = displayPlan;
+		model.planTabTitle = BatchResultsHost.planTabTitleFor(displayPlan);
+		model.showDiagramTab = batchResultsHost != null && batchResultsHost.getSharedDiagram() != null;
+		model.hostSharedDiagram = model.showDiagramTab;
+		model.selectTab = BatchResultsHost.TAB_DIAGRAM;
+		if (batchResultsHost != null) {
+			batchResultsHost.showGroups(java.util.List.of(model));
+		}
+		persistAnonymizeFlags();
+		notifyAnonymizeModeListener();
 	}
 
 	/**
@@ -1076,19 +1376,157 @@ public class PlanSourcePanel extends JPanel {
 	public void layoutComponents() {
 		removeAll();
 		setLayout(new BorderLayout());
-		setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+		setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
 
 		JPanel form = buildConnectionForm();
-		JScrollPane js = new JScrollPane(form);
-		js.setBorder(BorderFactory.createEmptyBorder());
-		js.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
-		js.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-		applyWheelUnitIncrement(js);
-		add(js, BorderLayout.CENTER);
+		add(form, BorderLayout.CENTER);
 		if (sourceModeConnectRadio != null) {
 			sourceModeConnectRadio.setSelected(true);
 		}
 		applySourceModeVisibility(false);
+		refreshBatchResultsFromEditor(false);
+	}
+
+	/** Embed the plan diagram under SQL results (no separate Documents diagram tab). */
+	public void attachWorkspaceDiagram(Component diagram) {
+		if (batchResultsHost == null) {
+			batchResultsHost = new BatchResultsHost();
+		}
+		batchResultsHost.setSharedDiagram(diagram);
+		refreshBatchResultsFromEditor(false);
+	}
+
+	public BatchResultsHost getBatchResultsHost() {
+		return batchResultsHost;
+	}
+
+	/** Rebuild stacked batch groups from the last Execute only. */
+	public void refreshBatchResultsFromEditor(boolean selectAnonymized) {
+		if (batchResultsHost == null) {
+			return;
+		}
+		captureOriginalsFromFieldsIfEditable();
+		String executed = scriptForResults();
+		if (executed == null) {
+			batchResultsHost.showGroups(java.util.List.of());
+			return;
+		}
+		List<String> batches = com.williammeitzen.peps.model.SqlBatchSplitter.split(executed);
+		java.util.ArrayList<BatchResultsHost.BatchGroupModel> models = new java.util.ArrayList<>();
+		boolean anonymize = isAnonymizeEnabled();
+		PlanAnonymizer.Result sharedAnonymizer = null;
+		if (anonymize) {
+			StringBuilder plans = new StringBuilder();
+			for (BatchExecuteOutcome outcome : lastBatchOutcomes.values()) {
+				if (outcome == null || outcome.planText == null || outcome.planText.isBlank()) {
+					continue;
+				}
+				if (plans.length() > 0) {
+					plans.append('\n');
+				}
+				plans.append(outcome.planText);
+			}
+			sharedAnonymizer = PlanAnonymizer.anonymize("", "", executed, plans.toString(),
+					isAnonymizeAliasesEnabled());
+		}
+		int lastDiagramIndex = -1;
+		for (int i = 0; i < batches.size(); i++) {
+			BatchExecuteOutcome outcome = lastBatchOutcomes.get(i);
+			if (outcome != null && outcome.planText != null) {
+				lastDiagramIndex = i;
+			}
+		}
+		for (int i = 0; i < batches.size(); i++) {
+			String batch = batches.get(i);
+			BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
+			model.batchSql = batch;
+			model.label = com.williammeitzen.peps.model.SqlBatchSplitter.labelFor(i + 1, batch);
+			BatchExecuteOutcome outcome = lastBatchOutcomes.get(i);
+			if (anonymize) {
+				model.showAnonymizedSql = true;
+				PlanAnonymizer.Result scrub = sharedAnonymizer;
+				if (scrub == null) {
+					scrub = PlanAnonymizer.anonymize("", "", batch,
+							outcome != null && outcome.planText != null ? outcome.planText : "",
+							isAnonymizeAliasesEnabled());
+				}
+				model.anonymizedSql = withStatementSemicolon(
+						PlanAnonymizer.applyForwardMap(batch, scrub.forwardMap));
+				if (outcome != null && outcome.planText != null) {
+					String scrubbedPlan = PlanAnonymizer.applyForwardMap(outcome.planText, scrub.forwardMap);
+					if (scrubbedPlan != null && !scrubbedPlan.isBlank()) {
+						model.planText = scrubbedPlan;
+					}
+				}
+			}
+			if (outcome != null) {
+				if (model.planText == null) {
+					model.planText = outcome.planText;
+				}
+				model.statusMessage = outcome.statusMessage;
+				model.resultsComponent = outcome.resultsComponent;
+				model.statusOnly = outcome.statusOnly;
+			}
+			if (model.planText != null) {
+				model.planTabTitle = BatchResultsHost.planTabTitleFor(model.planText);
+			}
+			boolean isPlanBatch = model.planText != null
+					|| com.williammeitzen.peps.model.SqlBatchSplitter.looksLikeExplain(batch);
+			model.showDiagramTab = isPlanBatch && batchResultsHost.getSharedDiagram() != null;
+			model.hostSharedDiagram = (i == lastDiagramIndex && model.showDiagramTab);
+			if (model.hostSharedDiagram) {
+				model.selectTab = BatchResultsHost.TAB_DIAGRAM;
+			} else if (model.planText != null && !model.showDiagramTab) {
+				model.selectTab = model.planTabTitle;
+			} else if (model.resultsComponent != null || (model.statusMessage != null && !model.statusMessage.isBlank())) {
+				model.selectTab = BatchResultsHost.TAB_RESULTS;
+			} else if (model.planText != null) {
+				model.selectTab = model.planTabTitle;
+			}
+			models.add(model);
+		}
+		batchResultsHost.showGroups(models);
+	}
+
+	/** Anonymized SQL is shown as a statement, including the semicolon the splitter removed. */
+	private static String withStatementSemicolon(String sql) {
+		if (sql == null || sql.isBlank()) {
+			return sql == null ? "" : sql;
+		}
+		String trimmed = sql.stripTrailing();
+		if (trimmed.endsWith(";")) {
+			return trimmed;
+		}
+		return trimmed + ";";
+	}
+
+	/** Rebuild the visible diagram from original or anonymized plan text. */
+	private void rebuildDiagramForDisplayMode() {
+		if (lastExecutedScript == null || !hasUsableJsonPlan()) {
+			return;
+		}
+		PlanGraphPanel graph = findPlanGraphPanel();
+		if (graph == null) {
+			return;
+		}
+		jsonRenderedInDiagram = null;
+		setPlanTextIsDirty(true);
+		graph.ensurePlanDataGenerated(this);
+	}
+
+	/** Script from the last successful Execute, or null before Execute. */
+	private String scriptForResults() {
+		if (lastExecutedScript == null || lastExecutedScript.isBlank()) {
+			return null;
+		}
+		return lastExecutedScript;
+	}
+
+	static final class BatchExecuteOutcome {
+		String planText;
+		String statusMessage;
+		boolean statusOnly;
+		Component resultsComponent;
 	}
 /*
 	public void setPlanName(String planName) {
@@ -1398,18 +1836,26 @@ public class PlanSourcePanel extends JPanel {
 		planFormatChromeTimer.restart();
 	}
 
-	/** Update field label and Show/Execute button captions from sniffed plan content. */
+	/** Update the plan editor tab and Show button from the pasted plan content. */
 	public void refreshPlanFormatChrome() {
-		PlanFormat format = sniffPlanFormat(getJsonPlanText());
+		PlanFormat format = sniffPlanFormat(jsonPlanTextArea == null ? getJsonPlanText() : jsonPlanTextArea.getText());
 		if (jsonPlanLabel != null) {
 			if (format == PlanFormat.TEXT) {
 				jsonPlanLabel.setText("Text plan:");
 			} else if (format == PlanFormat.JSON) {
 				jsonPlanLabel.setText("JSON plan:");
 			} else {
-				// EMPTY / UNKNOWN — content not yet identifiable
 				jsonPlanLabel.setText("Text plan or JSON plan:");
 			}
+		}
+		if (editorTabs != null && editorTabs.getTabCount() > 1) {
+			String title = "Explain plan text/JSON";
+			if (format == PlanFormat.TEXT) {
+				title = "Text Explain Plan";
+			} else if (format == PlanFormat.JSON) {
+				title = "JSON Explain Plan";
+			}
+			editorTabs.setTitleAt(1, title);
 		}
 		if (showPlanGraphButton != null) {
 			if (format == PlanFormat.TEXT) {
@@ -1634,6 +2080,18 @@ public class PlanSourcePanel extends JPanel {
 
 	private PlanGraphPanel findPlanGraphPanel() {
 		FormPanel formPanel = findFormPanel();
+		if (formPanel != null) {
+			Integer planId = formPanel.findPlanIdForSource(this);
+			if (planId == null) {
+				planId = formPanel.getSelectedPlanId();
+			}
+			if (planId != null) {
+				PlanEvent event = formPanel.plansMapper.get(planId);
+				if (event != null && event.getPlanGraphPanel() != null) {
+					return event.getPlanGraphPanel();
+				}
+			}
+		}
 		int diagramIdx = formPanel == null ? -1 : formPanel.getPlanDiagramTabIndex();
 		if (objCurrentPlanTabs == null || diagramIdx < 0) {
 			return null;
@@ -1669,6 +2127,67 @@ public class PlanSourcePanel extends JPanel {
 				syncingAnonymizeView = false;
 			}
 		}
+		scrollSqlEditorToTop();
+	}
+
+	/**
+	 * Fold sqlite Before EXPLAIN + SQL + After EXPLAIN into the single SQL editor
+	 * so Execute batches (e.g. {@code set search_path}) run in order. Clears the
+	 * hidden pre/post fields so they are not applied twice.
+	 */
+	public void loadCombinedSqlFromDatabase(String preCommand, String sqlCommand, String postCommand) {
+		String combined = composeSqlParts(preCommand, sqlCommand, postCommand);
+		setPlanSourceFromQueryPreCommandField("");
+		setPlanSourceFromQueryPostCommandField("");
+		if (editorTabs != null && editorTabs.getTabCount() > 0) {
+			editorTabs.setSelectedIndex(0);
+		}
+		setSQLQueryText(combined);
+		lastExecutedScript = null;
+		lastBatchOutcomes.clear();
+		refreshBatchResultsFromEditor(false);
+		scrollSqlEditorToTop();
+	}
+
+	/** After loading a plan, show the start of the SQL and put the caret at the top. */
+	private void scrollSqlEditorToTop() {
+		if (planSourceFromQuerySQLTextArea == null) {
+			return;
+		}
+		Runnable goTop = () -> {
+			planSourceFromQuerySQLTextArea.setCaretPosition(0);
+			if (planSourceFromQuerySQLTextAreaScrollPane != null
+					&& planSourceFromQuerySQLTextAreaScrollPane.getViewport() != null) {
+				planSourceFromQuerySQLTextAreaScrollPane.getViewport()
+						.setViewPosition(new java.awt.Point(0, 0));
+			}
+			planSourceFromQuerySQLTextArea.requestFocusInWindow();
+		};
+		goTop.run();
+		SwingUtilities.invokeLater(goTop);
+	}
+
+	/** Join non-blank pre / sql / post with blank lines between parts. */
+	public static String composeSqlParts(String preCommand, String sqlCommand, String postCommand) {
+		StringBuilder sb = new StringBuilder();
+		appendSqlPart(sb, preCommand);
+		appendSqlPart(sb, sqlCommand);
+		appendSqlPart(sb, postCommand);
+		return sb.toString();
+	}
+
+	private static void appendSqlPart(StringBuilder sb, String part) {
+		if (part == null) {
+			return;
+		}
+		String trimmed = part.strip();
+		if (trimmed.isEmpty()) {
+			return;
+		}
+		if (sb.length() > 0) {
+			sb.append("\n\n");
+		}
+		sb.append(trimmed);
 	}
 
 	public String getSQLQueryText() {
@@ -1722,12 +2241,10 @@ public class PlanSourcePanel extends JPanel {
 		this.planTextIsDirty = planTextIsDirty;
 	}
 
-	/** Single-plan + diagram tab present — enough to run EXPLAIN against the server. */
+	/** Single selected plan — enough to run SQL against the server. */
 	private boolean canExecuteAgainstServer() {
 		FormPanel formPanel = findFormPanel();
-		return formPanel != null
-				&& formPanel.isSinglePlanSelected()
-				&& formPanel.getPlanDiagramTabIndex() >= 0;
+		return formPanel != null && formPanel.isSinglePlanSelected();
 	}
 
 	/** Show JSON Plan Diagram needs usable JSON already in the field. */
@@ -1834,7 +2351,7 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	public boolean isAnonymizeEnabled() {
-		return anonymizeCheckbox != null && anonymizeCheckbox.isSelected();
+		return anonymizeResults;
 	}
 
 	public boolean isAnonymizeAliasesEnabled() {
@@ -1844,12 +2361,12 @@ public class PlanSourcePanel extends JPanel {
 	public void setAnonymizeFlags(boolean anonymize, boolean anonymizeAliases) {
 		syncingAnonymizeView = true;
 		try {
-			anonymizeCheckbox.setSelected(anonymize);
 			anonymizeAliasesCheckbox.setSelected(anonymizeAliases);
-			anonymizeAliasesCheckbox.setEnabled(anonymize);
+			anonymizeAliasesCheckbox.setEnabled(true);
 		} finally {
 			syncingAnonymizeView = false;
 		}
+		anonymizeResults = false;
 		applyAnonymizeView(false);
 	}
 
@@ -1872,25 +2389,27 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	private void onOriginalPlanFieldEdited() {
-		if (syncingAnonymizeView || isAnonymizeEnabled()) {
+		if (syncingAnonymizeView) {
 			return;
 		}
 		originalPlanText = jsonPlanTextArea.getText();
 		cachedAnonymizeResult = null;
-		clearJsonPlanErrorStyle();
-		setPlanTextIsDirty(true);
+		if (!isAnonymizeEnabled()) {
+			clearJsonPlanErrorStyle();
+			setPlanTextIsDirty(true);
+		}
 		schedulePlanFormatChromeRefresh();
 	}
 
 	private void onOriginalCommandFieldsEdited() {
-		if (syncingAnonymizeView || isAnonymizeEnabled()) {
+		if (syncingAnonymizeView) {
 			return;
 		}
+		// SQL editor always holds originals; Anonymized SQL lives in result tabs.
 		originalPreCommand = planSourceFromQueryPreCommandField.getText();
 		originalPostCommand = planSourceFromQueryPostCommandField.getText();
 		originalSqlCommand = planSourceFromQuerySQLTextArea.getText();
 		cachedAnonymizeResult = null;
-		setPlanTextIsDirty(true);
 	}
 
 	private void captureOriginalsFromFieldsIfEditable() {
@@ -1919,47 +2438,28 @@ public class PlanSourcePanel extends JPanel {
 
 	private void applyAnonymizeView(boolean rebuildDiagramHint) {
 		boolean anonymize = isAnonymizeEnabled();
-		anonymizeAliasesCheckbox.setEnabled(anonymize);
-		setAnonymizeBadgesVisible(anonymize);
+		anonymizeAliasesCheckbox.setEnabled(true);
+		// Badges stay off in the SQL workspace; scrubbed SQL is a results sibling tab.
+		setAnonymizeBadgesVisible(false);
+		anonymizeStatusLabel.setText(anonymize ? "Anonymized SQL in results" : "");
+		captureOriginalsFromFieldsIfEditable();
+		cachedAnonymizeResult = null;
 		if (anonymize) {
-			anonymizeStatusLabel.setText("Showing anonymized text");
-			// Capture any pending edits, then scrub immediately into the visible fields.
-			captureOriginalsFromFieldsIfEditable();
-			cachedAnonymizeResult = null;
 			ensureAnonymizeResult();
-			syncingAnonymizeView = true;
-			try {
-				planSourceFromQueryPreCommandField.setText(cachedAnonymizeResult.preCommand);
-				planSourceFromQueryPostCommandField.setText(cachedAnonymizeResult.postCommand);
-				planSourceFromQuerySQLTextArea.setText(cachedAnonymizeResult.sql);
-				jsonPlanTextArea.setText(cachedAnonymizeResult.plan);
-				setCommandFieldsEditable(false);
-			} finally {
-				syncingAnonymizeView = false;
-			}
-		} else {
-			anonymizeStatusLabel.setText("");
-			syncingAnonymizeView = true;
-			try {
-				planSourceFromQueryPreCommandField.setText(originalPreCommand);
-				planSourceFromQueryPostCommandField.setText(originalPostCommand);
-				planSourceFromQuerySQLTextArea.setText(originalSqlCommand);
-				jsonPlanTextArea.setText(originalPlanText);
-				setCommandFieldsEditable(true);
-			} finally {
-				syncingAnonymizeView = false;
-			}
+		}
+		syncingAnonymizeView = true;
+		try {
+			// Keep the editor on originals so batches stay editable while Anonymize is on.
+			planSourceFromQueryPreCommandField.setText(originalPreCommand);
+			planSourceFromQueryPostCommandField.setText(originalPostCommand);
+			planSourceFromQuerySQLTextArea.setText(originalSqlCommand);
+			jsonPlanTextArea.setText(originalPlanText);
+			setCommandFieldsEditable(true);
+		} finally {
+			syncingAnonymizeView = false;
 		}
 		refreshPlanFormatChrome();
 		updatePlanSourceTabTitleAnonymizedSuffix();
-		if (rebuildDiagramHint) {
-			jsonRenderedInDiagram = null;
-			setPlanTextIsDirty(true);
-			FormPanel formPanel = findFormPanel();
-			if (formPanel != null) {
-				formPanel.updatePlanDiagramTabEnabled();
-			}
-		}
 	}
 
 	private void setAnonymizeBadgesVisible(boolean visible) {
@@ -2037,17 +2537,11 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	private void selectPlanDiagramTab() {
-		if (objCurrentPlanTabs == null) {
-			return;
+		refreshBatchResultsFromEditor(false);
+		if (batchResultsHost != null) {
+			batchResultsHost.revalidate();
+			batchResultsHost.repaint();
 		}
-		FormPanel formPanel = findFormPanel();
-		int diagramIdx = formPanel == null ? -1 : formPanel.getPlanDiagramTabIndex();
-		if (diagramIdx < 0) {
-			return;
-		}
-		objCurrentPlanTabs.setEnabled(true);
-		objCurrentPlanTabs.setEnabledAt(diagramIdx, true);
-		objCurrentPlanTabs.setSelectedIndex(diagramIdx);
 	}
 
 	/**
@@ -2079,6 +2573,93 @@ public class PlanSourcePanel extends JPanel {
 			return;
 		}
 		split.putClientProperty(FlatClientProperties.STYLE, "style: plain");
+	}
+
+	/**
+	 * DBeaver-style vertical split: thicker divider with ▲/▼ that expand the SQL
+	 * (top) or results (bottom) pane; the bar itself remains draggable.
+	 */
+	static void installDbeaverStyleVerticalDivider(JSplitPane split) {
+		if (split == null) {
+			return;
+		}
+		split.putClientProperty(FlatClientProperties.STYLE, "style: plain");
+		split.setDividerSize(14);
+		split.setUI(new javax.swing.plaf.basic.BasicSplitPaneUI() {
+			@Override
+			public javax.swing.plaf.basic.BasicSplitPaneDivider createDefaultDivider() {
+				return new DbeaverVerticalSplitDivider(this);
+			}
+		});
+	}
+
+	/** Ellipses mark the drag bar; click above the line expands SQL, below expands results. */
+	static final class DbeaverVerticalSplitDivider extends javax.swing.plaf.basic.BasicSplitPaneDivider {
+		private static final int HIT = 18;
+		private Rectangle upHit = new Rectangle();
+		private Rectangle downHit = new Rectangle();
+
+		DbeaverVerticalSplitDivider(javax.swing.plaf.basic.BasicSplitPaneUI ui) {
+			super(ui);
+			setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.N_RESIZE_CURSOR));
+			addMouseListener(new java.awt.event.MouseAdapter() {
+				@Override
+				public void mouseClicked(java.awt.event.MouseEvent e) {
+					if (!javax.swing.SwingUtilities.isLeftMouseButton(e)) {
+						return;
+					}
+				JSplitPane pane = splitPane;
+				if (pane == null) {
+					return;
+				}
+					int h = Math.max(pane.getHeight(), 1);
+					int min = 48;
+					if (upHit.contains(e.getPoint())) {
+						// Expand SQL (top): push divider down.
+						pane.setDividerLocation(Math.max(min, h - min - pane.getDividerSize()));
+					} else if (downHit.contains(e.getPoint())) {
+						// Expand results (bottom): pull divider up.
+						pane.setDividerLocation(min);
+					}
+				}
+			});
+		}
+
+		@Override
+		public void paint(java.awt.Graphics g) {
+			super.paint(g);
+			int w = getWidth();
+			int h = getHeight();
+			int cx = w / 2;
+			int cy = h / 2;
+			upHit.setBounds(cx - HIT / 2, 0, HIT, Math.max(h / 2, 6));
+			downHit.setBounds(cx - HIT / 2, h / 2, HIT, Math.max(h - h / 2, 6));
+
+			java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+			try {
+				g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
+						java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+				Color line = UIManager.getColor("Component.borderColor");
+				if (line == null) {
+					line = new Color(0x88, 0x88, 0x88);
+				}
+				g2.setColor(line);
+				g2.drawLine(0, cy, w, cy);
+				Color tri = UIManager.getColor("Label.foreground");
+				if (tri == null) {
+					tri = Color.GRAY;
+				}
+				g2.setColor(tri);
+				FontMetrics fm = g2.getFontMetrics();
+				String ellipsis = "\u2026";
+				int tw = fm.stringWidth(ellipsis);
+				int ascent = fm.getAscent();
+				g2.drawString(ellipsis, cx - tw / 2, cy - 2);
+				g2.drawString(ellipsis, cx - tw / 2, cy + ascent - 1);
+			} finally {
+				g2.dispose();
+			}
+		}
 	}
 
 	private void wireSeResizeGrips() {
@@ -2179,10 +2760,10 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	private void nudgeSqlPlanDivider(int dy) {
-		if (!isConnectSourceMode()) {
+		if (!isConnectSourceMode() || sqlBlock == null) {
 			return;
 		}
-		nudgeSplitDivider(sqlJsonSplit, dy, 40);
+		setSqlEditorHeight(sqlBlock.getHeight() + dy);
 	}
 
 	private void nudgePlanPreferredHeight(int dy) {

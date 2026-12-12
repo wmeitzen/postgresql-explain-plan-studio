@@ -38,6 +38,9 @@ public final class PlanAnonymizer {
 					+ "(?:((?:\"[^\"]+\"|[A-Za-z_][\\w$]*))\\s*\\.\\s*)?"
 					+ "((?:\"[^\"]+\"|[A-Za-z_][\\w$]*))"
 					+ "(?:\\s+(?:as\\s+)?((?:\"[^\"]+\"|[A-Za-z_][\\w$]*)))?");
+	/** Schemas listed in {@code SET search_path = a, b}. */
+	private static final Pattern SEARCH_PATH_ASSIGN = Pattern.compile(
+			"(?i)\\bsearch_path\\s*=\\s*([^;]+)");
 
 	private static final Set<String> KEEP_SCHEMAS = Set.of(
 			"public", "pg_catalog", "pg_toast", "information_schema");
@@ -121,6 +124,11 @@ public final class PlanAnonymizer {
 				applyForward(plan, forward),
 				forward,
 				reverse);
+	}
+
+	/** Rewrite {@code text} with a map from {@link Result#forwardMap}. */
+	public static String applyForwardMap(String text, Map<String, String> forwardMap) {
+		return applyForward(text, forwardMap);
 	}
 
 	/** Apply reverse map (anonymized → original). Longest tokens first. */
@@ -327,6 +335,13 @@ public final class PlanAnonymizer {
 			Matcher lit = STRING_LITERAL.matcher(text);
 			while (lit.find()) {
 				registerStringLiteral(lit.group());
+			}
+			Matcher searchPath = SEARCH_PATH_ASSIGN.matcher(text);
+			while (searchPath.find()) {
+				Matcher name = IDENT.matcher(searchPath.group(1));
+				while (name.find()) {
+					registerSchema(stripQuotes(name.group(1)));
+				}
 			}
 		}
 

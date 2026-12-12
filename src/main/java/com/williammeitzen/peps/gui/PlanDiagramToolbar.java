@@ -257,6 +257,11 @@ public class PlanDiagramToolbar extends JPanel {
 
 		add(anonymizeBadge);
 		add(zoomSliderCheckBox);
+		if (!DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			zoomSliderCheckBox.setSelected(false);
+			zoomSliderCheckBox.setVisible(false);
+			zoomSliderCheckBox.setEnabled(false);
+		}
 		add(zoomMinusButton);
 		add(zoomPlusButton);
 		add(zoom100Button);

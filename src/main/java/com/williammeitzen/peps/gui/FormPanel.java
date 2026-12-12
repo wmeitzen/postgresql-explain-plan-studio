@@ -221,35 +221,26 @@ public class FormPanel extends JPanel {
 				}
 			});
 		}
-		// Selecting Plan Diagram generates from JSON (same as "Show JSON Plan Diagram"),
-		// unless Execute-and-show already set a button action.
+		// Rebuild the diagram only after Execute (or an explicit Show action) sets the button.
+		// Selecting the workspace must not run SQL or create a diagram.
 		tabPaneToLink.addChangeListener(new ChangeListener() {
-			private static final int PLAN_DIAGRAM_TAB = 2;
-
 			public void stateChanged(ChangeEvent e) {
-				if (tabPaneToLink.getSelectedIndex() != PLAN_DIAGRAM_TAB || tabPaneToLink.getTabCount() <= PLAN_DIAGRAM_TAB) {
+				if (tabPaneToLink.getSelectedIndex() < 0 || tabPaneToLink.getTabCount() == 0) {
 					return;
 				}
-				Component sourceComp = tabPaneToLink.getComponentAt(0);
+				Component sourceComp = tabPaneToLink.getComponentAt(tabPaneToLink.getSelectedIndex());
 				if (!(sourceComp instanceof PlanSourcePanel)) {
 					return;
 				}
 				PlanSourcePanel planSource = (PlanSourcePanel) sourceComp;
 				String button = planSource.getPlanSourceButtonClicked();
-				boolean execute = PlanSourcePanel.EXECUTE_AND_SHOW_PLAN_DIAGRAM.equals(button);
-				boolean rebuildFromJson = PlanSourcePanel.SHOW_JSON_PLAN_DIAGRAM.equals(button)
-						|| (button == null && planSource.shouldRebuildDiagramFromCurrentJson());
-				if (!execute && !rebuildFromJson) {
-					// Diagram already matches current JSON — just show the tab
+				if (button == null) {
 					return;
 				}
-				if (button == null) {
-					planSource.setPlanSourceButtonClicked(PlanSourcePanel.SHOW_JSON_PLAN_DIAGRAM);
+				DiagramDockingPanel diagram = findDiagramDockingPanel(planSource);
+				if (diagram != null) {
+					repaintPlanGraphPanels(diagram);
 				}
-				// Do not set WAIT here: repaint() is async, and paintComponent only clears
-				// WAIT when it actually rebuilds — leaving WAIT stuck on a cached diagram.
-				// paintComponent owns the busy cursor for real rebuild work.
-				repaintPlanGraphPanels(tabPaneToLink.getComponentAt(PLAN_DIAGRAM_TAB));
 			}
 		});
 		Dimension dim = getPreferredSize();
@@ -329,33 +320,11 @@ public class FormPanel extends JPanel {
 			
 			tabPaneToLink.removeAll();
 			
+			JPanel diagramTab = createPlanDiagramTab(pEvent.getPlanGraphPanel(), 600, 600, newPlanSourcePanel);
+			newPlanSourcePanel.attachWorkspaceDiagram(diagramTab);
 			tabPaneToLink.addTab(getPlanSourceTabName(newPlanName, pEvent.getPlanSourcePanel()),
 					pEvent.getPlanSourcePanel());
-			
-			// add "Plan Statistics" tab
-			// by stas
-			PlanStatisticsPanel statisticsPanel = new PlanStatisticsPanel();
-			JScrollPane statisticsPane = new JScrollPane(statisticsPanel, JScrollPane.VERTICAL_SCROLLBAR_ALWAYS, JScrollPane.HORIZONTAL_SCROLLBAR_ALWAYS);
-			statisticsPane.setPreferredSize(new Dimension(320, 480));
-			tabPaneToLink.addTab(getPlanStatisticsTabName(), statisticsPane);
 
-			// during population, get stats only on the last row retrieved
-			if (intRow == jsnRows.size() - 1)
-				PlanStatisticsPanel.setPlanNamesDelimited("'" + newPlanName.replace("'", "''") + "'");
-			
-		    // see if the user chose the Compare Plans tab
-		    tabPaneToLink.addChangeListener(new ChangeListener() {
-		        public void stateChanged(ChangeEvent e) {
-		            if (tabPaneToLink.getSelectedIndex() == indexOfTabTitle(getPlanStatisticsTabName())) {
-		            	refreshComparePlansTab(statisticsPanel);
-		            }
-		        }
-			});
-
-			// Properties / SQL full height on the right; graph + sliders on the left
-			tabPaneToLink.addTab(getPlanDiagramTabName(newPlanName, pEvent.getPlanSourcePanel()),
-					createPlanDiagramTab(pEvent.getPlanGraphPanel(), 600, 600, newPlanSourcePanel));
-			
 			newPlanSourcePanel.setPlanSourceFromQueryPlanNameField(jsnRow.getString("plan_name"));
 			newPlanSourcePanel.setPlanSourceFromQueryServerField(jsnRow.getString("server"));
 			newPlanSourcePanel.setPlanSourceFromQueryPortField(jsnRow.getString("port"));
@@ -369,9 +338,10 @@ public class FormPanel extends JPanel {
 			} else {
 				newPlanSourcePanel.setPlanSourceFromQueryPasswordField("");
 			}
-			newPlanSourcePanel.setPlanSourceFromQueryPreCommandField(jsnRow.getString("pre_explain_command"));
-			newPlanSourcePanel.setSQLQueryText(jsnRow.getString("explain_sql_command"));
-			newPlanSourcePanel.setPlanSourceFromQueryPostCommandField(jsnRow.getString("post_explain_command"));
+			newPlanSourcePanel.loadCombinedSqlFromDatabase(
+					jsnRow.getString("pre_explain_command"),
+					jsnRow.getString("explain_sql_command"),
+					jsnRow.getString("post_explain_command"));
 			newPlanSourcePanel.setJsonPlanText(jsnRow.getString("plan_text"));
 			newPlanSourcePanel.setAnonymizeFlags(
 					Utils.objectToBoolean(jsnRow.get("anonymize")),
@@ -579,86 +549,55 @@ public class FormPanel extends JPanel {
 			PlanSourcePanel sourcePanel = pEvent.getPlanSourcePanel();
 			boolean multiPlan = selectedPlans.size() > 1;
 
-			// Multi-select: empty/disabled Plan Source (one plan's connection info is confusing).
 			if (multiPlan) {
-				tabPaneToLink.addTab(getPlanSourceTabName(null), new JPanel());
-				tabPaneToLink.setEnabledAt(0, false);
+				// Compare fills the whole center — no Plan Source / Diagram peer tabs.
+				PlanStatisticsPanel statisticsPanel = new PlanStatisticsPanel();
+				JScrollPane statisticsPane = new JScrollPane(statisticsPanel,
+						JScrollPane.VERTICAL_SCROLLBAR_ALWAYS, JScrollPane.HORIZONTAL_SCROLLBAR_ALWAYS);
+				statisticsPane.setPreferredSize(new Dimension(320, 480));
+				tabPaneToLink.addTab(getPlanStatisticsTabName(), statisticsPane);
+
+				String strPlanNamesDelimted = "";
+				for (int i = 0; i < selectedPlans.size(); i++) {
+					if (i > 0)
+						strPlanNamesDelimted += ", ";
+					strPlanNamesDelimted += "'" + selectedPlans.get(i).getName().replace("'", "''") + "'";
+				}
+				if (bolShowProperties == true) {
+					System.out.println("FormPanel strPlanNamesDelimted = " + strPlanNamesDelimted);
+				}
+				PlanStatisticsPanel.setPlanNamesDelimited(strPlanNamesDelimted);
+				refreshComparePlansTab(statisticsPanel);
+				if (planDiagramToolbar != null) {
+					planDiagramToolbar.setAllDiagramOptionsEnabled(false);
+				}
 			} else {
-				tabPaneToLink.addTab(getPlanSourceTabName(selectedPlanName, sourcePanel), sourcePanel);
-
-				// Translate sits between Plan Source and Compare Plans, only when Anonymize is on.
-				if (sourcePanel.isAnonymizeEnabled()) {
-					TranslateAnonymizedPanel translatePanel = new TranslateAnonymizedPanel();
-					translatePanel.setPlanSourcePanel(sourcePanel);
-					tabPaneToLink.addTab(getTranslateTabName(), translatePanel);
-				}
-			}
-
-			// add "Plan Statistics" tab
-			// by stas
-			PlanStatisticsPanel statisticsPanel = new PlanStatisticsPanel();
-			JScrollPane statisticsPane = new JScrollPane(statisticsPanel, JScrollPane.VERTICAL_SCROLLBAR_ALWAYS, JScrollPane.HORIZONTAL_SCROLLBAR_ALWAYS);
-			statisticsPane.setPreferredSize(new Dimension(320, 480));
-			tabPaneToLink.addTab(getPlanStatisticsTabName(), statisticsPane);
-
-			String strPlanNamesDelimted = "";
-			for (int i = 0; i < selectedPlans.size(); i++) {
-				if (i > 0)
-					strPlanNamesDelimted += ", ";
-				strPlanNamesDelimted += "'" + selectedPlans.get(i).getName().replace("'", "''") + "'";
-			}
-
-			// plan names are already SQ delimited
-			if (bolShowProperties == true) { System.out.println("FormPanel strPlanNamesDelimted = " + strPlanNamesDelimted); }
-			PlanStatisticsPanel.setPlanNamesDelimited(strPlanNamesDelimted);
-
-			// see if the user chose the Compare Plans tab
-			tabPaneToLink.addChangeListener(new ChangeListener() {
-				public void stateChanged(ChangeEvent e) {
-					if (tabPaneToLink.getSelectedIndex() == indexOfTabTitle(getPlanStatisticsTabName())) {
-						refreshComparePlansTab(statisticsPanel);
+				JPanel diagramTab = createPlanDiagramTab(pEvent.getPlanGraphPanel(), 1000, 500, sourcePanel);
+				sourcePanel.attachWorkspaceDiagram(diagramTab);
+				sourcePanel.setAnonymizeModeListener(() -> {
+					if (!sourcePanel.isShowingPastedPlan()) {
+						sourcePanel.refreshBatchResultsFromEditor(false);
 					}
-				}
-			});
-
-			JPanel diagramTab = createPlanDiagramTab(pEvent.getPlanGraphPanel(), 1000, 500, sourcePanel);
-			tabPaneToLink.addTab(
-					multiPlan ? getPlanDiagramTabName(null, sourcePanel)
-							: getPlanDiagramTabName(selectedPlanName, sourcePanel),
-					diagramTab);
-
-			if (!multiPlan) {
-				sourcePanel.setAnonymizeModeListener(() ->
-						syncAnonymizeChrome(selectedPlanName, sourcePanel));
-			}
-
-			updatePlanDiagramTabEnabled();
-
-			if (multiPlan) {
-				// Prefer Compare Plans when several plans are selected (Source is disabled).
-				int compareIdx = indexOfTabTitle(getPlanStatisticsTabName());
-				if (compareIdx >= 0) {
-					tabPaneToLink.setSelectedIndex(compareIdx);
-				}
+					refreshDiagramAnonymizeBadge(sourcePanel);
+				});
+				tabPaneToLink.addTab(getPlanSourceTabName(selectedPlanName, sourcePanel), sourcePanel);
+				sourcePanel.refreshFolderChooser();
+				updatePlanDiagramTabEnabled();
 			}
 
 			// Folder-only blanks the toolbar; force a refresh on next diagram paint even if
 			// this is the same plan id (enable previously ran only when the id changed).
 			PlanGraphPanel.requestDiagramToolbarRefresh();
-			if (pEvent.getPlanGraphPanel() != null) {
+			if (!multiPlan && pEvent.getPlanGraphPanel() != null) {
 				applySharedZoomToGraph(pEvent.getPlanGraphPanel());
 				pEvent.getPlanGraphPanel().repaint();
-			}
-
-			if (!multiPlan) {
-				sourcePanel.refreshFolderChooser();
 			}
 		}
 	}
 
 	/**
-	 * Folder selection: hide plan source UI, disable Plan Source and Plan Diagram,
-	 * keep Compare Plans for descendant plans (if any).
+	 * Folder selection: Compare Plans fills the center when the folder has plans;
+	 * otherwise an empty placeholder.
 	 */
 	private void showFolderOnlySelectionTabs() {
 		if (tabPaneToLink == null) {
@@ -674,43 +613,30 @@ public class FormPanel extends JPanel {
 
 		tabPaneToLink.removeAll();
 
-		tabPaneToLink.addTab(getPlanSourceTabName(null), new JPanel());
-		tabPaneToLink.setEnabledAt(0, false);
+		if (planPaths.isEmpty()) {
+			tabPaneToLink.addTab("Plans", new JPanel());
+			tabPaneToLink.setEnabledAt(0, false);
+		} else {
+			PlanStatisticsPanel statisticsPanel = new PlanStatisticsPanel();
+			JScrollPane statisticsPane = new JScrollPane(statisticsPanel,
+					JScrollPane.VERTICAL_SCROLLBAR_ALWAYS, JScrollPane.HORIZONTAL_SCROLLBAR_ALWAYS);
+			statisticsPane.setPreferredSize(new Dimension(320, 480));
+			tabPaneToLink.addTab(getPlanStatisticsTabName(), statisticsPane);
 
-		PlanStatisticsPanel statisticsPanel = new PlanStatisticsPanel();
-		JScrollPane statisticsPane = new JScrollPane(statisticsPanel,
-				JScrollPane.VERTICAL_SCROLLBAR_ALWAYS, JScrollPane.HORIZONTAL_SCROLLBAR_ALWAYS);
-		statisticsPane.setPreferredSize(new Dimension(320, 480));
-		tabPaneToLink.addTab(getPlanStatisticsTabName(), statisticsPane);
-
-		StringBuilder delimited = new StringBuilder();
-		for (int i = 0; i < planPaths.size(); i++) {
-			PlansTreeNode d = data(planPaths.get(i).getLastPathComponent());
-			if (d == null || !d.isPlan()) {
-				continue;
-			}
-			if (delimited.length() > 0) {
-				delimited.append(", ");
-			}
-			delimited.append("'").append(d.getName().replace("'", "''")).append("'");
-		}
-		PlanStatisticsPanel.setPlanNamesDelimited(delimited.length() == 0 ? "''" : delimited.toString());
-
-		tabPaneToLink.addChangeListener(new ChangeListener() {
-			public void stateChanged(ChangeEvent e) {
-				if (tabPaneToLink.getSelectedIndex() == indexOfTabTitle(getPlanStatisticsTabName())) {
-					refreshComparePlansTab(statisticsPanel);
+			StringBuilder delimited = new StringBuilder();
+			for (int i = 0; i < planPaths.size(); i++) {
+				PlansTreeNode d = data(planPaths.get(i).getLastPathComponent());
+				if (d == null || !d.isPlan()) {
+					continue;
 				}
+				if (delimited.length() > 0) {
+					delimited.append(", ");
+				}
+				delimited.append("'").append(d.getName().replace("'", "''")).append("'");
 			}
-		});
-
-		tabPaneToLink.addTab(getPlanDiagramTabName(null), new JPanel());
-		int diagramIdx = indexOfTabContaining("Plan Diagram");
-		if (diagramIdx >= 0) {
-			tabPaneToLink.setEnabledAt(diagramIdx, false);
+			PlanStatisticsPanel.setPlanNamesDelimited(delimited.length() == 0 ? "''" : delimited.toString());
+			refreshComparePlansTab(statisticsPanel);
 		}
-
-		tabPaneToLink.setSelectedIndex(planPaths.isEmpty() ? 0 : 1);
 
 		if (planDiagramToolbar != null) {
 			planDiagramToolbar.setAllDiagramOptionsEnabled(false);
@@ -1021,9 +947,10 @@ public class FormPanel extends JPanel {
 					newPlanSourcePanel.setPlanSourceFromQueryPasswordField("");
 				}
 				newPlanSourcePanel.setPlanSourceFromQueryRememberPasswordCheckbox(existingPlanSource.getPlanSourceFromQueryRememberPasswordCheckbox());
-				newPlanSourcePanel.setPlanSourceFromQueryPreCommandField(existingPlanSource.getPlanSourceFromQueryPreCommandField());
-				newPlanSourcePanel.setSQLQueryText(existingPlanSource.getSQLQueryText());
-				newPlanSourcePanel.setPlanSourceFromQueryPostCommandField(existingPlanSource.getPlanSourceFromQueryPostCommandField());
+				newPlanSourcePanel.loadCombinedSqlFromDatabase(
+						existingPlanSource.getPlanSourceFromQueryPreCommandField(),
+						existingPlanSource.getSQLQueryText(),
+						existingPlanSource.getPlanSourceFromQueryPostCommandField());
 				newPlanSourcePanel.setJsonPlanText(existingPlanSource.getJsonPlanText());
 
 				Database.updateExplainPlanFields(newExplainPlanID, newPlanName,
@@ -1034,9 +961,9 @@ public class FormPanel extends JPanel {
 						existingPlanSource.getPlanSourceFromQueryPasswordField(),
 						existingPlanSource.getPlanSourceFromQueryRememberPasswordCheckbox(),
 						existingPlanSource.getAuthenticationTypeCode(),
-						existingPlanSource.getPlanSourceFromQueryPreCommandField(),
+						"",
 						existingPlanSource.getSQLQueryText(),
-						existingPlanSource.getPlanSourceFromQueryPostCommandField(),
+						"",
 						existingPlanSource.getJsonPlanText());
 			}
 
@@ -3171,7 +3098,7 @@ public class FormPanel extends JPanel {
 		planTree.scrollPathToVisible(planPaths.get(0));
 	}
 
-	/** Switch to the Compare Plans tab (refreshes via the tab change listener). */
+	/** Switch to the Compare Plans center view (multi-select rebuilds it). */
 	private void showComparePlansTab() {
 		if (tabPaneToLink == null) {
 			return;
@@ -3180,12 +3107,10 @@ public class FormPanel extends JPanel {
 		if (getSelectedPlanNodes().isEmpty()) {
 			return;
 		}
-		if (tabPaneToLink.getTabCount() <= 1) {
-			// Selection listener builds tabs; ensure Compare Plans exists.
-			onPlanTreeSelectionChanged();
-		}
-		if (tabPaneToLink.getTabCount() > 1) {
-			tabPaneToLink.setSelectedIndex(1);
+		onPlanTreeSelectionChanged();
+		int compareIdx = indexOfTabTitle(getPlanStatisticsTabName());
+		if (compareIdx >= 0) {
+			tabPaneToLink.setSelectedIndex(compareIdx);
 		}
 	}
 
@@ -3813,10 +3738,13 @@ public class FormPanel extends JPanel {
 			}
 		});
 
-		viewMenu.add(propertiesViewMenuItem);
-		viewMenu.add(slidersViewMenuItem);
-		viewMenu.add(sqlViewMenuItem);
-		viewMenu.add(zoomViewMenuItem);
+		// Temporarily omit while AUXILIARY_DIAGRAM_DOCKS_ENABLED is false.
+		if (DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			viewMenu.add(propertiesViewMenuItem);
+			viewMenu.add(slidersViewMenuItem);
+			viewMenu.add(sqlViewMenuItem);
+			viewMenu.add(zoomViewMenuItem);
+		}
 		installPlanLayoutViewMenuItems(viewMenu);
 		if (tabPaneToLink != null) {
 			tabPaneToLink.addChangeListener(e -> syncDiagramViewMenuItems());
@@ -3922,6 +3850,22 @@ public class FormPanel extends JPanel {
 					|| zoomViewMenuItem == null) {
 				return;
 			}
+			if (!DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+				suppressDiagramViewMenuEvents = true;
+				try {
+					propertiesViewMenuItem.setEnabled(false);
+					slidersViewMenuItem.setEnabled(false);
+					sqlViewMenuItem.setEnabled(false);
+					zoomViewMenuItem.setEnabled(false);
+					propertiesViewMenuItem.setSelected(false);
+					slidersViewMenuItem.setSelected(false);
+					sqlViewMenuItem.setSelected(false);
+					zoomViewMenuItem.setSelected(false);
+				} finally {
+					suppressDiagramViewMenuEvents = false;
+				}
+				return;
+			}
 			boolean hasDiagram = diagram != null;
 			suppressDiagramViewMenuEvents = true;
 			try {
@@ -3963,12 +3907,12 @@ public class FormPanel extends JPanel {
 		return planName.substring(0, 47) + "\u2026" + planName.substring(planName.length() - 3);
 	}
 
-	/** Plan name only when exactly one plan is selected; null/blank → plain "Plan Source". */
+	/** Single-plan workspace tab title; null/blank → "SQL". */
 	String getPlanSourceTabName(String planName) {
 		if (planName == null || planName.isBlank()) {
-			return "Plan Source";
+			return "SQL";
 		}
-		return abbreviatePlanNameForTab(planName) + " - Plan Source";
+		return abbreviatePlanNameForTab(planName);
 	}
 
 	String getPlanSourceTabName(String planName, PlanSourcePanel source) {
@@ -4087,9 +4031,20 @@ public class FormPanel extends JPanel {
 		return null;
 	}
 
-	/** Index of the Plan Diagram tab for the current documents strip, or -1. */
+	/**
+	 * Index of a legacy Plan Diagram peer tab, or {@code 0} when the diagram is
+	 * embedded in the selected plan workspace (so callers treating &gt;= 0 as
+	 * “diagram available” keep working).
+	 */
 	public int getPlanDiagramTabIndex() {
-		return indexOfTabContaining("Plan Diagram");
+		int legacy = indexOfTabContaining("Plan Diagram");
+		if (legacy >= 0) {
+			return legacy;
+		}
+		if (tabPaneToLink != null && tabPaneToLink.getSelectedComponent() instanceof PlanSourcePanel) {
+			return 0;
+		}
+		return -1;
 	}
 
 	/** True when exactly one plan node is selected (folders ignored). */
@@ -4098,36 +4053,35 @@ public class FormPanel extends JPanel {
 	}
 
 	public void updatePlanDiagramTabEnabled() {
-		int diagramIdx = getPlanDiagramTabIndex();
-		if (tabPaneToLink == null || diagramIdx < 0) {
+		if (tabPaneToLink == null) {
 			return;
 		}
 		PlansTreeNode primaryPlan = getPrimarySelectedPlan();
 		PlanEvent pEvent = primaryPlan == null ? null : plansMapper.get(primaryPlan.getPlanId());
 		PlanSourcePanel source = pEvent == null ? null : pEvent.getPlanSourcePanel();
 		boolean singlePlan = isSinglePlanSelected();
-		// Plan Diagram is single-plan only (multi-select uses Compare Plans).
 		boolean enableDiagram = singlePlan
 				&& primaryPlan != null
 				&& source != null
 				&& source.hasUsableJsonPlan();
-		tabPaneToLink.setEnabledAt(diagramIdx, enableDiagram);
+
+		int legacyDiagramIdx = indexOfTabContaining("Plan Diagram");
+		if (legacyDiagramIdx >= 0) {
+			tabPaneToLink.setEnabledAt(legacyDiagramIdx, enableDiagram);
+			if (!enableDiagram && tabPaneToLink.getSelectedIndex() == legacyDiagramIdx) {
+				int compareIdx = indexOfTabTitle(getPlanStatisticsTabName());
+				tabPaneToLink.setSelectedIndex(singlePlan ? 0
+						: (compareIdx >= 0 ? compareIdx : 0));
+			}
+		}
 
 		int sourceIdx = indexOfTabContaining("Plan Source");
 		if (sourceIdx >= 0) {
-			// Multi-select / folder-only: Plan Source stays disabled (empty panel).
 			tabPaneToLink.setEnabledAt(sourceIdx, singlePlan);
 		}
 
 		if (source != null) {
-			// Show-diagram button lives on Plan Source — only for a single selection.
 			source.setShowPlanGraphButton(singlePlan && enableDiagram);
-		}
-		if (!enableDiagram && tabPaneToLink.getSelectedIndex() == diagramIdx) {
-			// No JSON → Plan Source (single) or Compare Plans (multi)
-			int compareIdx = indexOfTabTitle(getPlanStatisticsTabName());
-			tabPaneToLink.setSelectedIndex(singlePlan ? 0
-					: (compareIdx >= 0 ? compareIdx : 0));
 		}
 	}
 

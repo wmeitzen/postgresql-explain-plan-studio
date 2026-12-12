@@ -1,0 +1,465 @@
+package com.williammeitzen.peps.gui;
+
+import java.awt.BasicStroke;
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.util.ArrayList;
+import java.util.List;
+
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.Icon;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTextArea;
+import javax.swing.SwingConstants;
+import javax.swing.Timer;
+
+import com.williammeitzen.peps.model.SqlBatchSplitter;
+
+/**
+ * Stacked per-batch result groups under the SQL editor (SSMS-style).
+ * Each group keeps its own height; a drag bar under a group changes only that
+ * group and pushes later groups down into the outer workspace scrollbar.
+ */
+public class BatchResultsHost extends JPanel {
+
+	public static final String TAB_ANONYMIZED_SQL = "Anonymized SQL";
+	/** @deprecated use {@link #TAB_TEXT_EXPLAIN} / {@link #TAB_JSON_EXPLAIN} via {@link #planTabTitleFor(String)}. */
+	public static final String TAB_TEXT_JSON = "Text / JSON";
+	public static final String TAB_TEXT_EXPLAIN = "Text Explain Plan";
+	public static final String TAB_JSON_EXPLAIN = "JSON Explain Plan";
+	public static final String TAB_DIAGRAM = "Diagram";
+	public static final String TAB_RESULTS = "Results";
+
+	private static final int MIN_GROUP_HEIGHT = 36;
+
+	/** Tab title for a plan payload based on sniffed format. */
+	public static String planTabTitleFor(String planText) {
+		com.williammeitzen.peps.model.PlanFormat format = PlanSourcePanel.sniffPlanFormat(planText);
+		if (format == com.williammeitzen.peps.model.PlanFormat.TEXT) {
+			return TAB_TEXT_EXPLAIN;
+		}
+		if (format == com.williammeitzen.peps.model.PlanFormat.JSON) {
+			return TAB_JSON_EXPLAIN;
+		}
+		return TAB_TEXT_JSON;
+	}
+
+	private Component sharedDiagram;
+	private final List<GroupWidgets> groups = new ArrayList<>();
+	private int spinAngle;
+	private Timer spinTimer;
+	private final List<JLabel> spinTargets = new ArrayList<>();
+	private final Icon spinIcon = new Icon() {
+		@Override
+		public int getIconWidth() {
+			return 14;
+		}
+
+		@Override
+		public int getIconHeight() {
+			return 14;
+		}
+
+		@Override
+		public void paintIcon(Component c, Graphics g, int x, int y) {
+			Graphics2D g2 = (Graphics2D) g.create();
+			try {
+				g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+				g2.setColor(c.getForeground());
+				g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+				g2.translate(x + 7, y + 7);
+				g2.rotate(Math.toRadians(spinAngle));
+				g2.drawArc(-5, -5, 10, 10, 30, 280);
+			} finally {
+				g2.dispose();
+			}
+		}
+	};
+
+	public BatchResultsHost() {
+		setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+		setOpaque(false);
+		setAlignmentX(Component.LEFT_ALIGNMENT);
+	}
+
+	public void setSharedDiagram(Component diagram) {
+		this.sharedDiagram = diagram;
+	}
+
+	public Component getSharedDiagram() {
+		return sharedDiagram;
+	}
+
+	@Override
+	public Dimension getMaximumSize() {
+		Dimension preferred = getPreferredSize();
+		return new Dimension(Integer.MAX_VALUE, preferred.height);
+	}
+
+	/** Replace all groups from models. Heights are independent; the outer workspace scrolls. */
+	public void showGroups(List<BatchGroupModel> models) {
+		removeAll();
+		groups.clear();
+		spinTargets.clear();
+		if (models == null || models.isEmpty()) {
+			JLabel empty = new JLabel("Execute to see batch results here.");
+			empty.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+			empty.setAlignmentX(Component.LEFT_ALIGNMENT);
+			add(empty);
+			setSpinning(false);
+			revalidate();
+			repaint();
+			return;
+		}
+		for (int i = 0; i < models.size(); i++) {
+			BatchGroupModel model = models.get(i);
+			GroupWidgets widgets = buildGroup(i + 1, model);
+			widgets.height = initialHeight(model);
+			lockHeight(widgets.root, widgets.height);
+			groups.add(widgets);
+			// Bar is a sibling under the group so the diagram cannot cover it.
+			add(widgets.root);
+			add(createGroupDragBar(widgets));
+		}
+		setSpinning(groups.stream().anyMatch(g -> g.running));
+		revalidateAncestors();
+		repaint();
+	}
+
+	/** Starting height only. Dragging a bar is not limited to this. */
+	private static int initialHeight(BatchGroupModel model) {
+		if (model.planText != null || model.showDiagramTab) {
+			return 480;
+		}
+		if (model.resultsComponent != null) {
+			return 180;
+		}
+		return 72;
+	}
+
+	private void lockHeight(JComponent root, int height) {
+		int locked = Math.max(MIN_GROUP_HEIGHT, height);
+		root.setAlignmentX(Component.LEFT_ALIGNMENT);
+		Dimension size = new Dimension(Short.MAX_VALUE, locked);
+		root.setPreferredSize(size);
+		root.setMinimumSize(new Dimension(40, locked));
+		root.setMaximumSize(new Dimension(Integer.MAX_VALUE, locked));
+	}
+
+	/**
+	 * Resizes only the group above this bar. Later groups keep their heights and
+	 * move down with the outer scrollbar.
+	 */
+	private JComponent createGroupDragBar(GroupWidgets group) {
+		VerticalResizeBar bar = new VerticalResizeBar(
+				"Drag to resize this result. Other results keep their height.",
+				() -> group.height,
+				height -> applyGroupHeight(group, height));
+		bar.setAlignmentX(Component.LEFT_ALIGNMENT);
+		return bar;
+	}
+
+	public int getGroupCount() {
+		return groups.size();
+	}
+
+	public int getGroupHeight(int index) {
+		return groups.get(index).height;
+	}
+
+	public void setGroupHeight(int index, int height) {
+		applyGroupHeight(groups.get(index), height);
+	}
+
+	void applyGroupHeight(GroupWidgets group, int height) {
+		group.height = Math.max(MIN_GROUP_HEIGHT, height);
+		lockHeight(group.root, group.height);
+		revalidateAncestors();
+		repaint();
+	}
+
+	/** Keep the outer workspace column and scrollbar in sync with locked heights. */
+	private void revalidateAncestors() {
+		revalidate();
+		Container parent = getParent();
+		while (parent != null) {
+			parent.invalidate();
+			if (parent instanceof JComponent) {
+				((JComponent) parent).revalidate();
+			}
+			parent = parent.getParent();
+			if (parent instanceof javax.swing.JViewport) {
+				Container scroll = parent.getParent();
+				if (scroll != null) {
+					scroll.invalidate();
+					if (scroll instanceof JComponent) {
+						((JComponent) scroll).revalidate();
+					}
+				}
+				break;
+			}
+		}
+	}
+
+	private GroupWidgets buildGroup(int oneBased, BatchGroupModel model) {
+		JPanel root = new JPanel(new BorderLayout(0, 0));
+		root.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
+		root.setAlignmentX(Component.LEFT_ALIGNMENT);
+		root.setOpaque(false);
+
+		String label = model.label != null ? model.label : SqlBatchSplitter.labelFor(oneBased, model.batchSql);
+		JComponent header = batchHeader(label, model.running);
+
+		// Status-only output (DROP 0, SET 0, INSERT n, …): boxed text, no single "Results" tab.
+		boolean statusOnlyOutput = (model.statusMessage != null && !model.statusMessage.isBlank())
+				&& !model.showAnonymizedSql
+				&& model.planText == null
+				&& model.resultsComponent == null
+				&& !model.showDiagramTab;
+		if (statusOnlyOutput) {
+			root.add(stackNorth(header, boxedStatus(model.statusMessage)), BorderLayout.NORTH);
+			return new GroupWidgets(root, null, null, false, model.running);
+		}
+
+		JTabbedPane tabs = new JTabbedPane();
+		JTextArea anonymizedArea = null;
+		if (model.showAnonymizedSql) {
+			anonymizedArea = readOnlyArea(model.anonymizedSql == null ? "" : model.anonymizedSql);
+			tabs.addTab(TAB_ANONYMIZED_SQL, new JScrollPane(anonymizedArea));
+		}
+		String planTabTitle = null;
+		if (model.planText != null) {
+			planTabTitle = model.planTabTitle != null && !model.planTabTitle.isBlank()
+					? model.planTabTitle
+					: planTabTitleFor(model.planText);
+			tabs.addTab(planTabTitle, new JScrollPane(readOnlyArea(model.planText)));
+		}
+		JPanel diagramHost = null;
+		if (model.showDiagramTab) {
+			diagramHost = new JPanel(new BorderLayout());
+			diagramHost.setOpaque(false);
+			if (model.hostSharedDiagram && sharedDiagram != null) {
+				// Clip the docking diagram so it cannot steal mouse events from
+				// resize bars that sit below this group.
+				JPanel clip = new JPanel(new BorderLayout()) {
+					@Override
+					public Dimension getPreferredSize() {
+						return new Dimension(120, 80);
+					}
+
+					@Override
+					public Dimension getMinimumSize() {
+						return new Dimension(40, 40);
+					}
+
+					@Override
+					public Dimension getMaximumSize() {
+						return new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE);
+					}
+
+					@Override
+					public boolean contains(int x, int y) {
+						return x >= 0 && y >= 0 && x < getWidth() && y < getHeight();
+					}
+				};
+				clip.setOpaque(false);
+				if (sharedDiagram.getParent() != null) {
+					sharedDiagram.getParent().remove(sharedDiagram);
+				}
+				clip.add(sharedDiagram, BorderLayout.CENTER);
+				diagramHost.add(clip, BorderLayout.CENTER);
+			} else if (model.planText != null) {
+				JLabel hint = new JLabel("Open Diagram on the last EXPLAIN batch to view the plan graph.");
+				hint.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+				diagramHost.add(hint, BorderLayout.NORTH);
+			}
+			tabs.addTab(TAB_DIAGRAM, diagramHost);
+		}
+		if (model.resultsComponent != null) {
+			tabs.addTab(TAB_RESULTS, model.resultsComponent);
+		} else if (model.statusMessage != null && !model.statusMessage.isBlank() && model.planText == null) {
+			JPanel statusPane = new JPanel(new BorderLayout());
+			statusPane.add(boxedStatus(model.statusMessage), BorderLayout.NORTH);
+			tabs.addTab(TAB_RESULTS, statusPane);
+		}
+
+		if (tabs.getTabCount() == 0) {
+			// Progress rows (running / not yet started) are header-only — never "Done."
+			if (model.running || model.statusMessage == null || model.statusMessage.isBlank()) {
+				root.add(header, BorderLayout.NORTH);
+				return new GroupWidgets(root, null, null, false, model.running);
+			}
+			root.add(stackNorth(header, boxedStatus(model.statusMessage)), BorderLayout.NORTH);
+			return new GroupWidgets(root, null, null, false, model.running);
+		}
+
+		// One pane only: drop the tab strip and show the content directly.
+		if (tabs.getTabCount() == 1) {
+			Component only = tabs.getComponentAt(0);
+			String title = tabs.getTitleAt(0);
+			root.add(header, BorderLayout.NORTH);
+			if (TAB_RESULTS.equals(title) && model.resultsComponent == null
+					&& model.statusMessage != null && !model.statusMessage.isBlank()) {
+				root.add(boxedStatus(model.statusMessage), BorderLayout.CENTER);
+			} else {
+				root.add(only, BorderLayout.CENTER);
+			}
+			boolean canGrow = model.planText != null || model.showDiagramTab;
+			return new GroupWidgets(root, null, anonymizedArea, canGrow, model.running);
+		}
+
+		if (model.selectTab != null) {
+			String want = model.selectTab;
+			if (TAB_TEXT_JSON.equals(want) && planTabTitle != null) {
+				want = planTabTitle;
+			}
+			int idx = tabs.indexOfTab(want);
+			if (idx >= 0) {
+				tabs.setSelectedIndex(idx);
+			}
+		}
+		root.add(header, BorderLayout.NORTH);
+		root.add(tabs, BorderLayout.CENTER);
+		boolean canGrow = model.planText != null || model.showDiagramTab;
+		return new GroupWidgets(root, tabs, anonymizedArea, canGrow, model.running);
+	}
+
+	private static JLabel boxedStatus(String text) {
+		JLabel status = topAlignedLabel(text);
+		status.setBorder(BorderFactory.createCompoundBorder(
+				BorderFactory.createEmptyBorder(0, 10, 8, 10),
+				BorderFactory.createCompoundBorder(
+						BorderFactory.createLineBorder(status.getBackground().darker()),
+						BorderFactory.createEmptyBorder(8, 10, 8, 10))));
+		return status;
+	}
+
+	private JComponent batchHeader(String label, boolean running) {
+		JLabel text = new JLabel(label);
+		text.setFont(text.getFont().deriveFont(Font.BOLD));
+		if (!running) {
+			text.setBorder(BorderFactory.createEmptyBorder(8, 10, 4, 10));
+			return text;
+		}
+		JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+		row.setOpaque(false);
+		row.setBorder(BorderFactory.createEmptyBorder(6, 8, 2, 8));
+		JLabel icon = new JLabel(spinIcon);
+		icon.setToolTipText("Running");
+		spinTargets.add(icon);
+		row.add(icon);
+		row.add(text);
+		return row;
+	}
+
+	private void setSpinning(boolean spinning) {
+		if (!spinning) {
+			if (spinTimer != null) {
+				spinTimer.stop();
+			}
+			return;
+		}
+		if (spinTimer == null) {
+			spinTimer = new Timer(80, e -> {
+				spinAngle = (spinAngle + 30) % 360;
+				for (JLabel target : spinTargets) {
+					target.repaint();
+				}
+			});
+		}
+		if (!spinTimer.isRunning()) {
+			spinTimer.start();
+		}
+	}
+
+	/** Header stays above the status line. BorderLayout.NORTH can hold only one child. */
+	private static JPanel stackNorth(JComponent header, JComponent body) {
+		JPanel column = new JPanel();
+		column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+		column.setOpaque(false);
+		header.setAlignmentX(Component.LEFT_ALIGNMENT);
+		body.setAlignmentX(Component.LEFT_ALIGNMENT);
+		column.add(header);
+		column.add(body);
+		return column;
+	}
+
+	private static JLabel topAlignedLabel(String text) {
+		JLabel label = new JLabel(text);
+		label.setVerticalAlignment(SwingConstants.TOP);
+		label.setHorizontalAlignment(SwingConstants.LEFT);
+		return label;
+	}
+
+	private static JTextArea readOnlyArea(String text) {
+		JTextArea area = new JTextArea(text);
+		area.setEditable(false);
+		area.setLineWrap(true);
+		area.setWrapStyleWord(true);
+		area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+		Utils.installCrossPlatformEditBindings(area);
+		return area;
+	}
+
+	/** Select Anonymized SQL on the first group that has it. */
+	public void selectFirstAnonymizedSqlTab() {
+		for (GroupWidgets g : groups) {
+			if (g.tabs == null) {
+				continue;
+			}
+			int idx = g.tabs.indexOfTab(TAB_ANONYMIZED_SQL);
+			if (idx >= 0) {
+				g.tabs.setSelectedIndex(idx);
+				return;
+			}
+		}
+	}
+
+	public static final class BatchGroupModel {
+		public String batchSql;
+		public String label;
+		public boolean showAnonymizedSql;
+		public String anonymizedSql;
+		public String planText;
+		/** Override for plan result tab; default from {@link #planTabTitleFor(String)}. */
+		public String planTabTitle;
+		public boolean showDiagramTab;
+		public boolean hostSharedDiagram;
+		public boolean statusOnly;
+		public String statusMessage;
+		public Component resultsComponent;
+		public boolean running;
+		public String selectTab;
+	}
+
+	private static final class GroupWidgets {
+		final JPanel root;
+		final JTabbedPane tabs;
+		final JTextArea anonymizedArea;
+		/** True when the group includes plan text or a diagram and may use the tall pane. */
+		final boolean canGrow;
+
+		final boolean running;
+		int height;
+
+		GroupWidgets(JPanel root, JTabbedPane tabs, JTextArea anonymizedArea, boolean canGrow, boolean running) {
+			this.root = root;
+			this.tabs = tabs;
+			this.anonymizedArea = anonymizedArea;
+			this.canGrow = canGrow;
+			this.running = running;
+		}
+	}
+}
