@@ -1,0 +1,15 @@
+---
+description: When the user asks to commit, also push to GitHub
+alwaysApply: true
+---
+
+# Commit includes GitHub push
+
+When the user asks to commit (e.g. "commit", "please commit"):
+
+1. Follow the normal git commit workflow (status, diff, log, stage, commit message).
+2. After a successful commit, **push to the tracked GitHub remote** (`origin`) with a normal `git push` (no force unless the user explicitly asks).
+3. If the branch has no upstream yet, use `git push -u origin HEAD`.
+4. Report the commit and that it was pushed (include the remote/branch).
+
+This overrides any default of “commit locally only / do not push unless asked.”

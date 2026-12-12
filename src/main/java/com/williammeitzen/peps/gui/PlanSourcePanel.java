@@ -66,6 +66,7 @@ import com.williammeitzen.peps.model.Database;
 import com.williammeitzen.peps.model.ExplainTextPlanConverter;
 import com.williammeitzen.peps.model.ExplainTextPlanConverter.ExplainTextPlanConvertException;
 import com.williammeitzen.peps.model.PlanAnonymizer;
+import com.williammeitzen.peps.model.PlanConnectionSettings;
 import com.williammeitzen.peps.model.PlanFormat;
 
 public class PlanSourcePanel extends JPanel {
@@ -630,9 +631,16 @@ public class PlanSourcePanel extends JPanel {
 			return;
 		}
 
-		// Password mode with a blank password: pulse Username/Password (no dialog).
+		// Password mode with a blank password: open Edit Connection.
 		if (!isTrustAuthentication() && getPlanSourceFromQueryPasswordField().equals("")) {
-			pulseAuthCredentialErrorBordersOnce();
+			FormPanel formPanel = findFormPanel();
+			Integer planId = formPanel == null ? null : formPanel.findPlanIdForSource(this);
+			if (formPanel != null && planId != null) {
+				javax.swing.JOptionPane.showMessageDialog(this,
+						"Set a password in Edit Connection (right-click the plan), or choose Trust / empty password.",
+						"Connection", javax.swing.JOptionPane.WARNING_MESSAGE);
+				formPanel.showEditConnectionDialog(planId.intValue());
+			}
 			return;
 		}
 
@@ -798,16 +806,8 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	private JPanel buildConnectionForm() {
-		sizeField(planFolderCombo, FIELD_WIDTH - 88);
-		sizeField(planFolderSaveBtn, 80);
-		sizeField(planSourceFromQueryPlanNameField, FIELD_WIDTH);
-		sizeField(jdbcUrlField, FIELD_WIDTH);
-		sizeField(planSourceFromQueryServerField, HOST_WIDTH);
-		sizeField(planSourceFromQueryPortField, PORT_WIDTH);
-		sizeField(planSourceFromQueryDatabaseField, FIELD_WIDTH);
-		sizeField(authTypeCombo, COMBO_WIDTH);
-		sizeField(planSourceFromQueryUserField, FIELD_WIDTH);
-		sizeField(planSourceFromQueryPasswordField, PASSWORD_WIDTH);
+		// Connection / plan identity live in Edit Connection (plans-tree context menu).
+		// Fields below are still constructed so Execute and persistence getters keep working.
 		sizeField(planSourceFromQueryPreCommandField, FIELD_WIDTH);
 		sizeField(planSourceFromQueryPostCommandField, FIELD_WIDTH);
 		sizeTextArea(planSourceFromQuerySQLTextAreaScrollPane, AREA_WIDTH, AREA_HEIGHT);
@@ -816,72 +816,7 @@ public class PlanSourcePanel extends JPanel {
 		WidthTrackingForm panel = new WidthTrackingForm();
 		int row = 0;
 
-		panel.add(createSectionHeader("Plan"), sectionGbc(row++));
-
-		panel.add(planFolderLabel, labelGbc(0, row));
-		JPanel folderRow = new JPanel();
-		folderRow.setLayout(new BoxLayout(folderRow, BoxLayout.X_AXIS));
-		folderRow.setOpaque(false);
-		folderRow.add(planFolderCombo);
-		folderRow.add(Box.createHorizontalStrut(8));
-		folderRow.add(planFolderSaveBtn);
-		panel.add(folderRow, fieldGbc(1, row++, 3));
-
-		panel.add(planSourceFromQueryPlanNameLabel, labelGbc(0, row));
-		panel.add(planSourceFromQueryPlanNameField, fieldGbc(1, row++, 3));
-
-		panel.add(sourceModeLabel, labelGbc(0, row));
-		// FlowLayout keeps each radio at its preferred width. BoxLayout.X_AXIS was
-		// willing to shrink them on narrow layouts, which truncated
-		// "Connection info and plan" to "Connection info and pl...".
-		JPanel sourceModePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
-		sourceModePanel.setOpaque(false);
-		sourceModePanel.add(sourceModePasteRadio);
-		sourceModePanel.add(sourceModeConnectRadio);
-		lockButtonLabelWidth(sourceModePasteRadio);
-		lockButtonLabelWidth(sourceModeConnectRadio);
-		panel.add(sourceModePanel, fieldGbc(1, row++, 3));
-
-		sectionHeaderServer = createSectionHeader("Server");
-		panel.add(sectionHeaderServer, sectionGbc(row++));
-
-		panel.add(connectByLabel, labelGbc(0, row));
-		connectByPanel = new JPanel();
-		connectByPanel.setLayout(new BoxLayout(connectByPanel, BoxLayout.X_AXIS));
-		connectByPanel.setOpaque(false);
-		connectByPanel.add(connectByHostRadio);
-		connectByPanel.add(Box.createHorizontalStrut(12));
-		connectByPanel.add(connectByUrlRadio);
-		panel.add(connectByPanel, fieldGbc(1, row++, 3));
-
-		panel.add(jdbcUrlLabel, labelGbc(0, row));
-		panel.add(jdbcUrlField, fieldGbc(1, row++, 3));
-
-		panel.add(planSourceFromQueryServerLabel, labelGbc(0, row));
-		panel.add(planSourceFromQueryServerField, fieldGbc(1, row, 1));
-		panel.add(planSourceFromQueryPortLabel, labelGbc(2, row));
-		panel.add(planSourceFromQueryPortField, fieldGbc(3, row++, 1));
-
-		panel.add(planSourceFromQueryDatabaseLabel, labelGbc(0, row));
-		panel.add(planSourceFromQueryDatabaseField, fieldGbc(1, row++, 3));
-
-		sectionHeaderAuthentication = createSectionHeader("Authentication");
-		panel.add(sectionHeaderAuthentication, sectionGbc(row++));
-
-		panel.add(authTypeLabel, labelGbc(0, row));
-		panel.add(authTypeCombo, fieldGbc(1, row++, 3));
-
-		panel.add(planSourceFromQueryUserLabel, labelGbc(0, row));
-		panel.add(planSourceFromQueryUserField, fieldGbc(1, row++, 3));
-
-		panel.add(planSourceFromQueryPasswordLabel, labelGbc(0, row));
-		passwordRow = new JPanel();
-		passwordRow.setLayout(new BoxLayout(passwordRow, BoxLayout.X_AXIS));
-		passwordRow.setOpaque(false);
-		passwordRow.add(planSourceFromQueryPasswordField);
-		passwordRow.add(Box.createHorizontalStrut(10));
-		passwordRow.add(planSourceFromQueryRememberPasswordCheckbox);
-		panel.add(passwordRow, fieldGbc(1, row++, 3));
+		panel.add(createSectionHeader("Anonymize"), sectionGbc(row++));
 
 		anonymizeRow = new JPanel(new BorderLayout(8, 0));
 		anonymizeRow.setOpaque(false);
@@ -891,7 +826,7 @@ public class PlanSourcePanel extends JPanel {
 		anonymizeChecks.add(anonymizeAliasesCheckbox);
 		anonymizeChecks.add(anonymizeStatusLabel);
 		anonymizeRow.add(anonymizeChecks, BorderLayout.WEST);
-		panel.add(anonymizeRow, fullWidthGbc(row++, new Insets(8, 8, 4, 8)));
+		panel.add(anonymizeRow, fullWidthGbc(row++, new Insets(4, 8, 4, 8)));
 
 		sectionHeaderCommands = createSectionHeader("Commands");
 		panel.add(sectionHeaderCommands, sectionGbc(row++));
@@ -943,24 +878,8 @@ public class PlanSourcePanel extends JPanel {
 		stackGbc.fill = GridBagConstraints.BOTH;
 		panel.add(sizedStack, stackGbc);
 
-		// Hide the whole SQL block in Plan text only mode (not just its children),
-		// otherwise the split leaves a large empty top pane and crushes the plan field.
-		connectModeOnlyComponents = new Component[] {
-				sectionHeaderServer,
-				connectByLabel, connectByPanel,
-				jdbcUrlLabel, jdbcUrlField,
-				planSourceFromQueryServerLabel, planSourceFromQueryServerField,
-				planSourceFromQueryPortLabel, planSourceFromQueryPortField,
-				planSourceFromQueryDatabaseLabel, planSourceFromQueryDatabaseField,
-				sectionHeaderAuthentication,
-				authTypeLabel, authTypeCombo,
-				planSourceFromQueryUserLabel, planSourceFromQueryUserField,
-				planSourceFromQueryPasswordLabel, passwordRow,
-				sectionHeaderCommands,
-				planSourceFromQueryPreCommandLabel, preCommandFieldHost,
-				planSourceFromQueryPostCommandLabel, postCommandFieldHost,
-				sqlBlock
-		};
+		// Connection fields moved to Edit Connection; Commands + SQL always visible.
+		connectModeOnlyComponents = new Component[0];
 
 		// Absorb extra horizontal space so fields stay left-aligned at hybrid widths.
 		GridBagConstraints hSpacer = new GridBagConstraints();
@@ -981,9 +900,12 @@ public class PlanSourcePanel extends JPanel {
 		return panel;
 	}
 
-	/** True when Connection and EXPLAIN fields are visible. */
+	/**
+	 * Always true: Plan Source no longer toggles connection vs paste-only. Connection
+	 * is edited via Edit Connection; Commands and SQL stay visible.
+	 */
 	public boolean isConnectSourceMode() {
-		return sourceModeConnectRadio != null && sourceModeConnectRadio.isSelected();
+		return true;
 	}
 
 	private void applySourceModeVisibility(boolean persist) {
@@ -1163,7 +1085,10 @@ public class PlanSourcePanel extends JPanel {
 		js.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
 		applyWheelUnitIncrement(js);
 		add(js, BorderLayout.CENTER);
-		loadSourceModePreference();
+		if (sourceModeConnectRadio != null) {
+			sourceModeConnectRadio.setSelected(true);
+		}
+		applySourceModeVisibility(false);
 	}
 /*
 	public void setPlanName(String planName) {
@@ -1219,6 +1144,33 @@ public class PlanSourcePanel extends JPanel {
 
 	public String getPlanSourceFromQueryPlanNameField() {
 		return planSourceFromQueryPlanNameField.getText();
+	}
+
+	/** Snapshot of connection fields used by Edit Connection / Execute. */
+	public PlanConnectionSettings getConnectionSettings() {
+		PlanConnectionSettings settings = new PlanConnectionSettings();
+		settings.setHost(getPlanSourceFromQueryServerField());
+		settings.setPort(getPlanSourceFromQueryPortField());
+		settings.setDatabase(getPlanSourceFromQueryDatabaseField());
+		settings.setUsername(getPlanSourceFromQueryUserField());
+		settings.setAuthType(getAuthenticationTypeCode());
+		settings.setRememberPassword(getPlanSourceFromQueryRememberPasswordCheckbox());
+		settings.setPassword(getPlanSourceFromQueryPasswordField());
+		return settings;
+	}
+
+	/** Apply settings from Edit Connection without touching Commands / plan text. */
+	public void applyConnectionSettings(PlanConnectionSettings settings) {
+		if (settings == null) {
+			return;
+		}
+		setPlanSourceFromQueryServerField(settings.getHost());
+		setPlanSourceFromQueryPortField(settings.getPort());
+		setPlanSourceFromQueryDatabaseField(settings.getDatabase());
+		setPlanSourceFromQueryUserField(settings.getUsername());
+		setAuthenticationTypeCode(settings.getAuthType());
+		setPlanSourceFromQueryRememberPasswordCheckbox(settings.isRememberPassword());
+		setPlanSourceFromQueryPasswordField(settings.getPassword());
 	}
 
 	/**

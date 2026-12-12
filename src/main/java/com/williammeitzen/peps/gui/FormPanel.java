@@ -745,6 +745,11 @@ public class FormPanel extends JPanel {
 
 	private void addPlan() {
 		addPlanWithContent(null, null, null);
+		Integer newPlanId = getSelectedPlanId();
+		if (newPlanId != null) {
+			// After Add Plan, collect connection details before SQL / plan text.
+			SwingUtilities.invokeLater(() -> showEditConnectionDialog(newPlanId.intValue(), true));
+		}
 	}
 
 	/**
@@ -2944,6 +2949,7 @@ public class FormPanel extends JPanel {
 		JMenuItem addFolderItem = new JMenuItem("Add Folder");
 		JMenuItem deleteItem = new JMenuItem("Delete Selected");
 		JMenuItem duplicateItem = new JMenuItem("Duplicate Plan(s)");
+		JMenuItem editConnectionItem = new JMenuItem("Edit Connection");
 		JMenuItem compareItem = new JMenuItem("Compare Plans");
 		JMenuItem settingsItem = new JMenuItem("Settings");
 		JMenuItem sortAsc = new JMenuItem("Sort Now: A → Z");
@@ -2953,6 +2959,12 @@ public class FormPanel extends JPanel {
 		addFolderItem.addActionListener(e -> addFolder());
 		deleteItem.addActionListener(e -> deleteSelectedItems());
 		duplicateItem.addActionListener(e -> duplicateSelectedPlans());
+		editConnectionItem.addActionListener(e -> {
+			Integer planId = getSelectedPlanId();
+			if (planId != null) {
+				showEditConnectionDialog(planId.intValue());
+			}
+		});
 		compareItem.addActionListener(e -> showComparePlansTab());
 		settingsItem.addActionListener(e -> showPlansSettingsDialog());
 
@@ -2960,6 +2972,7 @@ public class FormPanel extends JPanel {
 		menu.add(addFolderItem);
 		menu.add(deleteItem);
 		menu.add(duplicateItem);
+		menu.add(editConnectionItem);
 		menu.add(compareItem);
 		menu.addSeparator();
 		menu.add(settingsItem);
@@ -2998,6 +3011,7 @@ public class FormPanel extends JPanel {
 				addFolderItem.setEnabled(allowAdd);
 				deleteItem.setEnabled(selectionCount > 0);
 				duplicateItem.setEnabled(!getSelectedPlanNodes().isEmpty());
+				editConnectionItem.setEnabled(getSelectedPlanNodes().size() == 1);
 				compareItem.setEnabled(canComparePlansFromContext(pathUnderPointer));
 				settingsItem.setEnabled(true);
 
@@ -4685,6 +4699,73 @@ public class FormPanel extends JPanel {
 	}
 
 	/** Rename a plan in the tree and plansMapper (DB is updated by the caller). */
+	/**
+	 * Rename a plan within its current folder. On name collision, uses
+	 * {@link #nextCopyName(String, List)}. Updates the tree and open Plan Source.
+	 */
+	public String renamePlanUnique(int planId, String requestedName) {
+		DefaultMutableTreeNode node = findPlanNode(planId);
+		PlansTreeNode d = data(node);
+		if (d == null || !d.isPlan()) {
+			return requestedName;
+		}
+		String name = requestedName == null ? "" : requestedName.trim();
+		if (name.isEmpty()) {
+			name = d.getName();
+		}
+		Integer folderId = d.getFolderId();
+		List<String> names = planNamesInFolder(folderId);
+		names.remove(d.getName());
+		if (names.contains(name)) {
+			name = nextCopyName(name, names);
+		}
+		if (!name.equals(d.getName())) {
+			Database.dml("update explain_plans set plan_name = " + sqlQuote(name)
+					+ " where id_explain_plan = " + planId + ";");
+			applyPlanRename(planId, name);
+			PlanEvent pEvent = plansMapper.get(Integer.valueOf(planId));
+			if (pEvent != null && pEvent.getPlanSourcePanel() != null) {
+				pEvent.getPlanSourcePanel().setPlanSourceFromQueryPlanNameField(name);
+			}
+		}
+		return name;
+	}
+
+	/** Refresh Plan Source / Diagram tab titles for an open plan after rename. */
+	public void refreshOpenPlanTabTitles(int planId, String planName) {
+		if (tabPaneToLink == null || planName == null) {
+			return;
+		}
+		PlanEvent pEvent = plansMapper.get(Integer.valueOf(planId));
+		if (pEvent == null || pEvent.getPlanSourcePanel() == null) {
+			return;
+		}
+		PlanSourcePanel source = pEvent.getPlanSourcePanel();
+		if (tabPaneToLink.getTabCount() > 0) {
+			tabPaneToLink.setTitleAt(0, getPlanSourceTabName(planName, source));
+		}
+		int diagramIdx = getPlanDiagramTabIndex();
+		if (diagramIdx >= 0) {
+			tabPaneToLink.setTitleAt(diagramIdx, getPlanDiagramTabName(planName, source));
+		}
+	}
+
+	/** Right-click Edit Connection for a single plan. */
+	public void showEditConnectionDialog(int planId) {
+		showEditConnectionDialog(planId, false);
+	}
+
+	/**
+	 * @param forNewPlan {@code true} after toolbar Add Plan ({@code Add Connection} title).
+	 */
+	public void showEditConnectionDialog(int planId, boolean forNewPlan) {
+		PlanEvent pEvent = plansMapper.get(Integer.valueOf(planId));
+		PlanSourcePanel source = pEvent == null ? null : pEvent.getPlanSourcePanel();
+		Window owner = SwingUtilities.getWindowAncestor(this);
+		EditConnectionDialog dialog = new EditConnectionDialog(owner, this, planId, source, forNewPlan);
+		dialog.setVisible(true);
+	}
+
 	public void applyPlanRename(int planId, String strNewPlanName) {
 		DefaultMutableTreeNode node = findPlanNode(planId);
 		if (node != null) {

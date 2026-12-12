@@ -119,6 +119,39 @@ public final class Database {
 		return SQLITE_DB_SCHEMA_VERSION;
 	}
 	
+	/**
+	 * Open a one-shot JDBC connection and close it. Does not touch
+	 * {@link #objPGConnection} used by EXPLAIN. Returns
+	 * {@code [exceptionOccurred, errorMessage]} like {@link #pg_init}.
+	 */
+	public static List<Object> testPgConnection(String strServer, String strPort, String strDatabase,
+			String strUser, String strPassword) {
+		boolean bolExceptionOccurred = false;
+		String strError = null;
+		String strURL = "jdbc:postgresql://" + (strServer == null ? "" : strServer);
+		if (strPort != null && strPort.length() > 0) {
+			strURL += ":" + strPort;
+		}
+		if (strDatabase != null && strDatabase.length() > 0) {
+			strURL += "/" + strDatabase;
+		}
+		try {
+			Class.forName("org.postgresql.Driver");
+		} catch (Exception e) {
+			return Arrays.asList(true, "Error loading PostgreSQL driver:\n" + e.getMessage() + "\n");
+		}
+		try (Connection probe = DriverManager.getConnection(strURL,
+				strUser == null ? "" : strUser,
+				strPassword == null ? "" : strPassword)) {
+			// success — auto-closed
+		} catch (SQLException e) {
+			bolExceptionOccurred = true;
+			strError = "Could not connect:\nJDBC URL: " + strURL + " as " + strUser + "\n" + e.getMessage()
+					+ "\n";
+		}
+		return Arrays.asList(bolExceptionOccurred, strError);
+	}
+
 	//public static void pg_init(String strServer, String strPort, String strDatabase, String strUser, String strPassword, String strPreCommand) {
 	public static List<Object> pg_init(String strServer, String strPort, String strDatabase, String strUser, String strPassword, String strPreCommand) {
 
@@ -1531,6 +1564,71 @@ south_1_fontmetrics_width = null;
 			System.out.println("function Database.updateExplainPlanTranslateText()");
 			ex.printStackTrace();
 		}
+	}
+
+	/** Persist connection columns only (does not touch SQL, plan text, or plan name). */
+	public static void updateExplainPlanConnection(int idExplainPlan, PlanConnectionSettings settings) {
+		if (objConnection == null || settings == null) {
+			return;
+		}
+		String sql = "update explain_plans set "
+				+ "server = ?, port = ?, database = ?, username = ?, password = ?, remember_password = ?, "
+				+ "auth_type = ? where id_explain_plan = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			int i = 1;
+			ps.setString(i++, nullToEmpty(settings.getHost()));
+			String port = settings.getPort();
+			if (port == null || port.isBlank()) {
+				ps.setNull(i++, Types.INTEGER);
+			} else {
+				ps.setInt(i++, Integer.parseInt(port.trim()));
+			}
+			ps.setString(i++, nullToEmpty(settings.getDatabase()));
+			ps.setString(i++, nullToEmpty(settings.getUsername()));
+			boolean remember = settings.isRememberPassword();
+			ps.setString(i++, remember ? nullToEmpty(settings.getPassword()) : "");
+			ps.setInt(i++, remember ? 1 : 0);
+			ps.setString(i++, normalizeAuthType(settings.getAuthType()));
+			ps.setInt(i++, idExplainPlan);
+			ps.executeUpdate();
+		} catch (SQLException | NumberFormatException ex) {
+			System.out.println("function Database.updateExplainPlanConnection()");
+			ex.printStackTrace();
+		}
+	}
+
+	public static PlanConnectionSettings loadExplainPlanConnection(int idExplainPlan) {
+		PlanConnectionSettings settings = new PlanConnectionSettings();
+		JsonObject row = row("select server, port, database, username, password, remember_password, auth_type\n"
+				+ "from explain_plans where id_explain_plan = " + idExplainPlan);
+		if (row == null) {
+			return settings;
+		}
+		Object server = row.get("server");
+		Object port = row.get("port");
+		Object database = row.get("database");
+		Object username = row.get("username");
+		Object password = row.get("password");
+		Object remember = row.get("remember_password");
+		Object authType = row.get("auth_type");
+		settings.setHost(server == null ? "" : String.valueOf(server));
+		settings.setPort(port == null ? "5432" : String.valueOf(port));
+		settings.setDatabase(database == null ? "" : String.valueOf(database));
+		settings.setUsername(username == null ? "" : String.valueOf(username));
+		settings.setAuthType(authType == null ? PlanConnectionSettings.AUTH_TYPE_PASSWORD : String.valueOf(authType));
+		boolean rememberPassword = false;
+		if (remember instanceof Number) {
+			rememberPassword = ((Number) remember).intValue() != 0;
+		} else if (remember != null) {
+			rememberPassword = "1".equals(String.valueOf(remember)) || "true".equalsIgnoreCase(String.valueOf(remember));
+		}
+		settings.setRememberPassword(rememberPassword);
+		if (rememberPassword && password != null) {
+			settings.setPassword(String.valueOf(password));
+		} else {
+			settings.setPassword("");
+		}
+		return settings;
 	}
 
 	public static void updateExplainPlanFields(int idExplainPlan, String planName, String server, String port,
