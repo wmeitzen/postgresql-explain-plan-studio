@@ -57,8 +57,26 @@ class DiagramResetLayoutTest {
 				assertTrue(graph.isVisible());
 				assertTrue(diagram.isPropertiesVisible());
 				assertTrue(props.isVisible());
-				assertFalse(dockable(diagram, "slidersDockable").isVisible());
-				assertFalse(dockable(diagram, "sqlDockable").isVisible());
+				DefaultSingleCDockable timeSlider = dockable(diagram, "timeSliderDockable");
+				DefaultSingleCDockable costSlider = dockable(diagram, "costSliderDockable");
+				if (DiagramDockingPanel.SLIDERS_DOCK_ENABLED) {
+					assertTrue(diagram.isSlidersVisible());
+					assertTrue(timeSlider.isVisible());
+					assertTrue(costSlider.isVisible());
+					assertTrue(timeSlider.getContentPane().getLocationOnScreen().y
+									> graph.getContentPane().getLocationOnScreen().y,
+							"Time Difference slider should sit under the graph");
+				} else {
+					assertFalse(timeSlider.isVisible());
+					assertFalse(costSlider.isVisible());
+				}
+				DefaultSingleCDockable sql = dockable(diagram, "sqlDockable");
+				if (DiagramDockingPanel.SQL_DOCK_ENABLED) {
+					assertTrue(diagram.isSqlVisible());
+					assertTrue(sql.isVisible());
+				} else {
+					assertFalse(sql.isVisible());
+				}
 				DefaultSingleCDockable zoom = dockable(diagram, "zoomDockable");
 				if (zoom != null) {
 					assertFalse(zoom.isVisible());
@@ -113,8 +131,8 @@ class DiagramResetLayoutTest {
 			try {
 				DiagramDockingPanel diagram = (DiagramDockingPanel) state[1];
 				DefaultSingleCDockable zoom = dockable(diagram, "zoomDockable");
-				DefaultSingleCDockable sliders = dockable(diagram, "slidersDockable");
-				zoom.setLocationsAside(sliders);
+				DefaultSingleCDockable timeSlider = dockable(diagram, "timeSliderDockable");
+				zoom.setLocationsAside(timeSlider);
 				((JFrame) state[0]).validate();
 				diagram.resetToDefaultLayout();
 				((JFrame) state[0]).validate();
@@ -128,7 +146,7 @@ class DiagramResetLayoutTest {
 			try {
 				DiagramDockingPanel diagram = (DiagramDockingPanel) state[1];
 				for (String name : new String[] {"graphDockable", "zoomDockable", "propertiesDockable",
-						"slidersDockable"}) {
+						"timeSliderDockable", "costSliderDockable"}) {
 					DefaultSingleCDockable d = dockable(diagram, name);
 					Container c = d.getContentPane();
 					System.out.println("LAYOUT " + name + " visible=" + d.isVisible()
@@ -136,16 +154,16 @@ class DiagramResetLayoutTest {
 				}
 				DefaultSingleCDockable graph = dockable(diagram, "graphDockable");
 				DefaultSingleCDockable zoom = dockable(diagram, "zoomDockable");
-				DefaultSingleCDockable sliders = dockable(diagram, "slidersDockable");
+				DefaultSingleCDockable timeSlider = dockable(diagram, "timeSliderDockable");
 				DefaultSingleCDockable props = dockable(diagram, "propertiesDockable");
 				assertTrue(graph.getContentPane().getWidth() > 500, "Graph should be wide");
 				assertTrue(graph.getContentPane().getHeight() > 300, "Graph should be tall");
 				assertTrue(zoom.getContentPane().getWidth() < 250, "Zoom should be a narrow strip");
 				assertTrue(zoom.getContentPane().getHeight() < graph.getContentPane().getHeight(),
-						"Zoom should sit in the bottom strip beside Sliders");
-				assertTrue(sliders.getContentPane().getLocationOnScreen().x
+						"Zoom should sit in the bottom strip beside the slider tabs");
+				assertTrue(timeSlider.getContentPane().getLocationOnScreen().x
 								< zoom.getContentPane().getLocationOnScreen().x,
-						"Zoom should be to the right of Sliders");
+						"Zoom should be to the right of the Time Difference slider");
 				assertTrue(props.getContentPane().getWidth() > 250, "Properties should be a side panel");
 			} catch (Exception ex) {
 				throw new RuntimeException(ex);

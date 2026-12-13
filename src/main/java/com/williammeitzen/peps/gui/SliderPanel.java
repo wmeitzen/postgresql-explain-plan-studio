@@ -99,6 +99,11 @@ public class SliderPanel extends JPanel implements Scrollable {
 	private Double selectedSpanEnd;
 	/** Active slider that shows the selected-operator span bar. */
 	private JSlider spanSlider;
+	/**
+	 * When non-null, this panel is locked to Time or Cost (no mode radios) so each
+	 * metric can live in its own dock tab.
+	 */
+	private final Integer fixedSliderType;
 
 //	private Double fltPlanTotalTimeMs;
 	private JSlider timeSlider;
@@ -118,7 +123,16 @@ public class SliderPanel extends JPanel implements Scrollable {
 	//private GridBagConstraints gc;
 	
 	public SliderPanel(PlanGraphPanel graphPanel) {
+		this(graphPanel, null);
+	}
+
+	/**
+	 * @param fixedSliderType {@link #SLIDER_TYPE_TIME}, {@link #SLIDER_TYPE_COST}, or
+	 *        null for the combined panel with mode radios
+	 */
+	public SliderPanel(PlanGraphPanel graphPanel, Integer fixedSliderType) {
 		planGraphPanel = graphPanel;
+		this.fixedSliderType = fixedSliderType;
 		setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, PANEL_COMPACT_HEIGHT));
 		setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, PANEL_COMPACT_HEIGHT));
 
@@ -128,7 +142,38 @@ public class SliderPanel extends JPanel implements Scrollable {
 		//layoutComponents_OLD();
 		layoutComponents();
 		installModeLabelResizeListener();
+		installFixedModeActivationListener();
 		SwingUtilities.invokeLater(this::updateSliderChrome);
+	}
+
+	/** Locked mode for a single-metric dock tab, or null when radios choose the mode. */
+	public Integer getFixedSliderType() {
+		return fixedSliderType;
+	}
+
+	private void installFixedModeActivationListener() {
+		if (fixedSliderType == null) {
+			return;
+		}
+		addHierarchyListener(e -> {
+			if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0 || !isShowing()) {
+				return;
+			}
+			activateFixedModeOnGraph();
+		});
+	}
+
+	/** Make the diagram use this panel's metric when its dock tab is selected. */
+	void activateFixedModeOnGraph() {
+		if (fixedSliderType == null || planGraphPanel == null) {
+			return;
+		}
+		if (planGraphPanel.getSliderType() != fixedSliderType.intValue()) {
+			planGraphPanel.setSliderType(fixedSliderType.intValue());
+		}
+		// Operator fill is painted from the active slider type — refresh immediately on
+		// tab selection, not only after the thumb moves.
+		planGraphPanel.repaint();
 	}
 
 	public void setPlanGraphPanel(PlanGraphPanel graphPanel) {
@@ -240,7 +285,9 @@ public class SliderPanel extends JPanel implements Scrollable {
 				? PlanGraphPanel.getPreferredSliderType()
 				: SliderPanel.SLIDER_TYPE_COST;
 		int sliderType;
-		if (preferredType == SliderPanel.SLIDER_TYPE_TIME && timeEnabled) {
+		if (fixedSliderType != null) {
+			sliderType = fixedSliderType.intValue();
+		} else if (preferredType == SliderPanel.SLIDER_TYPE_TIME && timeEnabled) {
 			sliderType = SliderPanel.SLIDER_TYPE_TIME;
 		} else if (preferredType == SliderPanel.SLIDER_TYPE_COST && costEnabled) {
 			sliderType = SliderPanel.SLIDER_TYPE_COST;
@@ -251,7 +298,8 @@ public class SliderPanel extends JPanel implements Scrollable {
 		} else {
 			sliderType = preferredType;
 		}
-		if (planGraphPanel != null && planGraphPanel.getSliderType() != sliderType) {
+		if (planGraphPanel != null && planGraphPanel.getSliderType() != sliderType
+				&& fixedSliderType == null) {
 			planGraphPanel.applySliderTypeForPlan(sliderType);
 		}
 		if (sliderType == SliderPanel.SLIDER_TYPE_TIME && timeEnabled) {
@@ -287,6 +335,7 @@ public class SliderPanel extends JPanel implements Scrollable {
 
 		ChangeListener timeSliderChangeListener = new ChangeListener() {
 			public void stateChanged(ChangeEvent e) {
+				activateFixedModeOnGraph();
 				//System.out.println("slider value: " + ((JSlider) e.getSource()).getValue());
 				int value = ((JSlider) e.getSource()).getValue();
 				Double getPlanTotalTimeMs = getPlanTotalTimeMs();
@@ -307,6 +356,7 @@ public class SliderPanel extends JPanel implements Scrollable {
 
 		ChangeListener costSliderChangeListener = new ChangeListener() {
 			public void stateChanged(ChangeEvent e) {
+				activateFixedModeOnGraph();
 				int value = ((JSlider) e.getSource()).getValue();
 				Double getPlanTotalCost = getPlanTotalCost(); // runs a sql command
 				if (bolShowProperties == true) { System.out.println("value: " + value); }
@@ -421,8 +471,10 @@ public class SliderPanel extends JPanel implements Scrollable {
 
 		radioRow = new JPanel();
 		radioRow.setOpaque(false);
-		rebuildRadioRowLayout(isPortraitLayout());
-		add(radioRow, gc);
+		if (fixedSliderType == null) {
+			rebuildRadioRowLayout(isPortraitLayout());
+			add(radioRow, gc);
+		}
 		
 		clearSliderComponent(costSlider);
 		clearSliderComponent(costSliderLabel);
@@ -432,7 +484,9 @@ public class SliderPanel extends JPanel implements Scrollable {
 		clearSliderComponent(formattedCurrentTime);
 		clearSliderComponent(sliderHost);
 
-		int sliderType = planGraphPanel != null ? planGraphPanel.getSliderType() : SliderPanel.SLIDER_TYPE_COST;
+		int sliderType = fixedSliderType != null
+				? fixedSliderType.intValue()
+				: (planGraphPanel != null ? planGraphPanel.getSliderType() : SliderPanel.SLIDER_TYPE_COST);
 		JSlider activeSlider = null;
 		if (sliderType == SliderPanel.SLIDER_TYPE_TIME) {
 			activeSlider = timeSlider;

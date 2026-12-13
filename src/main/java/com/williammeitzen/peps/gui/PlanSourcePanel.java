@@ -2216,6 +2216,15 @@ public class PlanSourcePanel extends JPanel {
 				: cachedAnonymizeResult.sql;
 	}
 
+	/**
+	 * SQL for the Plan Diagram SQL dock: the last EXPLAIN batch only (not {@code SET}
+	 * / other setup statements in a multi-batch script).
+	 */
+	public String getExplainSqlForDiagramDisplay() {
+		return com.williammeitzen.peps.model.SqlBatchSplitter.lastExplainBatch(
+				getSQLQueryTextForDisplay());
+	}
+
 	public void setPlanSourceFromQueryPostCommandField(String postCommand) {
 		originalPostCommand = postCommand == null ? "" : postCommand;
 		cachedAnonymizeResult = null;

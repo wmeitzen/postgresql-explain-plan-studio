@@ -3729,11 +3729,44 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 	}
 
 	private SliderPanel findSliderPanelInSelectedTab() {
-		Component selected = objCurrentPlanTabs.getSelectedComponent();
-		if (!(selected instanceof Container)) {
+		List<SliderPanel> panels = findSliderPanelsInSelectedTab();
+		if (panels.isEmpty()) {
 			return null;
 		}
-		return findComponentOfType((Container) selected, SliderPanel.class);
+		int type = getSliderType();
+		for (SliderPanel panel : panels) {
+			Integer fixed = panel.getFixedSliderType();
+			if (fixed != null && fixed.intValue() == type) {
+				return panel;
+			}
+		}
+		for (SliderPanel panel : panels) {
+			if (panel.getFixedSliderType() == null) {
+				return panel;
+			}
+		}
+		return panels.get(0);
+	}
+
+	private List<SliderPanel> findSliderPanelsInSelectedTab() {
+		Component selected = objCurrentPlanTabs.getSelectedComponent();
+		if (!(selected instanceof Container)) {
+			return List.of();
+		}
+		List<SliderPanel> panels = new ArrayList<>();
+		collectComponentsOfType((Container) selected, SliderPanel.class, panels);
+		return panels;
+	}
+
+	private static <T> void collectComponentsOfType(Container root, Class<T> type, List<T> out) {
+		if (type.isInstance(root)) {
+			out.add(type.cast(root));
+		}
+		for (Component child : root.getComponents()) {
+			if (child instanceof Container container) {
+				collectComponentsOfType(container, type, out);
+			}
+		}
 	}
 	
 /*
@@ -13338,8 +13371,7 @@ order by id_explain_plan_property;
 		}
 
 		// since buttons changed, update cost and time sliders
-		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
-		if (sliderPanel != null) {
+		for (SliderPanel sliderPanel : findSliderPanelsInSelectedTab()) {
 			sliderPanel.refreshComponents();
 		}
 	}
@@ -13478,8 +13510,7 @@ order by id_explain_plan_property;
 
 	private void notifySelectionDependents(boolean invalidateSqlTree) {
 		refreshSelectedOperatorProperties();
-		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
-		if (sliderPanel != null) {
+		for (SliderPanel sliderPanel : findSliderPanelsInSelectedTab()) {
 			sliderPanel.showSelectedOperator(selectedOperatorId);
 		}
 		DiagramSqlPanel sqlPanel = findDiagramSqlPanel();

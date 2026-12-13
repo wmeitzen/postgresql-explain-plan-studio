@@ -3716,7 +3716,8 @@ public class FormPanel extends JPanel {
 		zoomViewMenuItem = new JCheckBoxMenuItem("Zoom");
 		propertiesViewMenuItem.setToolTipText("Show or hide the Properties panel in Plan Diagram (F4)");
 		propertiesViewMenuItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0));
-		slidersViewMenuItem.setToolTipText("Show or hide the Sliders panel in Plan Diagram");
+		slidersViewMenuItem.setToolTipText(
+				"Show or hide the Time Difference and Cost slider tabs under Plan Diagram");
 		sqlViewMenuItem.setToolTipText("Show or hide the SQL panel in Plan Diagram");
 		zoomViewMenuItem.setToolTipText("Show or hide the Zoom slider panel in Plan Diagram");
 
@@ -3763,9 +3764,15 @@ public class FormPanel extends JPanel {
 				|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			viewMenu.add(propertiesViewMenuItem);
 		}
-		if (DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+		if (DiagramDockingPanel.SLIDERS_DOCK_ENABLED
+				|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			viewMenu.add(slidersViewMenuItem);
+		}
+		if (DiagramDockingPanel.SQL_DOCK_ENABLED
+				|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			viewMenu.add(sqlViewMenuItem);
+		}
+		if (DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			viewMenu.add(zoomViewMenuItem);
 		}
 		installPlanLayoutViewMenuItems(viewMenu);
@@ -3907,8 +3914,12 @@ public class FormPanel extends JPanel {
 			}
 			boolean propertiesEnabled = DiagramDockingPanel.PROPERTIES_DOCK_ENABLED
 					|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+			boolean slidersEnabled = DiagramDockingPanel.SLIDERS_DOCK_ENABLED
+					|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+			boolean sqlEnabled = DiagramDockingPanel.SQL_DOCK_ENABLED
+					|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED;
 			boolean auxiliariesEnabled = DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED;
-			if (!propertiesEnabled && !auxiliariesEnabled) {
+			if (!propertiesEnabled && !slidersEnabled && !sqlEnabled && !auxiliariesEnabled) {
 				suppressDiagramViewMenuEvents = true;
 				try {
 					propertiesViewMenuItem.setEnabled(false);
@@ -3928,16 +3939,16 @@ public class FormPanel extends JPanel {
 			suppressDiagramViewMenuEvents = true;
 			try {
 				propertiesViewMenuItem.setEnabled(propertiesEnabled && hasDiagram);
-				slidersViewMenuItem.setEnabled(auxiliariesEnabled && hasDiagram);
-				sqlViewMenuItem.setEnabled(auxiliariesEnabled && hasDiagram);
+				slidersViewMenuItem.setEnabled(slidersEnabled && hasDiagram);
+				sqlViewMenuItem.setEnabled(sqlEnabled && hasDiagram);
 				zoomViewMenuItem.setEnabled(auxiliariesEnabled && hasDiagram
 						&& (diagram == null || diagram.hasZoomDockable()));
 				if (hasDiagram) {
 					propertiesViewMenuItem.setSelected(
 							propertiesEnabled && diagram.isPropertiesVisible());
 					slidersViewMenuItem.setSelected(
-							auxiliariesEnabled && diagram.isSlidersVisible());
-					sqlViewMenuItem.setSelected(auxiliariesEnabled && diagram.isSqlVisible());
+							slidersEnabled && diagram.isSlidersVisible());
+					sqlViewMenuItem.setSelected(sqlEnabled && diagram.isSqlVisible());
 					zoomViewMenuItem.setSelected(auxiliariesEnabled && diagram.isZoomVisible());
 				} else {
 					// Not on Plan Diagram — leave unchecked so View matches what's on screen.
@@ -4658,7 +4669,8 @@ public class FormPanel extends JPanel {
 
 	private JPanel createPlanDiagramTab(PlanGraphPanel graphPanel,
 			int horizontalDivider, int verticalDivider, PlanSourcePanel sourcePanel) {
-		Supplier<String> sqlSupplier = () -> sourcePanel == null ? "" : sourcePanel.getSQLQueryTextForDisplay();
+		Supplier<String> sqlSupplier = () -> sourcePanel == null ? ""
+				: sourcePanel.getExplainSqlForDiagramDisplay();
 		DiagramDockingPanel diagram = new DiagramDockingPanel(
 				graphPanel, planDiagramToolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
 		// Close X on the Plan Diagram tab (see closePlanSelectionFromTab).

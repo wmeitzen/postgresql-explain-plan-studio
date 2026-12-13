@@ -22,6 +22,7 @@ import javax.swing.SwingUtilities;
 
 import com.williammeitzen.peps.model.Database;
 
+import bibliothek.gui.Dockable;
 import bibliothek.gui.dock.StackDockStation;
 import bibliothek.gui.dock.common.CContentArea;
 import bibliothek.gui.dock.common.CControl;
@@ -30,7 +31,9 @@ import bibliothek.gui.dock.common.DefaultSingleCDockable;
 import bibliothek.gui.dock.common.event.CDockableAdapter;
 import bibliothek.gui.dock.common.event.CDockableLocationEvent;
 import bibliothek.gui.dock.common.event.CDockableLocationListener;
+import bibliothek.gui.dock.common.event.CFocusListener;
 import bibliothek.gui.dock.common.intern.CDockable;
+import bibliothek.gui.dock.event.DockableSelectionListener;
 import bibliothek.gui.dock.station.stack.tab.layouting.TabPlacement;
 import bibliothek.gui.dock.util.Priority;
 import bibliothek.gui.dock.util.TextManager;
@@ -43,17 +46,18 @@ import bibliothek.util.xml.XIO;
  * only inside this panel (no float out to the desktop).
  * Layout XML is shared via {@code config.diagram_docking_layout}.
  * <p>
- * While {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false, Sliders / Zoom / SQL
- * stay hidden. {@link #PROPERTIES_DOCK_ENABLED} can still show Properties on the
- * right of the graph (F4 toggles).
+ * While {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false, Zoom stays hidden.
+ * {@link #PROPERTIES_DOCK_ENABLED} shows Properties on the right of the graph
+ * (F4 toggles). {@link #SQL_DOCK_ENABLED} stacks SQL with Properties.
+ * {@link #SLIDERS_DOCK_ENABLED} shows Sliders under the graph.
  */
 public class DiagramDockingPanel extends JPanel {
 
 	private static final long serialVersionUID = 1L;
 
 	/**
-	 * Temporary gate: false = no Sliders / Zoom / SQL docks. Flip back to true when
-	 * those panels are redesigned for the under-SQL results host.
+	 * Temporary gate: false = no Zoom dock (and no full auxiliary layout restore).
+	 * Flip back to true when Zoom is redesigned for the under-SQL results host.
 	 */
 	public static final boolean AUXILIARY_DIAGRAM_DOCKS_ENABLED = false;
 
@@ -63,11 +67,25 @@ public class DiagramDockingPanel extends JPanel {
 	 */
 	public static final boolean PROPERTIES_DOCK_ENABLED = true;
 
+	/**
+	 * SQL stacked with Properties on the right. Independent of Zoom, which stays
+	 * off while {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false.
+	 */
+	public static final boolean SQL_DOCK_ENABLED = true;
+
+	/**
+	 * Sliders under the graph. Independent of Zoom, which stays off while
+	 * {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false.
+	 */
+	public static final boolean SLIDERS_DOCK_ENABLED = true;
+
 	/** Stable IDs so layout XML restores across sessions and new plan tabs. */
 	private static final String ID_GRAPH = "diagram-graph";
 	private static final String ID_ZOOM = "diagram-zoom";
 	private static final String ID_PROPERTIES = "diagram-properties";
 	private static final String ID_SLIDERS = "diagram-sliders";
+	private static final String ID_TIME_SLIDER = "diagram-time-slider";
+	private static final String ID_COST_SLIDER = "diagram-cost-slider";
 	private static final String ID_SQL = "diagram-sql";
 
 	private final CControl control;
@@ -77,7 +95,10 @@ public class DiagramDockingPanel extends JPanel {
 	private final DiagramSqlPanel sqlPanel;
 	private final DefaultSingleCDockable graphDockable;
 	private final DefaultSingleCDockable propertiesDockable;
-	private final DefaultSingleCDockable slidersDockable;
+	private final DefaultSingleCDockable timeSliderDockable;
+	private final DefaultSingleCDockable costSliderDockable;
+	private final SliderPanel timeSliderPanel;
+	private final SliderPanel costSliderPanel;
 	private final DefaultSingleCDockable sqlDockable;
 	private final DefaultSingleCDockable zoomDockable;
 	private Runnable viewMenuSyncHook;
@@ -164,14 +185,10 @@ public class DiagramDockingPanel extends JPanel {
 		OperatorDetailsPanel properties = new OperatorDetailsPanel(graphPanel);
 		properties.setPreferredSize(new Dimension(420, 480));
 
-		SliderPanel sliders = new SliderPanel(graphPanel);
-		JScrollPane slidersScroll = new JScrollPane(sliders,
-				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		// Bottom dock: room for title + radios/slider without starting cramped.
-		// Side dock: keep wide enough for vertical thumb + tick labels.
-		slidersScroll.setMinimumSize(new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, 180));
-		slidersScroll.setPreferredSize(new Dimension(320, 200));
-		slidersScroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
+		timeSliderPanel = new SliderPanel(graphPanel, SliderPanel.SLIDER_TYPE_TIME);
+		costSliderPanel = new SliderPanel(graphPanel, SliderPanel.SLIDER_TYPE_COST);
+		JScrollPane timeSliderScroll = createSliderScroll(timeSliderPanel, wheelUnitIncrement);
+		JScrollPane costSliderScroll = createSliderScroll(costSliderPanel, wheelUnitIncrement);
 
 		sqlPanel = new DiagramSqlPanel(graphPanel, sqlSupplier);
 		// SQL stacks with Properties (full-height inspector), not the short Sliders strip.
@@ -219,10 +236,14 @@ public class DiagramDockingPanel extends JPanel {
 		this.zoomDockable = createdZoom;
 
 		propertiesDockable = createInnerDockable(ID_PROPERTIES, "Properties", properties);
-		slidersDockable = createInnerDockable(ID_SLIDERS, "Sliders", slidersScroll);
+		timeSliderDockable = createInnerDockable(ID_TIME_SLIDER, "Time Difference Slider", timeSliderScroll);
+		costSliderDockable = createInnerDockable(ID_COST_SLIDER, "Cost Slider", costSliderScroll);
 		sqlDockable = createInnerDockable(ID_SQL, "SQL", sqlPanel);
 		propertiesDockable.addCDockableStateListener(visibilitySyncListener(() -> wantProperties = propertiesDockable.isVisible()));
-		slidersDockable.addCDockableStateListener(visibilitySyncListener(() -> wantSliders = slidersDockable.isVisible()));
+		timeSliderDockable.addCDockableStateListener(visibilitySyncListener(
+				() -> wantSliders = isEitherSliderDockParented()));
+		costSliderDockable.addCDockableStateListener(visibilitySyncListener(
+				() -> wantSliders = isEitherSliderDockParented()));
 		sqlDockable.addCDockableStateListener(visibilitySyncListener(() -> wantSql = sqlDockable.isVisible()));
 
 		control.addDockable(graphDockable);
@@ -230,12 +251,39 @@ public class DiagramDockingPanel extends JPanel {
 			control.addDockable(zoomDockable);
 		}
 		control.addDockable(propertiesDockable);
-		control.addDockable(slidersDockable);
+		control.addDockable(timeSliderDockable);
+		control.addDockable(costSliderDockable);
 		control.addDockable(sqlDockable);
+
+		// Stack tab click selects/focuses the dockable; SHOWING_CHANGED is unreliable for DF stacks.
+		control.getController().addDockableSelectionListener(event -> {
+			Dockable selected = event.getNewSelected();
+			if (selected == timeSliderDockable.intern()) {
+				timeSliderPanel.activateFixedModeOnGraph();
+			} else if (selected == costSliderDockable.intern()) {
+				costSliderPanel.activateFixedModeOnGraph();
+			}
+		});
+		control.addFocusListener(new CFocusListener() {
+			@Override
+			public void focusGained(CDockable dockable) {
+				if (dockable == timeSliderDockable) {
+					timeSliderPanel.activateFixedModeOnGraph();
+				} else if (dockable == costSliderDockable) {
+					costSliderPanel.activateFixedModeOnGraph();
+				}
+			}
+
+			@Override
+			public void focusLost(CDockable dockable) {
+				// no-op
+			}
+		});
 
 		installLayoutPersistenceListeners(graphDockable);
 		installLayoutPersistenceListeners(propertiesDockable);
-		installLayoutPersistenceListeners(slidersDockable);
+		installLayoutPersistenceListeners(timeSliderDockable);
+		installLayoutPersistenceListeners(costSliderDockable);
 		installLayoutPersistenceListeners(sqlDockable);
 		if (zoomDockable != null) {
 			installLayoutPersistenceListeners(zoomDockable);
@@ -256,8 +304,8 @@ public class DiagramDockingPanel extends JPanel {
 		} else {
 			wantZoom = false;
 			wantProperties = PROPERTIES_DOCK_ENABLED;
-			wantSliders = false;
-			wantSql = false;
+			wantSliders = SLIDERS_DOCK_ENABLED;
+			wantSql = SQL_DOCK_ENABLED;
 			redeployDefaultLayout();
 			if (toolbar != null) {
 				toolbar.setZoomSliderCheckboxSelected(false);
@@ -268,7 +316,7 @@ public class DiagramDockingPanel extends JPanel {
 		syncThemeColors();
 		// F4 is bound on FormPanel (and View → Properties) so it works when focus is
 		// in the SQL editor; binding here as well would double-toggle.
-		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED || SQL_DOCK_ENABLED) {
 			SwingUtilities.invokeLater(() -> sqlPanel.showOperator(
 					graphPanel == null ? null : graphPanel.getSelectedOperatorId()));
 		}
@@ -286,8 +334,8 @@ public class DiagramDockingPanel extends JPanel {
 		clearSavedLayout();
 		wantZoom = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
 		wantProperties = AUXILIARY_DIAGRAM_DOCKS_ENABLED || PROPERTIES_DOCK_ENABLED;
-		wantSliders = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
-		wantSql = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+		wantSliders = AUXILIARY_DIAGRAM_DOCKS_ENABLED || SLIDERS_DOCK_ENABLED;
+		wantSql = AUXILIARY_DIAGRAM_DOCKS_ENABLED || SQL_DOCK_ENABLED;
 		redeployDefaultLayout();
 		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			saveLayout();
@@ -411,7 +459,7 @@ public class DiagramDockingPanel extends JPanel {
 
 	private void syncWantsFromDockables() {
 		wantProperties = propertiesDockable.isVisible();
-		wantSliders = slidersDockable.isVisible();
+		wantSliders = isEitherSliderDockParented();
 		wantSql = sqlDockable.isVisible();
 		if (zoomDockable != null) {
 			wantZoom = zoomDockable.isVisible();
@@ -466,42 +514,28 @@ public class DiagramDockingPanel extends JPanel {
 		try {
 			CGrid grid = new CGrid(control);
 			if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
-				if (PROPERTIES_DOCK_ENABLED && wantProperties) {
-					grid.add(0, 0, 4.7, 1.0, graphDockable);
-					grid.add(4.7, 0, 2.0, 1.0, propertiesDockable);
-				} else {
-					grid.add(0, 0, 1, 1, graphDockable);
-				}
-				control.getContentArea().deploy(grid);
-				graphDockable.setVisible(true);
-				propertiesDockable.setVisible(PROPERTIES_DOCK_ENABLED && wantProperties);
-				slidersDockable.setVisible(false);
-				sqlDockable.setVisible(false);
-				if (zoomDockable != null) {
-					zoomDockable.setVisible(false);
-					if (toolbar != null) {
-						toolbar.setZoomSliderCheckboxSelected(false);
-					}
-				}
+				deployGraphPropertiesSliders(grid);
 				return;
 			}
 			if (zoomDockable != null) {
 				grid.add(0, 0, 4.7, 4.6, graphDockable);
 				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
 				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 4.6, 4.0, 1.4, slidersDockable);
+				grid.add(0, 4.6, 4.0, 1.4, timeSliderDockable, costSliderDockable);
+				grid.select(0, 4.6, 4.0, 1.4, timeSliderDockable);
 				grid.add(4.0, 4.6, 0.7, 1.4, zoomDockable);
 			} else {
 				grid.add(0, 0, 4.7, 4.6, graphDockable);
 				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
 				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 4.6, 4.7, 1.4, slidersDockable);
+				grid.add(0, 4.6, 4.7, 1.4, timeSliderDockable, costSliderDockable);
+				grid.select(0, 4.6, 4.7, 1.4, timeSliderDockable);
 			}
 			control.getContentArea().deploy(grid);
 
 			graphDockable.setVisible(true);
 			propertiesDockable.setVisible(wantProperties);
-			slidersDockable.setVisible(wantSliders);
+			setSliderDockablesVisible(wantSliders);
 			sqlDockable.setVisible(wantSql);
 			if (zoomDockable != null) {
 				zoomDockable.setVisible(wantZoom);
@@ -568,7 +602,7 @@ public class DiagramDockingPanel extends JPanel {
 		}
 	}
 
-	/** Plan Diagram on the left, Properties on the right (~30% width). */
+	/** Plan Diagram on the left, Properties (and SQL when enabled) on the right. */
 	private void showPropertiesOnRight() {
 		wantProperties = true;
 		// setVisible/setLocation reuse history and stack Properties above the diagram.
@@ -576,8 +610,12 @@ public class DiagramDockingPanel extends JPanel {
 		ensureDockedInStation();
 		ensureDockControllerAttached();
 		refreshOfficialDockTitles();
-		slidersDockable.setVisible(false);
-		sqlDockable.setVisible(false);
+		if (!SLIDERS_DOCK_ENABLED || !wantSliders) {
+			setSliderDockablesVisible(false);
+		}
+		if (!SQL_DOCK_ENABLED || !wantSql) {
+			sqlDockable.setVisible(false);
+		}
 		if (zoomDockable != null) {
 			zoomDockable.setVisible(false);
 		}
@@ -591,32 +629,66 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	public boolean isSlidersVisible() {
-		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && wantSliders;
+		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			return wantSliders;
+		}
+		if (!SLIDERS_DOCK_ENABLED) {
+			return false;
+		}
+		return isEitherSliderDockParented();
 	}
 
 	public void setSlidersVisible(boolean visible) {
-		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED && !SLIDERS_DOCK_ENABLED) {
 			wantSliders = false;
 			fireViewMenuSync();
 			return;
 		}
 		wantSliders = visible;
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			suppressVisibilityTracking = true;
+			try {
+				ensureDockedInStation();
+				refreshOfficialDockTitles();
+			} finally {
+				suppressVisibilityTracking = false;
+			}
+			fireViewMenuSync();
+			return;
+		}
 		redeployDefaultLayout();
 		scheduleSaveLayout();
 		fireViewMenuSync();
 	}
 
 	public boolean isSqlVisible() {
-		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && wantSql;
+		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			return wantSql;
+		}
+		if (!SQL_DOCK_ENABLED) {
+			return false;
+		}
+		return sqlDockable.intern().getDockParent() != null;
 	}
 
 	public void setSqlVisible(boolean visible) {
-		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED && !SQL_DOCK_ENABLED) {
 			wantSql = false;
 			fireViewMenuSync();
 			return;
 		}
 		wantSql = visible;
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			suppressVisibilityTracking = true;
+			try {
+				ensureDockedInStation();
+				refreshOfficialDockTitles();
+			} finally {
+				suppressVisibilityTracking = false;
+			}
+			fireViewMenuSync();
+			return;
+		}
 		redeployDefaultLayout();
 		scheduleSaveLayout();
 		fireViewMenuSync();
@@ -672,7 +744,8 @@ public class DiagramDockingPanel extends JPanel {
 	public void syncThemeColors() {
 		UiTheme.applyDockableColors(graphDockable.getColors());
 		UiTheme.applyDockableColors(propertiesDockable.getColors());
-		UiTheme.applyDockableColors(slidersDockable.getColors());
+		UiTheme.applyDockableColors(timeSliderDockable.getColors());
+		UiTheme.applyDockableColors(costSliderDockable.getColors());
 		UiTheme.applyDockableColors(sqlDockable.getColors());
 		if (zoomDockable != null) {
 			UiTheme.applyDockableColors(zoomDockable.getColors());
@@ -718,7 +791,8 @@ public class DiagramDockingPanel extends JPanel {
 			ensureDockedInStation();
 			graphDockable.setTitleShown(true);
 			propertiesDockable.setTitleShown(true);
-			slidersDockable.setTitleShown(true);
+			timeSliderDockable.setTitleShown(true);
+			costSliderDockable.setTitleShown(true);
 			sqlDockable.setTitleShown(true);
 			if (zoomDockable != null) {
 				zoomDockable.setTitleShown(true);
@@ -782,6 +856,58 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	/**
+	 * Graph on the left, Properties/SQL full height on the right, Sliders under the
+	 * graph. Zoom stays hidden.
+	 */
+	private void deployGraphPropertiesSliders(CGrid grid) {
+		boolean props = PROPERTIES_DOCK_ENABLED && wantProperties;
+		boolean sql = SQL_DOCK_ENABLED && wantSql;
+		boolean sliders = SLIDERS_DOCK_ENABLED && wantSliders;
+		boolean right = props || sql;
+		if (right && sliders) {
+			grid.add(0, 0, 4.7, 4.6, graphDockable);
+			if (props && sql) {
+				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
+				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
+			} else if (props) {
+				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable);
+			} else {
+				grid.add(4.7, 0, 2.0, 6.0, sqlDockable);
+			}
+			grid.add(0, 4.6, 4.7, 1.4, timeSliderDockable, costSliderDockable);
+			grid.select(0, 4.6, 4.7, 1.4, timeSliderDockable);
+		} else if (right) {
+			grid.add(0, 0, 4.7, 1.0, graphDockable);
+			if (props && sql) {
+				grid.add(4.7, 0, 2.0, 1.0, propertiesDockable, sqlDockable);
+				grid.select(4.7, 0, 2.0, 1.0, propertiesDockable);
+			} else if (props) {
+				grid.add(4.7, 0, 2.0, 1.0, propertiesDockable);
+			} else {
+				grid.add(4.7, 0, 2.0, 1.0, sqlDockable);
+			}
+		} else if (sliders) {
+			grid.add(0, 0, 1, 4.6, graphDockable);
+			grid.add(0, 4.6, 1, 1.4, timeSliderDockable, costSliderDockable);
+			grid.select(0, 4.6, 1, 1.4, timeSliderDockable);
+		} else {
+			grid.add(0, 0, 1, 1, graphDockable);
+		}
+		control.getContentArea().deploy(grid);
+		graphDockable.setVisible(true);
+		propertiesDockable.setVisible(props);
+		sqlDockable.setVisible(sql);
+		setSliderDockablesVisible(sliders);
+		if (zoomDockable != null) {
+			zoomDockable.setVisible(false);
+			if (toolbar != null) {
+				toolbar.setZoomSliderCheckboxSelected(false);
+			}
+		}
+		ensureDockControllerAttached();
+	}
+
+	/**
 	 * Reparenting the diagram clears {@code Dockable.getController()}. Dragging a title then
 	 * NPEs in {@code DefaultDockRelocator.isCancelLocation} when it calls
 	 * {@code controller.getRepresentatives}. Put the controller back on the station and leaves.
@@ -789,10 +915,18 @@ public class DiagramDockingPanel extends JPanel {
 	private void ensureDockedInStation() {
 		bibliothek.gui.Dockable graph = graphDockable.intern();
 		bibliothek.gui.Dockable properties = propertiesDockable.intern();
+		bibliothek.gui.Dockable sql = sqlDockable.intern();
+		bibliothek.gui.Dockable timeSlider = timeSliderDockable.intern();
+		bibliothek.gui.Dockable costSlider = costSliderDockable.intern();
 		boolean graphIn = graph.getDockParent() != null;
 		boolean propertiesIn = properties.getDockParent() != null;
+		boolean sqlNeeded = !AUXILIARY_DIAGRAM_DOCKS_ENABLED && SQL_DOCK_ENABLED && wantSql;
+		boolean sqlIn = sql.getDockParent() != null;
+		boolean slidersNeeded = !AUXILIARY_DIAGRAM_DOCKS_ENABLED && SLIDERS_DOCK_ENABLED && wantSliders;
+		boolean slidersIn = isEitherSliderDockParented();
 		boolean stacked = isPropertiesStackedVertically();
-		if (graphIn && (!wantProperties || propertiesIn) && !stacked) {
+		if (graphIn && (!wantProperties || propertiesIn) && (!sqlNeeded || sqlIn)
+				&& (!slidersNeeded || slidersIn) && !stacked) {
 			return;
 		}
 		if (graphIn && graph.getDockParent() != null) {
@@ -800,6 +934,20 @@ public class DiagramDockingPanel extends JPanel {
 		}
 		if (propertiesIn && properties.getDockParent() != null) {
 			properties.getDockParent().drag(properties);
+		}
+		if (sqlIn && sql.getDockParent() != null) {
+			sql.getDockParent().drag(sql);
+		}
+		if (timeSlider.getDockParent() != null) {
+			timeSlider.getDockParent().drag(timeSlider);
+		}
+		if (costSlider.getDockParent() != null) {
+			costSlider.getDockParent().drag(costSlider);
+		}
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			deployGraphPropertiesSliders(new CGrid(control));
+			ensureDockControllerAttached();
+			return;
 		}
 		CGrid grid = new CGrid(control);
 		if (wantProperties) {
@@ -989,6 +1137,27 @@ public class DiagramDockingPanel extends JPanel {
 		}
 	}
 
+	private static JScrollPane createSliderScroll(SliderPanel panel, int wheelUnitIncrement) {
+		JScrollPane scroll = new JScrollPane(panel,
+				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		// Bottom dock: room for title + slider without starting cramped.
+		// Side dock: keep wide enough for vertical thumb + tick labels.
+		scroll.setMinimumSize(new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, 180));
+		scroll.setPreferredSize(new Dimension(320, 200));
+		scroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
+		return scroll;
+	}
+
+	private boolean isEitherSliderDockParented() {
+		return timeSliderDockable.intern().getDockParent() != null
+				|| costSliderDockable.intern().getDockParent() != null;
+	}
+
+	private void setSliderDockablesVisible(boolean visible) {
+		timeSliderDockable.setVisible(visible);
+		costSliderDockable.setVisible(visible);
+	}
+
 	private static DefaultSingleCDockable createInnerDockable(String id, String title, java.awt.Component content) {
 		DefaultSingleCDockable dockable = new DefaultSingleCDockable(id, title, content);
 		dockable.setTitleShown(true); // drag handle — required for repositioning
@@ -1013,7 +1182,7 @@ public class DiagramDockingPanel extends JPanel {
 		if (ID_SQL.equals(id)) {
 			return DockPanelIcons.sql();
 		}
-		if (ID_SLIDERS.equals(id)) {
+		if (ID_SLIDERS.equals(id) || ID_TIME_SLIDER.equals(id) || ID_COST_SLIDER.equals(id)) {
 			return DockPanelIcons.sliders();
 		}
 		if (ID_ZOOM.equals(id)) {

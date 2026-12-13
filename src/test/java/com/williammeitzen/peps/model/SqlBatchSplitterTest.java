@@ -59,4 +59,26 @@ class SqlBatchSplitterTest {
 		assertEquals(List.of(), SqlBatchSplitter.split(null));
 		assertEquals(List.of(), SqlBatchSplitter.split("   \n  "));
 	}
+
+	@Test
+	void lastExplainBatchSkipsSetupStatements() {
+		String script = "set work_mem = '64MB';\n"
+				+ "explain (analyze, buffers) select 1;\n"
+				+ "select 'not explain';";
+		assertEquals("explain (analyze, buffers) select 1",
+				SqlBatchSplitter.lastExplainBatch(script));
+	}
+
+	@Test
+	void lastExplainBatchPicksLastExplain() {
+		String script = "explain select 1;\nexplain analyze select 2;";
+		assertEquals("explain analyze select 2",
+				SqlBatchSplitter.lastExplainBatch(script));
+	}
+
+	@Test
+	void lastExplainBatchEmptyWhenNone() {
+		assertEquals("", SqlBatchSplitter.lastExplainBatch("select 1;"));
+		assertEquals("", SqlBatchSplitter.lastExplainBatch(null));
+	}
 }
