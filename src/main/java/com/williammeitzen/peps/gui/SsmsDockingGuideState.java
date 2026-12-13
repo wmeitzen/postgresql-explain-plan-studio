@@ -1,8 +1,12 @@
 package com.williammeitzen.peps.gui;
 
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Point;
 import java.awt.Rectangle;
+
+import javax.swing.JTabbedPane;
+import javax.swing.SwingUtilities;
 
 import bibliothek.gui.DockStation;
 import bibliothek.gui.Dockable;
@@ -30,6 +34,9 @@ final class SsmsDockingGuideState {
 	private static volatile SsmsDockingCues.Direction activeCue;
 	/** Leaf / stack component the cue cross is painted on (screen-aligned). */
 	private static volatile Component hoverTarget;
+	/** Latest drag pointer (screen) — used to place the tab-anchor insertion line. */
+	private static volatile int mouseScreenX;
+	private static volatile int mouseScreenY;
 
 	private SsmsDockingGuideState() {
 	}
@@ -41,6 +48,21 @@ final class SsmsDockingGuideState {
 	static void clear() {
 		activeCue = null;
 		hoverTarget = null;
+		mouseScreenX = 0;
+		mouseScreenY = 0;
+	}
+
+	static void setMouseScreen(int x, int y) {
+		mouseScreenX = x;
+		mouseScreenY = y;
+	}
+
+	static int getMouseScreenX() {
+		return mouseScreenX;
+	}
+
+	static int getMouseScreenY() {
+		return mouseScreenY;
 	}
 
 	static void setActiveCue(SsmsDockingCues.Direction direction) {
@@ -212,11 +234,16 @@ final class SsmsDockingGuideState {
 	/**
 	 * When the pointer is over the leaf but misses the small cue glyphs, treat the
 	 * middle of the leaf as CENTER so stacking does not require pixel-perfect aim.
+	 * Hovering the tab strip (or top title band) also counts as CENTER so a vertical
+	 * anchor line can appear when the drag nears another tab.
 	 */
 	static SsmsDockingCues.Direction fallbackDirection(Component target, int screenX, int screenY) {
 		Rectangle bounds = onScreenBounds(target);
 		if (bounds == null || !bounds.contains(screenX, screenY)) {
 			return null;
+		}
+		if (isOverTabStrip(target, screenX, screenY)) {
+			return SsmsDockingCues.Direction.CENTER;
 		}
 		int insetX = Math.max(12, bounds.width / 4);
 		int insetY = Math.max(12, bounds.height / 4);
@@ -231,12 +258,153 @@ final class SsmsDockingGuideState {
 		return null;
 	}
 
+	/** True when the pointer is in the top tab strip / title band of {@code target}. */
+	static boolean isOverTabStrip(Component target, int screenX, int screenY) {
+		if (target == null || !target.isShowing()) {
+			return false;
+		}
+		JTabbedPane tabs = findTabbedPane(target);
+		if (tabs != null && tabs.isShowing() && tabs.getTabCount() > 0
+				&& tabs.getTabPlacement() == JTabbedPane.TOP) {
+			Rectangle strip = tabStripBounds(tabs);
+			if (strip == null) {
+				return false;
+			}
+			Point origin = tabs.getLocationOnScreen();
+			Rectangle screenStrip = new Rectangle(origin.x + strip.x, origin.y + strip.y, strip.width,
+					Math.max(strip.height, 22));
+			// A little slack below the tabs so “near” still counts.
+			screenStrip.height += 8;
+			return screenStrip.contains(screenX, screenY);
+		}
+		Rectangle bounds = onScreenBounds(target);
+		if (bounds == null) {
+			return false;
+		}
+		int stripH = Math.max(22, Math.min(40, bounds.height / 7));
+		return screenY >= bounds.y && screenY <= bounds.y + stripH
+				&& screenX >= bounds.x && screenX <= bounds.x + bounds.width;
+	}
+
 	private static Rectangle onScreenBounds(Component comp) {
 		if (comp == null || !comp.isShowing()) {
 			return null;
 		}
 		Point origin = comp.getLocationOnScreen();
 		return new Rectangle(origin.x, origin.y, comp.getWidth(), comp.getHeight());
+	}
+
+	/**
+	 * Vertical tab-anchor geometry in {@code host} local coordinates when a CENTER
+	 * (stack) drop can land against nearby tabs. {@code null} if the host is too small.
+	 */
+	static TabAnchorLine tabAnchorLineIn(Component host, int screenX, int screenY) {
+		if (host == null || !host.isShowing() || host.getWidth() < 24 || host.getHeight() < 24) {
+			return null;
+		}
+		JTabbedPane tabs = findTabbedPane(host);
+		if (tabs != null && tabs.isShowing() && tabs.getTabCount() > 0
+				&& tabs.getTabPlacement() == JTabbedPane.TOP) {
+			Point inTabs = new Point(screenX, screenY);
+			SwingUtilities.convertPointFromScreen(inTabs, tabs);
+			int insertX = tabInsertX(tabs, inTabs.x);
+			Rectangle strip = tabStripBounds(tabs);
+			if (strip == null) {
+				return null;
+			}
+			Point stripOrigin = SwingUtilities.convertPoint(tabs, strip.x, strip.y, host);
+			Point linePt = SwingUtilities.convertPoint(tabs, insertX, strip.y, host);
+			int top = Math.max(0, stripOrigin.y);
+			int bottom = Math.min(host.getHeight(), stripOrigin.y + Math.max(strip.height, 22));
+			int x = Math.max(1, Math.min(host.getWidth() - 2, linePt.x));
+			return new TabAnchorLine(x, top, bottom, stripOrigin.x, top,
+					Math.max(1, host.getWidth() - stripOrigin.x), Math.max(1, bottom - top));
+		}
+		// Single leaf / combine: mark the top title/tab band under the pointer.
+		int stripH = Math.max(22, Math.min(36, host.getHeight() / 8));
+		Point inHost = new Point(screenX, screenY);
+		SwingUtilities.convertPointFromScreen(inHost, host);
+		int x = inHost.x;
+		if (x < 8 || x > host.getWidth() - 8) {
+			x = Math.max(12, Math.min(host.getWidth() - 12, host.getWidth() / 5));
+		}
+		x = Math.max(1, Math.min(host.getWidth() - 2, x));
+		return new TabAnchorLine(x, 1, stripH, 0, 1, host.getWidth(), stripH);
+	}
+
+	private static int tabInsertX(JTabbedPane tabs, int localX) {
+		int count = tabs.getTabCount();
+		for (int i = 0; i < count; i++) {
+			Rectangle r = tabs.getBoundsAt(i);
+			if (r == null) {
+				continue;
+			}
+			// Before this tab's midline → insert against its leading edge.
+			if (localX < r.x + r.width / 2) {
+				return r.x;
+			}
+		}
+		Rectangle last = tabs.getBoundsAt(count - 1);
+		if (last != null) {
+			return last.x + last.width;
+		}
+		return Math.max(4, tabs.getWidth() / 5);
+	}
+
+	private static Rectangle tabStripBounds(JTabbedPane tabs) {
+		Rectangle union = null;
+		for (int i = 0; i < tabs.getTabCount(); i++) {
+			Rectangle r = tabs.getBoundsAt(i);
+			if (r == null) {
+				continue;
+			}
+			union = union == null ? new Rectangle(r) : union.union(r);
+		}
+		if (union == null) {
+			return null;
+		}
+		// Full strip width so the hint wash covers empty tab-bar chrome.
+		union.x = 0;
+		union.width = Math.max(union.width, tabs.getWidth());
+		union.height = Math.max(union.height, 22);
+		return union;
+	}
+
+	private static JTabbedPane findTabbedPane(Component root) {
+		if (root instanceof JTabbedPane tabs) {
+			return tabs;
+		}
+		if (!(root instanceof Container container)) {
+			return null;
+		}
+		for (Component child : container.getComponents()) {
+			JTabbedPane found = findTabbedPane(child);
+			if (found != null) {
+				return found;
+			}
+		}
+		return null;
+	}
+
+	/** Insertion marker + optional strip wash, in host-local coordinates. */
+	static final class TabAnchorLine {
+		final int lineX;
+		final int lineTop;
+		final int lineBottom;
+		final int stripX;
+		final int stripY;
+		final int stripW;
+		final int stripH;
+
+		TabAnchorLine(int lineX, int lineTop, int lineBottom, int stripX, int stripY, int stripW, int stripH) {
+			this.lineX = lineX;
+			this.lineTop = lineTop;
+			this.lineBottom = lineBottom;
+			this.stripX = stripX;
+			this.stripY = stripY;
+			this.stripW = stripW;
+			this.stripH = stripH;
+		}
 	}
 
 	static final class GuideLayout {

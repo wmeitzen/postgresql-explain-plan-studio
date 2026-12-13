@@ -189,6 +189,7 @@ public final class SsmsDockingGuides {
 			}
 
 			// Anchor cues to the leaf/stack under the pointer — not the whole split.
+			SsmsDockingGuideState.setMouseScreen(item.getMouseX(), item.getMouseY());
 			Component hoverComp = SsmsDockingGuideState.findHoverTarget(
 					station, item.getMouseX(), item.getMouseY());
 			SsmsDockingGuideState.setHoverTarget(hoverComp);
@@ -196,7 +197,11 @@ public final class SsmsDockingGuides {
 			SsmsDockingCues.Direction cue = guide == null
 					? null
 					: guide.hit(item.getMouseX(), item.getMouseY());
-			if (cue == null) {
+			// Near an existing tab strip → stack/anchor (CENTER), even if the small
+			// TOP cue glyph would otherwise win.
+			if (SsmsDockingGuideState.isOverTabStrip(hoverComp, item.getMouseX(), item.getMouseY())) {
+				cue = SsmsDockingCues.Direction.CENTER;
+			} else if (cue == null) {
 				cue = SsmsDockingGuideState.fallbackDirection(
 						hoverComp, item.getMouseX(), item.getMouseY());
 			}
@@ -217,6 +222,16 @@ public final class SsmsDockingGuides {
 			}
 
 			Point edge = SsmsDockingGuideState.edgeMouseOnScreen(edgeComp, cue);
+			// Keep stack inserts aligned with the vertical tab-anchor line.
+			if (cue == SsmsDockingCues.Direction.CENTER) {
+				SsmsDockingGuideState.TabAnchorLine anchor = SsmsDockingGuideState.tabAnchorLineIn(
+						edgeComp, item.getMouseX(), item.getMouseY());
+				if (anchor != null) {
+					Point onScreen = edgeComp.getLocationOnScreen();
+					edge = new Point(onScreen.x + anchor.lineX,
+							onScreen.y + (anchor.lineTop + anchor.lineBottom) / 2);
+				}
+			}
 			StationDropItem redirected = new StationDropItem(
 					edge.x,
 					edge.y,
@@ -324,6 +339,7 @@ public final class SsmsDockingGuides {
 		private static CueOverlay instance;
 
 		private SsmsDockingCues.Direction active = SsmsDockingCues.Direction.CENTER;
+		private SsmsDockingGuideState.TabAnchorLine tabAnchor;
 
 		private CueOverlay() {
 			setOpaque(false);
@@ -343,6 +359,11 @@ public final class SsmsDockingGuides {
 				instance = new CueOverlay();
 			}
 			instance.active = cue;
+			instance.tabAnchor = cue == SsmsDockingCues.Direction.CENTER
+					? SsmsDockingGuideState.tabAnchorLineIn(stationComp,
+							SsmsDockingGuideState.getMouseScreenX(),
+							SsmsDockingGuideState.getMouseScreenY())
+					: null;
 
 			Point origin = SwingUtilities.convertPoint(stationComp, 0, 0, layered);
 			Rectangle bounds = new Rectangle(origin.x, origin.y, stationComp.getWidth(), stationComp.getHeight());
@@ -391,13 +412,24 @@ public final class SsmsDockingGuides {
 			try {
 				SsmsDockingGuideState.GuideLayout local = SsmsDockingGuideState.layoutIn(
 						new Rectangle(0, 0, getWidth(), getHeight()));
-				if (local == null) {
+				if (local == null && tabAnchor == null) {
 					return;
 				}
-				Rectangle preview = previewBounds(getWidth(), getHeight(), active);
-				SsmsDockingCues.paintWindowPreview(g2, preview);
-				SsmsDockingCues.paintGuideCross(g2, local.x, local.y, local.cell, active,
-						SsmsDockingGuideState.allDirections());
+				if (active == SsmsDockingCues.Direction.CENTER && tabAnchor != null) {
+					// Stack/tab anchor: emphasize the tab strip with a vertical insert line
+					// instead of a large center window preview.
+					SsmsDockingCues.paintTabStripHint(g2, tabAnchor.stripX, tabAnchor.stripY,
+							tabAnchor.stripW, tabAnchor.stripH);
+					SsmsDockingCues.paintTabAnchorLine(g2, tabAnchor.lineX, tabAnchor.lineTop,
+							tabAnchor.lineBottom);
+				} else {
+					Rectangle preview = previewBounds(getWidth(), getHeight(), active);
+					SsmsDockingCues.paintWindowPreview(g2, preview);
+				}
+				if (local != null) {
+					SsmsDockingCues.paintGuideCross(g2, local.x, local.y, local.cell, active,
+							SsmsDockingGuideState.allDirections());
+				}
 			} finally {
 				g2.dispose();
 			}

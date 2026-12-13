@@ -28,6 +28,10 @@ public final class SsmsDockingCues {
 	private static final Color PREVIEW_TITLE = new Color(0x6C, 0xB6, 0xF0, 200);
 	private static final Color PREVIEW_BORDER = new Color(0x3A, 0x8A, 0xD0, 220);
 	private static final Color GUIDE_BACK = new Color(0x2A, 0x2A, 0x2A, 180);
+	/** Vertical tab-anchor line (stack / insert-beside cue). */
+	private static final Color TAB_ANCHOR = new Color(0x6C, 0xB6, 0xF0, 240);
+	private static final Color TAB_ANCHOR_GLOW = new Color(0x6C, 0xB6, 0xF0, 90);
+	private static final Color TAB_STRIP_HINT = new Color(0x6C, 0xB6, 0xF0, 40);
 
 	private SsmsDockingCues() {
 	}
@@ -35,6 +39,46 @@ public final class SsmsDockingCues {
 	public static void enableQuality(Graphics2D g) {
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+	}
+
+	/**
+	 * SSMS-style vertical insertion marker in the tab strip — shown when a dragged
+	 * dockable can stack against (or insert beside) another tab.
+	 *
+	 * @param x      line X in local coordinates
+	 * @param top    top of the tab strip
+	 * @param bottom bottom of the tab strip (line height)
+	 */
+	public static void paintTabAnchorLine(Graphics2D g, int x, int top, int bottom) {
+		if (bottom - top < 4) {
+			return;
+		}
+		enableQuality(g);
+		int y1 = top;
+		int y2 = bottom;
+		int mid = x;
+		// Soft glow behind the stroke so it reads on dark tab chrome.
+		g.setStroke(new BasicStroke(7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.setColor(TAB_ANCHOR_GLOW);
+		g.drawLine(mid, y1 + 1, mid, y2 - 1);
+		g.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.setColor(TAB_ANCHOR);
+		g.drawLine(mid, y1, mid, y2);
+		// Small end caps — reads as “insert here” between tabs.
+		int cap = Math.max(4, Math.min(10, (y2 - y1) / 4));
+		g.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.drawLine(mid - cap, y1, mid + cap, y1);
+		g.drawLine(mid - cap, y2, mid + cap, y2);
+	}
+
+	/** Light wash over the tab strip while a stack/anchor drop is active. */
+	public static void paintTabStripHint(Graphics2D g, int x, int y, int w, int h) {
+		if (w < 4 || h < 4) {
+			return;
+		}
+		enableQuality(g);
+		g.setColor(TAB_STRIP_HINT);
+		g.fillRect(x, y, w, h);
 	}
 
 	/**

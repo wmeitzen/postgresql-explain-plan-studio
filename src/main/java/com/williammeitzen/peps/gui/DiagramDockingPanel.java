@@ -649,8 +649,9 @@ public class DiagramDockingPanel extends JPanel {
 				deployGraphPropertiesSliders(grid);
 				return;
 			}
-			final double sliderH = 2.2;
-			final double graphH = 3.8;
+			// Tiny slider share — ensureSliderLeafAtMinimumHeight() snaps to the pixel floor.
+			final double sliderH = 0.9;
+			final double graphH = 5.1;
 			if (zoomDockable != null) {
 				grid.add(0, 0, 4.7, graphH, graphDockable);
 				addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, true, true, wantPlanText);
@@ -677,7 +678,7 @@ public class DiagramDockingPanel extends JPanel {
 				}
 			}
 			applySliderLeafMinimums();
-			SwingUtilities.invokeLater(this::ensureSliderContentBandHeight);
+			SwingUtilities.invokeLater(this::ensureSliderLeafAtMinimumHeight);
 		} finally {
 			if (!nestedSuppress) {
 				suppressVisibilityTracking = false;
@@ -941,7 +942,7 @@ public class DiagramDockingPanel extends JPanel {
 			layoutRepairInProgress = false;
 		}
 		syncThemeColors();
-		SwingUtilities.invokeLater(this::ensureSliderContentBandHeight);
+		SwingUtilities.invokeLater(this::ensureSliderLeafAtMinimumHeight);
 		revalidate();
 		repaint();
 	}
@@ -1001,9 +1002,9 @@ public class DiagramDockingPanel extends JPanel {
 		boolean planText = PLAN_TEXT_DOCK_ENABLED && wantPlanText;
 		boolean sliders = SLIDERS_DOCK_ENABLED && wantSliders;
 		boolean right = props || sql || planText;
-		// Bottom strip: tab row + value→ruler band (larger share so content is not clipped).
-		final double sliderH = 2.2;
-		final double graphH = 3.8;
+		// Tiny slider share — ensureSliderLeafAtMinimumHeight() snaps to the pixel floor.
+		final double sliderH = 0.9;
+		final double graphH = 5.1;
 		if (right && sliders) {
 			grid.add(0, 0, 4.7, graphH, graphDockable);
 			addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, props, sql, planText);
@@ -1035,7 +1036,7 @@ public class DiagramDockingPanel extends JPanel {
 		applySliderLeafMinimums();
 		SsmsDockingGuides.enforceTopTabs(control);
 		syncStackedTitleBars();
-		SwingUtilities.invokeLater(this::ensureSliderContentBandHeight);
+		SwingUtilities.invokeLater(this::ensureSliderLeafAtMinimumHeight);
 	}
 
 	/** Stack Properties / SQL / Explain Plan in the right-hand inspector column. */
@@ -1330,6 +1331,7 @@ public class DiagramDockingPanel extends JPanel {
 	 * {@code setMinimumLeafSize} alone is ignored once a leaf has a displayer — the
 	 * displayer uses the dockable component's {@code getMinimumSize()}, and divider
 	 * drags are clamped via {@link bibliothek.gui.dock.station.split.SplitLayoutManager}.
+	 * Preferred height matches the floor so layout opens at the designated minimum.
 	 */
 	private void applySliderLeafMinimums() {
 		bibliothek.gui.dock.SplitDockStation center = control.getContentArea().getCenter();
@@ -1339,30 +1341,31 @@ public class DiagramDockingPanel extends JPanel {
 
 		// Stack / dockable component min is what Leaf.getMinimumSize() actually reads.
 		int band = SliderPanel.panelSliderBandHeight();
-		forceComponentMinHeight(timeSliderDockable.getContentPane(), band);
-		forceComponentMinHeight(costSliderDockable.getContentPane(), band);
+		forceComponentHeight(timeSliderDockable.getContentPane(), band);
+		forceComponentHeight(costSliderDockable.getContentPane(), band);
 		bibliothek.gui.DockStation parent = timeSliderDockable.intern().getDockParent();
 		if (parent instanceof StackDockStation stack) {
-			forceComponentMinHeight(stack.getComponent(), minH);
+			forceComponentHeight(stack.getComponent(), minH);
 			bibliothek.gui.dock.station.stack.StackDockComponent tabs = stack.getStackComponent();
 			if (tabs != null) {
-				forceComponentMinHeight(tabs.getComponent(), minH);
+				forceComponentHeight(tabs.getComponent(), minH);
 			}
 		} else {
-			forceComponentMinHeight(timeSliderDockable.intern().getComponent(), minH);
-			forceComponentMinHeight(costSliderDockable.intern().getComponent(), minH);
+			forceComponentHeight(timeSliderDockable.intern().getComponent(), minH);
+			forceComponentHeight(costSliderDockable.intern().getComponent(), minH);
 		}
 		installSliderSplitMinimumGuard(center);
 	}
 
-	private static void forceComponentMinHeight(java.awt.Component component, int minHeight) {
+	private static void forceComponentHeight(java.awt.Component component, int height) {
 		if (!(component instanceof JComponent jc)) {
 			return;
 		}
 		Dimension cur = jc.getMinimumSize();
 		int w = Math.max(SliderPanel.PANEL_MINIMUM_WIDTH, cur == null ? 0 : cur.width);
-		// Set the floor exactly so a later tighter band can shrink (do not max with a stale min).
-		jc.setMinimumSize(new Dimension(w, minHeight));
+		Dimension size = new Dimension(w, height);
+		jc.setMinimumSize(size);
+		jc.setPreferredSize(size);
 	}
 
 	/** Clamp divider moves so the slider leaf never drops below {@link #sliderLeafMinimumHeight()}. */
@@ -1421,26 +1424,50 @@ public class DiagramDockingPanel extends JPanel {
 		return station.getRoot().getLeaf(sliderLeafDockable);
 	}
 
+	private int sliderLeafSnapRetries;
+
 	/**
-	 * If content is already shorter than the band (e.g. after a bad restore), push the
-	 * divider so the leaf grows back to the floor.
+	 * Snap the slider leaf to the designated minimum height (tab strip + value→ruler
+	 * band) — not merely a floor. Opens and repairs at that size; the user can still
+	 * drag taller afterward.
 	 */
-	private void ensureSliderContentBandHeight() {
+	private void ensureSliderLeafAtMinimumHeight() {
 		if (!SLIDERS_DOCK_ENABLED || !wantSliders || timeSliderPanel == null) {
+			sliderLeafSnapRetries = 0;
 			return;
 		}
 		applySliderLeafMinimums();
-		if (timeSliderPanel.getHeight() >= SliderPanel.panelSliderBandHeight()) {
-			return;
-		}
 		bibliothek.gui.dock.SplitDockStation split = control.getContentArea().getCenter();
 		bibliothek.gui.dock.station.split.Leaf leaf = findSliderSplitLeaf(split);
 		if (leaf == null || !(leaf.getParent() instanceof bibliothek.gui.dock.station.split.Node node)) {
+			sliderLeafSnapRetries = 0;
 			return;
 		}
-		double clamped = clampDividerForSliderLeaf(split, node.getDivider(), node);
-		if (clamped != node.getDivider()) {
-			node.setDivider(clamped);
+		if (node.getOrientation() != bibliothek.gui.dock.SplitDockStation.Orientation.VERTICAL) {
+			sliderLeafSnapRetries = 0;
+			return;
+		}
+		boolean sliderIsBottom = node.getRight() == leaf;
+		boolean sliderIsTop = node.getLeft() == leaf;
+		if (!sliderIsBottom && !sliderIsTop) {
+			sliderLeafSnapRetries = 0;
+			return;
+		}
+		double factor = split.getRoot().getHeightFactor();
+		double nodeSize = node.getHeight();
+		if (factor <= 0 || Double.isNaN(factor) || nodeSize <= 0) {
+			if (sliderLeafSnapRetries++ < 8) {
+				SwingUtilities.invokeLater(this::ensureSliderLeafAtMinimumHeight);
+			} else {
+				sliderLeafSnapRetries = 0;
+			}
+			return;
+		}
+		sliderLeafSnapRetries = 0;
+		double needFrac = Math.min(0.5, (sliderLeafMinimumHeight() / factor) / nodeSize);
+		double target = sliderIsBottom ? (1.0 - needFrac) : needFrac;
+		if (Math.abs(node.getDivider() - target) > 1e-4) {
+			node.setDivider(target);
 			split.updateBounds();
 		}
 	}

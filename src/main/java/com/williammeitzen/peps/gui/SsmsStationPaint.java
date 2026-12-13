@@ -57,10 +57,19 @@ public class SsmsStationPaint implements StationPaint {
 	public void drawInsertionLine(Graphics g, DockStation station, int x1, int y1, int x2, int y2) {
 		Graphics2D g2 = (Graphics2D) g.create();
 		try {
-			SsmsDockingCues.enableQuality(g2);
-			g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-			g2.setColor(LINE);
-			g2.drawLine(x1, y1, x2, y2);
+			// Stack tab insert — same visual language as CueOverlay's tab-anchor line.
+			boolean vertical = Math.abs(x2 - x1) <= Math.abs(y2 - y1);
+			if (vertical) {
+				int x = (x1 + x2) / 2;
+				int top = Math.min(y1, y2);
+				int bottom = Math.max(y1, y2);
+				SsmsDockingCues.paintTabAnchorLine(g2, x, top, bottom);
+			} else {
+				SsmsDockingCues.enableQuality(g2);
+				g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+				g2.setColor(LINE);
+				g2.drawLine(x1, y1, x2, y2);
+			}
 		} finally {
 			g2.dispose();
 		}
