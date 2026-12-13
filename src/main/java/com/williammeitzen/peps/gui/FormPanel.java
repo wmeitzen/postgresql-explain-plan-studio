@@ -75,6 +75,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JProgressBar;
 import javax.swing.JRadioButton;
 import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTabbedPane;
@@ -3690,11 +3691,31 @@ public class FormPanel extends JPanel {
 		if (viewMenu == null) {
 			return;
 		}
-		propertiesViewMenuItem = new JCheckBoxMenuItem("Properties");
+		propertiesViewMenuItem = new JCheckBoxMenuItem("Properties") {
+			@Override
+			public void doClick(int pressTime) {
+				// F4 is also a window binding. The menu bar would toggle a second time
+				// on the same keypress, so one press appeared to do nothing.
+				javax.swing.MenuElement[] path =
+						javax.swing.MenuSelectionManager.defaultManager().getSelectedPath();
+				boolean posted = false;
+				for (javax.swing.MenuElement element : path) {
+					if (element == this) {
+						posted = true;
+						break;
+					}
+				}
+				if (!posted) {
+					return;
+				}
+				super.doClick(pressTime);
+			}
+		};
 		slidersViewMenuItem = new JCheckBoxMenuItem("Sliders");
 		sqlViewMenuItem = new JCheckBoxMenuItem("SQL");
 		zoomViewMenuItem = new JCheckBoxMenuItem("Zoom");
-		propertiesViewMenuItem.setToolTipText("Show or hide the Properties panel in Plan Diagram");
+		propertiesViewMenuItem.setToolTipText("Show or hide the Properties panel in Plan Diagram (F4)");
+		propertiesViewMenuItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0));
 		slidersViewMenuItem.setToolTipText("Show or hide the Sliders panel in Plan Diagram");
 		sqlViewMenuItem.setToolTipText("Show or hide the SQL panel in Plan Diagram");
 		zoomViewMenuItem.setToolTipText("Show or hide the Zoom slider panel in Plan Diagram");
@@ -3738,18 +3759,52 @@ public class FormPanel extends JPanel {
 			}
 		});
 
-		// Temporarily omit while AUXILIARY_DIAGRAM_DOCKS_ENABLED is false.
-		if (DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+		if (DiagramDockingPanel.PROPERTIES_DOCK_ENABLED
+				|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			viewMenu.add(propertiesViewMenuItem);
+		}
+		if (DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			viewMenu.add(slidersViewMenuItem);
 			viewMenu.add(sqlViewMenuItem);
 			viewMenu.add(zoomViewMenuItem);
 		}
 		installPlanLayoutViewMenuItems(viewMenu);
+		installPropertiesToggleShortcut();
 		if (tabPaneToLink != null) {
 			tabPaneToLink.addChangeListener(e -> syncDiagramViewMenuItems());
 		}
 		syncDiagramViewMenuItems();
+	}
+
+	/**
+	 * Form-level F4 when focus is in the SQL workspace (or anywhere in the window).
+	 * Replaces the View → Properties menu accelerator action so F4 toggles once
+	 * (menu still shows the F4 label via {@link JMenuItem#setAccelerator}).
+	 */
+	private void installPropertiesToggleShortcut() {
+		if (!DiagramDockingPanel.PROPERTIES_DOCK_ENABLED
+				&& !DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			return;
+		}
+		KeyStroke f4 = KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0);
+		AbstractAction toggle = new AbstractAction() {
+			@Override
+			public void actionPerformed(ActionEvent e) {
+				DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
+				if (diagram == null) {
+					return;
+				}
+				diagram.togglePropertiesVisible();
+			}
+		};
+		Runnable bind = () -> {
+			JRootPane root = getRootPane();
+			JComponent target = root != null ? root : FormPanel.this;
+			target.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(f4, "formToggleProperties");
+			target.getActionMap().put("formToggleProperties", toggle);
+		};
+		bind.run();
+		SwingUtilities.invokeLater(bind);
 	}
 
 	/** View → Plan layout: root edge / cross-axis packing for the Plan Diagram. */
@@ -3850,7 +3905,10 @@ public class FormPanel extends JPanel {
 					|| zoomViewMenuItem == null) {
 				return;
 			}
-			if (!DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			boolean propertiesEnabled = DiagramDockingPanel.PROPERTIES_DOCK_ENABLED
+					|| DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+			boolean auxiliariesEnabled = DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+			if (!propertiesEnabled && !auxiliariesEnabled) {
 				suppressDiagramViewMenuEvents = true;
 				try {
 					propertiesViewMenuItem.setEnabled(false);
@@ -3869,15 +3927,18 @@ public class FormPanel extends JPanel {
 			boolean hasDiagram = diagram != null;
 			suppressDiagramViewMenuEvents = true;
 			try {
-				propertiesViewMenuItem.setEnabled(hasDiagram);
-				slidersViewMenuItem.setEnabled(hasDiagram);
-				sqlViewMenuItem.setEnabled(hasDiagram);
-				zoomViewMenuItem.setEnabled(hasDiagram && (diagram == null || diagram.hasZoomDockable()));
+				propertiesViewMenuItem.setEnabled(propertiesEnabled && hasDiagram);
+				slidersViewMenuItem.setEnabled(auxiliariesEnabled && hasDiagram);
+				sqlViewMenuItem.setEnabled(auxiliariesEnabled && hasDiagram);
+				zoomViewMenuItem.setEnabled(auxiliariesEnabled && hasDiagram
+						&& (diagram == null || diagram.hasZoomDockable()));
 				if (hasDiagram) {
-					propertiesViewMenuItem.setSelected(diagram.isPropertiesVisible());
-					slidersViewMenuItem.setSelected(diagram.isSlidersVisible());
-					sqlViewMenuItem.setSelected(diagram.isSqlVisible());
-					zoomViewMenuItem.setSelected(diagram.isZoomVisible());
+					propertiesViewMenuItem.setSelected(
+							propertiesEnabled && diagram.isPropertiesVisible());
+					slidersViewMenuItem.setSelected(
+							auxiliariesEnabled && diagram.isSlidersVisible());
+					sqlViewMenuItem.setSelected(auxiliariesEnabled && diagram.isSqlVisible());
+					zoomViewMenuItem.setSelected(auxiliariesEnabled && diagram.isZoomVisible());
 				} else {
 					// Not on Plan Diagram — leave unchecked so View matches what's on screen.
 					propertiesViewMenuItem.setSelected(false);

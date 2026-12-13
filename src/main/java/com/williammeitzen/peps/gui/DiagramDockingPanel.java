@@ -1,6 +1,7 @@
 package com.williammeitzen.peps.gui;
 
 import java.awt.BorderLayout;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
@@ -22,6 +23,7 @@ import javax.swing.SwingUtilities;
 import com.williammeitzen.peps.model.Database;
 
 import bibliothek.gui.dock.StackDockStation;
+import bibliothek.gui.dock.common.CContentArea;
 import bibliothek.gui.dock.common.CControl;
 import bibliothek.gui.dock.common.CGrid;
 import bibliothek.gui.dock.common.DefaultSingleCDockable;
@@ -41,20 +43,25 @@ import bibliothek.util.xml.XIO;
  * only inside this panel (no float out to the desktop).
  * Layout XML is shared via {@code config.diagram_docking_layout}.
  * <p>
- * While {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false, only the graph is
- * shown (Properties / Sliders / Zoom / SQL stay built but hidden) so the SQL
- * workspace can reclaim height.
+ * While {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false, Sliders / Zoom / SQL
+ * stay hidden. {@link #PROPERTIES_DOCK_ENABLED} can still show Properties on the
+ * right of the graph (F4 toggles).
  */
 public class DiagramDockingPanel extends JPanel {
 
 	private static final long serialVersionUID = 1L;
 
 	/**
-	 * Temporary gate: false = graph-only diagram (no Properties, Sliders, Zoom,
-	 * or SQL highlighting dock). Flip back to true when those panels are redesigned
-	 * for the under-SQL results host.
+	 * Temporary gate: false = no Sliders / Zoom / SQL docks. Flip back to true when
+	 * those panels are redesigned for the under-SQL results host.
 	 */
 	public static final boolean AUXILIARY_DIAGRAM_DOCKS_ENABLED = false;
+
+	/**
+	 * Properties on the right of the graph (independent of Sliders / Zoom / SQL).
+	 * Toggle with F4 or View → Properties.
+	 */
+	public static final boolean PROPERTIES_DOCK_ENABLED = true;
 
 	/** Stable IDs so layout XML restores across sessions and new plan tabs. */
 	private static final String ID_GRAPH = "diagram-graph";
@@ -119,6 +126,10 @@ public class DiagramDockingPanel extends JPanel {
 
 		// Detached control: dockables stay inside this tab and cannot join the main shell.
 		control = new CControl();
+		// Basic theme keeps a real title bar on every leaf (drag handle). Eclipse/Flat can
+		// omit those strips so Properties/Plan Diagram look undraggable.
+		control.getThemes().select(bibliothek.gui.dock.common.theme.ThemeMap.KEY_BASIC_THEME);
+		installTallSplitTitles(control);
 		// Match other panes: stack tabs above content (Properties | SQL).
 		control.putProperty(StackDockStation.TAB_PLACEMENT, TabPlacement.TOP_OF_DOCKABLE);
 		SsmsDockingGuides.install(control);
@@ -244,7 +255,7 @@ public class DiagramDockingPanel extends JPanel {
 			}
 		} else {
 			wantZoom = false;
-			wantProperties = false;
+			wantProperties = PROPERTIES_DOCK_ENABLED;
 			wantSliders = false;
 			wantSql = false;
 			redeployDefaultLayout();
@@ -254,6 +265,9 @@ public class DiagramDockingPanel extends JPanel {
 		}
 
 		add(control.getContentArea(), BorderLayout.CENTER);
+		syncThemeColors();
+		// F4 is bound on FormPanel (and View → Properties) so it works when focus is
+		// in the SQL editor; binding here as well would double-toggle.
 		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			SwingUtilities.invokeLater(() -> sqlPanel.showOperator(
 					graphPanel == null ? null : graphPanel.getSelectedOperatorId()));
@@ -271,7 +285,7 @@ public class DiagramDockingPanel extends JPanel {
 	public void resetToDefaultLayout() {
 		clearSavedLayout();
 		wantZoom = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
-		wantProperties = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
+		wantProperties = AUXILIARY_DIAGRAM_DOCKS_ENABLED || PROPERTIES_DOCK_ENABLED;
 		wantSliders = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
 		wantSql = AUXILIARY_DIAGRAM_DOCKS_ENABLED;
 		redeployDefaultLayout();
@@ -447,14 +461,20 @@ public class DiagramDockingPanel extends JPanel {
 	 * immediately to their right (under the graph).
 	 */
 	private void redeployDefaultLayout() {
+		boolean nestedSuppress = suppressVisibilityTracking;
 		suppressVisibilityTracking = true;
 		try {
 			CGrid grid = new CGrid(control);
 			if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
-				grid.add(0, 0, 1, 1, graphDockable);
+				if (PROPERTIES_DOCK_ENABLED && wantProperties) {
+					grid.add(0, 0, 4.7, 1.0, graphDockable);
+					grid.add(4.7, 0, 2.0, 1.0, propertiesDockable);
+				} else {
+					grid.add(0, 0, 1, 1, graphDockable);
+				}
 				control.getContentArea().deploy(grid);
 				graphDockable.setVisible(true);
-				propertiesDockable.setVisible(false);
+				propertiesDockable.setVisible(PROPERTIES_DOCK_ENABLED && wantProperties);
 				slidersDockable.setVisible(false);
 				sqlDockable.setVisible(false);
 				if (zoomDockable != null) {
@@ -490,7 +510,9 @@ public class DiagramDockingPanel extends JPanel {
 				}
 			}
 		} finally {
-			suppressVisibilityTracking = false;
+			if (!nestedSuppress) {
+				suppressVisibilityTracking = false;
+			}
 		}
 	}
 
@@ -499,19 +521,73 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	public boolean isPropertiesVisible() {
-		return AUXILIARY_DIAGRAM_DOCKS_ENABLED && wantProperties;
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED && !PROPERTIES_DOCK_ENABLED) {
+			return false;
+		}
+		// isVisible() stays false after Execute even while the pane is on screen.
+		// The split parent is what the user actually sees.
+		return propertiesDockable.intern().getDockParent() != null;
 	}
 
 	public void setPropertiesVisible(boolean visible) {
-		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED && !PROPERTIES_DOCK_ENABLED) {
 			wantProperties = false;
 			fireViewMenuSync();
 			return;
 		}
 		wantProperties = visible;
+		if (!AUXILIARY_DIAGRAM_DOCKS_ENABLED && PROPERTIES_DOCK_ENABLED) {
+			suppressVisibilityTracking = true;
+			try {
+				if (visible) {
+					showPropertiesOnRight();
+				} else {
+					hidePropertiesDockable();
+				}
+			} finally {
+				suppressVisibilityTracking = false;
+			}
+			fireViewMenuSync();
+			return;
+		}
 		redeployDefaultLayout();
 		scheduleSaveLayout();
 		fireViewMenuSync();
+	}
+
+	/** Remove Properties from the split even when Docking Frames already reports it hidden. */
+	private void hidePropertiesDockable() {
+		if (propertiesDockable.isVisible()) {
+			propertiesDockable.setVisible(false);
+			return;
+		}
+		bibliothek.gui.Dockable dockable = propertiesDockable.intern();
+		bibliothek.gui.DockStation parent = dockable.getDockParent();
+		if (parent != null) {
+			parent.drag(dockable);
+		}
+	}
+
+	/** Plan Diagram on the left, Properties on the right (~30% width). */
+	private void showPropertiesOnRight() {
+		wantProperties = true;
+		// setVisible/setLocation reuse history and stack Properties above the diagram.
+		// Redeploy the split so the pane is a real dock child that can be dragged.
+		ensureDockedInStation();
+		ensureDockControllerAttached();
+		refreshOfficialDockTitles();
+		slidersDockable.setVisible(false);
+		sqlDockable.setVisible(false);
+		if (zoomDockable != null) {
+			zoomDockable.setVisible(false);
+		}
+	}
+
+	public void togglePropertiesVisible() {
+		if (!PROPERTIES_DOCK_ENABLED && !AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
+			return;
+		}
+		setPropertiesVisible(!isPropertiesVisible());
 	}
 
 	public boolean isSlidersVisible() {
@@ -614,11 +690,290 @@ public class DiagramDockingPanel extends JPanel {
 		repaint();
 	}
 
+	/** Guards re-entrant / overlapping Execute repair while CGrid.deploy is in flight. */
+	private boolean layoutRepairInProgress;
+
+	/**
+	 * Batch results detach/re-embed this panel on every Execute/progress refresh.
+	 * While unparented, Docking Frames fires visibilityChanged(false) — callers must
+	 * suppress want* sync ({@link #setSuppressVisibilityTracking(boolean)}) or the
+	 * Properties preference is cleared and titles/layout never come back.
+	 * <p>
+	 * Always redeploy graph|properties side-by-side (Execute can restack Properties above
+	 * the diagram). Titles are recreated through Docking Frames itself so drag still works.
+	 */
+	public void ensureDockTitlesVisible() {
+		if (layoutRepairInProgress) {
+			return;
+		}
+		layoutRepairInProgress = true;
+		suppressVisibilityTracking = true;
+		try {
+			ensureDockControllerAttached();
+			// Do not select() the theme here. That reinstalls the theme and drops
+			// DockTheme.STATION_PAINT, which is the drop-preview boxes.
+			SsmsDockingGuides.reapplyStationPaint(control);
+			// Execute can leave the panes painted while Dockable.getDockParent() is null.
+			// Drags then never start, so the preview boxes never appear.
+			ensureDockedInStation();
+			graphDockable.setTitleShown(true);
+			propertiesDockable.setTitleShown(true);
+			slidersDockable.setTitleShown(true);
+			sqlDockable.setTitleShown(true);
+			if (zoomDockable != null) {
+				zoomDockable.setTitleShown(true);
+			}
+			refreshOfficialDockTitles();
+		} catch (RuntimeException ex) {
+			System.err.println("ensureDockTitlesVisible: " + ex);
+			ex.printStackTrace(System.err);
+		} finally {
+			suppressVisibilityTracking = false;
+			layoutRepairInProgress = false;
+		}
+		syncThemeColors();
+		revalidate();
+		repaint();
+	}
+
+	/**
+	 * Basic theme titles lay out about 10px tall inside the batch-results clip, so they
+	 * look missing and are hard to grab. A client-priority factory keeps them real
+	 * Docking Frames drag handles with a usable height.
+	 */
+	private static void installTallSplitTitles(CControl control) {
+		control.getController().getDockTitleManager().registerClient("split", new bibliothek.gui.dock.title.DockTitleFactory() {
+			@Override
+			public void install(bibliothek.gui.dock.title.DockTitleRequest request) {
+			}
+
+			@Override
+			public void uninstall(bibliothek.gui.dock.title.DockTitleRequest request) {
+			}
+
+			@Override
+			public void request(bibliothek.gui.dock.title.DockTitleRequest request) {
+				if (request.getTarget().asDockStation() != null) {
+					return;
+				}
+				request.answer(new SplitDockTitle(request.getTarget(), request.getVersion()));
+			}
+		});
+	}
+
+	/** Docking Frames title with a minimum bar height so Execute can still drag it. */
+	private static final class SplitDockTitle extends bibliothek.gui.dock.themes.basic.BasicDockTitle {
+		SplitDockTitle(bibliothek.gui.Dockable dockable, bibliothek.gui.dock.title.DockTitleVersion version) {
+			super(dockable, version);
+			String text = dockable.getTitleText();
+			if (text != null && !text.isBlank()) {
+				setText(text);
+			}
+			setFont(new java.awt.Font(java.awt.Font.DIALOG, java.awt.Font.BOLD, 12));
+		}
+
+		@Override
+		public Dimension getPreferredSize() {
+			Dimension pref = super.getPreferredSize();
+			int width = Math.max(48, pref == null ? 48 : pref.width);
+			int height = Math.max(22, pref == null ? 22 : pref.height);
+			return new Dimension(width, height);
+		}
+	}
+
+	/**
+	 * Reparenting the diagram clears {@code Dockable.getController()}. Dragging a title then
+	 * NPEs in {@code DefaultDockRelocator.isCancelLocation} when it calls
+	 * {@code controller.getRepresentatives}. Put the controller back on the station and leaves.
+	 */
+	private void ensureDockedInStation() {
+		bibliothek.gui.Dockable graph = graphDockable.intern();
+		bibliothek.gui.Dockable properties = propertiesDockable.intern();
+		boolean graphIn = graph.getDockParent() != null;
+		boolean propertiesIn = properties.getDockParent() != null;
+		boolean stacked = isPropertiesStackedVertically();
+		if (graphIn && (!wantProperties || propertiesIn) && !stacked) {
+			return;
+		}
+		if (graphIn && graph.getDockParent() != null) {
+			graph.getDockParent().drag(graph);
+		}
+		if (propertiesIn && properties.getDockParent() != null) {
+			properties.getDockParent().drag(properties);
+		}
+		CGrid grid = new CGrid(control);
+		if (wantProperties) {
+			grid.add(0, 0, 4.7, 1.0, graphDockable);
+			grid.add(4.7, 0, 2.0, 1.0, propertiesDockable);
+		} else {
+			grid.add(0, 0, 1, 1, graphDockable);
+		}
+		control.getContentArea().deploy(grid);
+		graphDockable.setVisible(true);
+		if (wantProperties) {
+			propertiesDockable.setVisible(true);
+		}
+		// deploy() detaches the station from the controller register. Drags search
+		// that register, so an empty list cancels every drop and skips the preview.
+		ensureDockControllerAttached();
+	}
+
+	private void ensureDockControllerAttached() {
+		bibliothek.gui.DockController controller = control.getController();
+		if (controller == null) {
+			return;
+		}
+		bibliothek.gui.dock.SplitDockStation center = control.getContentArea().getCenter();
+		if (center.getController() != controller) {
+			center.setController(controller);
+		}
+		attachController(center.getRoot() == null ? null : center.getRoot().getChild(), controller);
+		// Execute removes this panel from the window and Docking Frames drops the
+		// station from DockRegister. The relocator only searches registered stations,
+		// so with an empty register the drag starts and then cancels — no move, no
+		// drop-preview boxes.
+		bibliothek.gui.dock.control.DockRegister register = controller.getRegister();
+		if (!java.util.Arrays.asList(register.listDockStations()).contains(center)) {
+			register.add(center);
+		}
+	}
+
+	private static void attachController(bibliothek.gui.dock.station.split.SplitNode node,
+			bibliothek.gui.DockController controller) {
+		if (node == null) {
+			return;
+		}
+		if (node instanceof bibliothek.gui.dock.station.split.Leaf leaf) {
+			bibliothek.gui.Dockable dockable = leaf.getDockable();
+			if (dockable != null && dockable.getController() != controller) {
+				dockable.setController(controller);
+			}
+			return;
+		}
+		for (int i = 0; i < node.getMaxChildrenCount(); i++) {
+			attachController(node.getChild(i), controller);
+		}
+	}
+
+	private void refreshOfficialDockTitles() {
+		bibliothek.gui.DockController controller = control.getController();
+		if (controller == null) {
+			return;
+		}
+		bibliothek.gui.dock.title.DockTitleVersion version = controller.getDockTitleManager().getVersion(
+				"split", bibliothek.gui.dock.themes.basic.BasicDockTitleFactory.FACTORY);
+		bibliothek.gui.dock.station.split.SplitNode child = control.getContentArea().getCenter().getRoot().getChild();
+		refreshOfficialDockTitles(child, version);
+	}
+
+	private static void refreshOfficialDockTitles(bibliothek.gui.dock.station.split.SplitNode node,
+			bibliothek.gui.dock.title.DockTitleVersion version) {
+		if (node == null) {
+			return;
+		}
+		if (node instanceof bibliothek.gui.dock.station.split.Leaf leaf) {
+			bibliothek.gui.dock.station.StationChildHandle handle = leaf.getDockableHandle();
+			if (handle != null) {
+				bibliothek.gui.dock.station.DockableDisplayer displayer = handle.getDisplayer();
+				// After Execute the displayer can lose its controller, so the drag relocator
+				// never hears about the title. Put the controller back before requesting it.
+				if (displayer != null && displayer.getController() == null && version != null) {
+					bibliothek.gui.DockController controller = version.getController();
+					if (controller != null) {
+						displayer.setController(controller);
+					}
+				}
+				handle.setTitleRequest(version, true);
+				displayer = handle.getDisplayer();
+				if (displayer != null && displayer.getTitle() == null && handle.getTitle() != null) {
+					displayer.setTitle(handle.getTitle());
+				}
+				if (displayer != null && displayer.getTitle() != null && displayer.getController() != null) {
+					try {
+						displayer.getController().addRepresentative(displayer.getTitle());
+					} catch (RuntimeException ignored) {
+						// Already registered with the drag relocator.
+					}
+				}
+				if (displayer instanceof JComponent component) {
+					component.revalidate();
+					component.doLayout();
+				}
+			}
+			return;
+		}
+		for (int i = 0; i < node.getMaxChildrenCount(); i++) {
+			refreshOfficialDockTitles(node.getChild(i), version);
+		}
+	}
+
+	/** Pause want* sync while BatchResultsHost detaches/re-embeds this panel. */
+	public void setSuppressVisibilityTracking(boolean suppress) {
+		this.suppressVisibilityTracking = suppress;
+	}
+
+	/** Test/probe helper: count showing BasicDockTitle strips under this panel. */
+	public int countShowingDockTitles() {
+		return countShowingDockTitles(this);
+	}
+
+	private static int countShowingDockTitles(Container root) {
+		int n = 0;
+		for (java.awt.Component c : root.getComponents()) {
+			if (c instanceof bibliothek.gui.dock.themes.basic.BasicDockTitle
+					&& c.isShowing() && c.getHeight() >= 18) {
+				n++;
+			}
+			if (c instanceof Container) {
+				n += countShowingDockTitles((Container) c);
+			}
+		}
+		return n;
+	}
+
+	/** Test/probe helper: true when Properties is stacked full-width above/below the graph. */
+	public boolean isPropertiesStackedVertically() {
+		java.util.List<bibliothek.gui.dock.themes.basic.BasicDockableDisplayer> displayers =
+				new java.util.ArrayList<>();
+		collectDisplayers(this, displayers);
+		if (displayers.size() < 2) {
+			return false;
+		}
+		int contentW = control.getContentArea().getWidth();
+		if (contentW <= 0) {
+			return false;
+		}
+		int fullWidth = 0;
+		for (bibliothek.gui.dock.themes.basic.BasicDockableDisplayer d : displayers) {
+			if (d.getWidth() >= contentW - 8) {
+				fullWidth++;
+			}
+		}
+		return fullWidth >= 2;
+	}
+
+	private static void collectDisplayers(Container root,
+			java.util.List<bibliothek.gui.dock.themes.basic.BasicDockableDisplayer> out) {
+		for (java.awt.Component c : root.getComponents()) {
+			if (c instanceof bibliothek.gui.dock.themes.basic.BasicDockableDisplayer displayer) {
+				out.add(displayer);
+			}
+			if (c instanceof Container child) {
+				collectDisplayers(child, out);
+			}
+		}
+	}
+
 	private CDockableAdapter visibilitySyncListener(Runnable syncWant) {
 		return new CDockableAdapter() {
 			@Override
 			public void visibilityChanged(CDockable dockable) {
 				if (suppressVisibilityTracking) {
+					return;
+				}
+				// Detach/reparent briefly reports every dockable as hidden — ignore that
+				// so F4 / View → Properties wants are not poisoned mid-Execute.
+				if (!isDisplayable() || !isShowing()) {
 					return;
 				}
 				syncWant.run();
@@ -636,6 +991,7 @@ public class DiagramDockingPanel extends JPanel {
 
 	private static DefaultSingleCDockable createInnerDockable(String id, String title, java.awt.Component content) {
 		DefaultSingleCDockable dockable = new DefaultSingleCDockable(id, title, content);
+		dockable.setTitleShown(true); // drag handle — required for repositioning
 		dockable.setCloseable(true);
 		dockable.setExternalizable(false); // keep repositioning inside this tab
 		dockable.setMinimizable(false);

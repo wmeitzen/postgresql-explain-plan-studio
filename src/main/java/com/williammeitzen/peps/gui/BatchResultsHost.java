@@ -23,6 +23,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
 import com.williammeitzen.peps.model.SqlBatchSplitter;
@@ -57,9 +58,18 @@ public class BatchResultsHost extends JPanel {
 	}
 
 	private Component sharedDiagram;
+	/**
+	 * Stable clip that owns {@link #sharedDiagram} across Execute refreshes. Creating a new
+	 * clip every {@link #showGroups} reparents the docking control and drops title bars /
+	 * restacks Properties above Plan Diagram.
+	 */
+	private final JPanel sharedDiagramClip = createSharedDiagramClip();
 	private final List<GroupWidgets> groups = new ArrayList<>();
 	private int spinAngle;
 	private Timer spinTimer;
+	private Timer diagramRepairTimer;
+	/** Diagram tab created by the current {@link #showGroups} pass; clip is moved here after the group is showing. */
+	private JPanel pendingDiagramHost;
 	private final List<JLabel> spinTargets = new ArrayList<>();
 	private final Icon spinIcon = new Icon() {
 		@Override
@@ -96,6 +106,48 @@ public class BatchResultsHost extends JPanel {
 
 	public void setSharedDiagram(Component diagram) {
 		this.sharedDiagram = diagram;
+		ensureDiagramInStableClip();
+	}
+
+	private static JPanel createSharedDiagramClip() {
+		JPanel clip = new JPanel(new BorderLayout()) {
+			@Override
+			public Dimension getPreferredSize() {
+				return new Dimension(120, 80);
+			}
+
+			@Override
+			public Dimension getMinimumSize() {
+				return new Dimension(40, 40);
+			}
+
+			@Override
+			public Dimension getMaximumSize() {
+				return new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE);
+			}
+
+			@Override
+			public boolean contains(int x, int y) {
+				return x >= 0 && y >= 0 && x < getWidth() && y < getHeight();
+			}
+		};
+		clip.setOpaque(false);
+		return clip;
+	}
+
+	/** Keep the docking diagram parented under {@link #sharedDiagramClip} only. */
+	private void ensureDiagramInStableClip() {
+		if (sharedDiagram == null) {
+			return;
+		}
+		if (sharedDiagram.getParent() != sharedDiagramClip) {
+			Container parent = sharedDiagram.getParent();
+			if (parent != null) {
+				parent.remove(sharedDiagram);
+			}
+			sharedDiagramClip.removeAll();
+			sharedDiagramClip.add(sharedDiagram, BorderLayout.CENTER);
+		}
 	}
 
 	public Component getSharedDiagram() {
@@ -110,7 +162,26 @@ public class BatchResultsHost extends JPanel {
 
 	/** Replace all groups from models. Heights are independent; the outer workspace scrolls. */
 	public void showGroups(List<BatchGroupModel> models) {
-		removeAll();
+		if (sharedDiagram instanceof DiagramDockingPanel diagram) {
+			// Avoid visibilityChanged(false) clearing wantProperties while the clip is moved.
+			diagram.setSuppressVisibilityTracking(true);
+		}
+		pendingDiagramHost = null;
+		boolean hostDiagram = hostsSharedDiagram(models);
+		if (hostDiagram) {
+			// Park the clip on this showing host before tearing groups down, so Docking Frames
+			// is not left with a null parent (that drops title bars and restacks Properties).
+			parkSharedDiagramClip();
+		} else {
+			// No explain diagram yet — do not leave Plan Diagram / Properties on screen.
+			unparentSharedDiagramClip();
+		}
+		Component[] children = getComponents();
+		for (Component child : children) {
+			if (child != sharedDiagramClip) {
+				remove(child);
+			}
+		}
 		groups.clear();
 		spinTargets.clear();
 		if (models == null || models.isEmpty()) {
@@ -121,6 +192,9 @@ public class BatchResultsHost extends JPanel {
 			setSpinning(false);
 			revalidate();
 			repaint();
+			if (sharedDiagram instanceof DiagramDockingPanel diagram) {
+				diagram.setSuppressVisibilityTracking(false);
+			}
 			return;
 		}
 		for (int i = 0; i < models.size(); i++) {
@@ -134,8 +208,89 @@ public class BatchResultsHost extends JPanel {
 			add(createGroupDragBar(widgets));
 		}
 		setSpinning(groups.stream().anyMatch(g -> g.running));
+		attachSharedDiagramClip();
 		revalidateAncestors();
 		repaint();
+		repairSharedDiagramTitles();
+	}
+
+	private static boolean hostsSharedDiagram(List<BatchGroupModel> models) {
+		if (models == null) {
+			return false;
+		}
+		for (BatchGroupModel model : models) {
+			if (model != null && model.hostSharedDiagram && model.showDiagramTab) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Take the diagram clip out of the visible results area without destroying it. */
+	private void unparentSharedDiagramClip() {
+		Container parent = sharedDiagramClip.getParent();
+		if (parent != null) {
+			parent.remove(sharedDiagramClip);
+		}
+	}
+
+	/** Keep the clip under this host until its diagram tab is in the showing hierarchy. */
+	private void parkSharedDiagramClip() {
+		if (sharedDiagram == null) {
+			return;
+		}
+		ensureDiagramInStableClip();
+		if (sharedDiagramClip.getParent() != this) {
+			add(sharedDiagramClip);
+		}
+	}
+
+	private void attachSharedDiagramClip() {
+		if (pendingDiagramHost == null || sharedDiagram == null) {
+			return;
+		}
+		ensureDiagramInStableClip();
+		if (sharedDiagramClip.getParent() != pendingDiagramHost) {
+			pendingDiagramHost.add(sharedDiagramClip, BorderLayout.CENTER);
+		}
+		pendingDiagramHost = null;
+	}
+
+	/** After the clip is re-shown, restore side-by-side layout + native dock titles if needed. */
+	private void repairSharedDiagramTitles() {
+		if (!(sharedDiagram instanceof DiagramDockingPanel diagram)) {
+			return;
+		}
+		// Execute calls showGroups many times; coalesce repairs so CGrid.deploy is not re-entered.
+		if (diagramRepairTimer != null && diagramRepairTimer.isRunning()) {
+			diagramRepairTimer.stop();
+		}
+		diagramRepairTimer = new Timer(350, e -> {
+			diagramRepairTimer.stop();
+			repairSharedDiagramTitlesWhenSized(diagram, 0);
+		});
+		diagramRepairTimer.setRepeats(false);
+		diagramRepairTimer.start();
+	}
+
+	private void repairSharedDiagramTitlesWhenSized(DiagramDockingPanel diagram, int attempt) {
+		diagram.setSuppressVisibilityTracking(true);
+		// invokeLater retries finish before the batch clip is laid out (still 0×0) and then
+		// never run again. Wait on a timer until the diagram has a real size.
+		if ((diagram.getWidth() < 200 || diagram.getHeight() < 120) && attempt < 40) {
+			Timer wait = new Timer(100, e -> {
+				((Timer) e.getSource()).stop();
+				repairSharedDiagramTitlesWhenSized(diagram, attempt + 1);
+			});
+			wait.setRepeats(false);
+			wait.start();
+			return;
+		}
+		try {
+			diagram.ensureDockTitlesVisible();
+		} finally {
+			diagram.setSuppressVisibilityTracking(false);
+		}
 	}
 
 	/** Starting height only. Dragging a bar is not limited to this. */
@@ -251,35 +406,8 @@ public class BatchResultsHost extends JPanel {
 			diagramHost = new JPanel(new BorderLayout());
 			diagramHost.setOpaque(false);
 			if (model.hostSharedDiagram && sharedDiagram != null) {
-				// Clip the docking diagram so it cannot steal mouse events from
-				// resize bars that sit below this group.
-				JPanel clip = new JPanel(new BorderLayout()) {
-					@Override
-					public Dimension getPreferredSize() {
-						return new Dimension(120, 80);
-					}
-
-					@Override
-					public Dimension getMinimumSize() {
-						return new Dimension(40, 40);
-					}
-
-					@Override
-					public Dimension getMaximumSize() {
-						return new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE);
-					}
-
-					@Override
-					public boolean contains(int x, int y) {
-						return x >= 0 && y >= 0 && x < getWidth() && y < getHeight();
-					}
-				};
-				clip.setOpaque(false);
-				if (sharedDiagram.getParent() != null) {
-					sharedDiagram.getParent().remove(sharedDiagram);
-				}
-				clip.add(sharedDiagram, BorderLayout.CENTER);
-				diagramHost.add(clip, BorderLayout.CENTER);
+				// Clip is attached in showGroups after this host is on screen.
+				pendingDiagramHost = diagramHost;
 			} else if (model.planText != null) {
 				JLabel hint = new JLabel("Open Diagram on the last EXPLAIN batch to view the plan graph.");
 				hint.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));

@@ -40,7 +40,7 @@ public final class SsmsDockingGuides {
 		if (control == null) {
 			return;
 		}
-		control.putProperty(DockTheme.STATION_PAINT, new SsmsStationPaint());
+		reapplyStationPaint(control);
 
 		DockRelocator relocator = control.getController().getRelocator();
 		installInserter(relocator, new CueInserter());
@@ -57,6 +57,14 @@ public final class SsmsDockingGuides {
 				SsmsDockingGuideState.clear();
 			}
 		});
+	}
+
+	/** Put the drop-preview painter back without registering another drag inserter. */
+	public static void reapplyStationPaint(CControl control) {
+		if (control == null) {
+			return;
+		}
+		control.putProperty(DockTheme.STATION_PAINT, new SsmsStationPaint());
 	}
 
 	private static void installInserter(DockRelocator relocator, Inserter cueInserter) {

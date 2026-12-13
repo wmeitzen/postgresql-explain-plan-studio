@@ -443,10 +443,11 @@ public final class UiTheme {
 			return;
 		}
 		boolean dark = isDark();
-		Color titleBg = dark ? DARK_BG : new Color(0xE8, 0xEE, 0xF4);
+		// Title bars must read as distinct drag chrome (not the same charcoal as content).
+		Color titleBg = dark ? DARK_ELEVATED : new Color(0xE8, 0xEE, 0xF4);
 		Color titleFg = dark ? DARK_MENU_FG : LIGHT_MENU_FG;
 		Color titleBgFocus = dark ? DARK_TAB_SELECTED : new Color(0xD0, 0xDC, 0xEA);
-		Color tabBg = dark ? DARK_BG : new Color(0xF3, 0xF3, 0xF3);
+		Color tabBg = dark ? DARK_PANEL : new Color(0xF3, 0xF3, 0xF3);
 		Color tabFg = titleFg;
 		Color tabBgSelected = dark ? DARK_TAB_SELECTED : Color.WHITE;
 		colors.setColor(ColorMap.COLOR_KEY_TITLE_BACKGROUND, titleBg);

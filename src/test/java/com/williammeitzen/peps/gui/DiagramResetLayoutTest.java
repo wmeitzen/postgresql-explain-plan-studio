@@ -33,6 +33,7 @@ class DiagramResetLayoutTest {
 	@Test
 	void graphOnlyWhenAuxiliaryDocksDisabled() throws Exception {
 		assumeTrue(!DiagramDockingPanel.AUXILIARY_DIAGRAM_DOCKS_ENABLED);
+		assumeTrue(DiagramDockingPanel.PROPERTIES_DOCK_ENABLED);
 		Object[] state = new Object[2];
 		SwingUtilities.invokeAndWait(() -> {
 			PlanGraphPanel graph = new PlanGraphPanel(new JTabbedPane());
@@ -52,8 +53,10 @@ class DiagramResetLayoutTest {
 			try {
 				DiagramDockingPanel diagram = (DiagramDockingPanel) state[1];
 				DefaultSingleCDockable graph = dockable(diagram, "graphDockable");
+				DefaultSingleCDockable props = dockable(diagram, "propertiesDockable");
 				assertTrue(graph.isVisible());
-				assertFalse(dockable(diagram, "propertiesDockable").isVisible());
+				assertTrue(diagram.isPropertiesVisible());
+				assertTrue(props.isVisible());
 				assertFalse(dockable(diagram, "slidersDockable").isVisible());
 				assertFalse(dockable(diagram, "sqlDockable").isVisible());
 				DefaultSingleCDockable zoom = dockable(diagram, "zoomDockable");
@@ -62,6 +65,24 @@ class DiagramResetLayoutTest {
 				}
 				assertTrue(graph.getContentPane().getWidth() > 400);
 				assertTrue(graph.getContentPane().getHeight() > 300);
+				assertTrue(props.getContentPane().getWidth() > 150,
+						"Properties should sit on the right of the graph");
+				assertTrue(props.getContentPane().getLocationOnScreen().x
+								> graph.getContentPane().getLocationOnScreen().x,
+						"Properties should be to the right of the graph");
+
+				diagram.setPropertiesVisible(false);
+				((JFrame) state[0]).validate();
+				assertFalse(diagram.isPropertiesVisible());
+				assertFalse(props.isVisible());
+
+				diagram.setPropertiesVisible(true);
+				((JFrame) state[0]).validate();
+				assertTrue(diagram.isPropertiesVisible());
+				assertTrue(props.isVisible());
+				assertTrue(props.getContentPane().getLocationOnScreen().x
+								> graph.getContentPane().getLocationOnScreen().x,
+						"Properties should return to the right after F4 toggle");
 			} catch (Exception ex) {
 				throw new RuntimeException(ex);
 			} finally {
