@@ -388,6 +388,13 @@ public final class UiTheme {
 	public static void applyAndRefresh(Scheme scheme, Window window) {
 		apply(scheme);
 		saveScheme(scheme);
+		refreshOpenWindows(window);
+		// A second EDT pass catches components that missed the first tree walk while a
+		// menu popup was still disposing (intermittent light Plan Source after Default→Dark).
+		SwingUtilities.invokeLater(() -> refreshOpenWindows(window));
+	}
+
+	private static void refreshOpenWindows(Window preferred) {
 		for (Window w : Window.getWindows()) {
 			if (!w.isDisplayable()) {
 				continue;
@@ -410,8 +417,8 @@ public final class UiTheme {
 				repaintCustomSurfaces(w);
 			}
 		}
-		if (window != null && window.isDisplayable()) {
-			repaintCustomSurfaces(window);
+		if (preferred != null && preferred.isDisplayable()) {
+			repaintCustomSurfaces(preferred);
 		}
 	}
 
@@ -481,6 +488,10 @@ public final class UiTheme {
 			FormPanel form = (FormPanel) root;
 			form.refreshPlanToolbarIcons();
 			form.syncThemeSurfaces();
+		} else if (root instanceof PlanSourcePanel) {
+			((PlanSourcePanel) root).syncThemeSurfaces();
+		} else if (root instanceof DocumentsEmptyPanel) {
+			((DocumentsEmptyPanel) root).refreshChrome();
 		} else if (root instanceof PlanDiagramToolbar) {
 			((PlanDiagramToolbar) root).syncThemeSurfaces();
 		} else if (root instanceof DiagramDockingPanel) {

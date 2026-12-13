@@ -193,18 +193,9 @@ public final class SsmsDockingGuides {
 			Component hoverComp = SsmsDockingGuideState.findHoverTarget(
 					station, item.getMouseX(), item.getMouseY());
 			SsmsDockingGuideState.setHoverTarget(hoverComp);
-			SsmsDockingGuideState.GuideLayout guide = SsmsDockingGuideState.layoutOnScreen(hoverComp);
-			SsmsDockingCues.Direction cue = guide == null
-					? null
-					: guide.hit(item.getMouseX(), item.getMouseY());
-			// Near an existing tab strip → stack/anchor (CENTER), even if the small
-			// TOP cue glyph would otherwise win.
-			if (SsmsDockingGuideState.isOverTabStrip(hoverComp, item.getMouseX(), item.getMouseY())) {
-				cue = SsmsDockingCues.Direction.CENTER;
-			} else if (cue == null) {
-				cue = SsmsDockingGuideState.fallbackDirection(
-						hoverComp, item.getMouseX(), item.getMouseY());
-			}
+			// Edge bands → split; tab strip / interior → stack (no cue-box glyphs).
+			SsmsDockingCues.Direction cue = SsmsDockingGuideState.directionFromPointer(
+					hoverComp, item.getMouseX(), item.getMouseY());
 			SsmsDockingGuideState.setActiveCue(cue);
 			if (cue == null || hoverComp == null || !hoverComp.isShowing()) {
 				CueOverlay.dismiss();
@@ -222,14 +213,23 @@ public final class SsmsDockingGuides {
 			}
 
 			Point edge = SsmsDockingGuideState.edgeMouseOnScreen(edgeComp, cue);
-			// Keep stack inserts aligned with the vertical tab-anchor line.
 			if (cue == SsmsDockingCues.Direction.CENTER) {
-				SsmsDockingGuideState.TabAnchorLine anchor = SsmsDockingGuideState.tabAnchorLineIn(
-						edgeComp, item.getMouseX(), item.getMouseY());
-				if (anchor != null) {
-					Point onScreen = edgeComp.getLocationOnScreen();
-					edge = new Point(onScreen.x + anchor.lineX,
-							onScreen.y + (anchor.lineTop + anchor.lineBottom) / 2);
+				if (dropStation instanceof StackDockStation) {
+					// Existing tab strip: insert beside a tab (vertical anchor line).
+					SsmsDockingGuideState.TabAnchorLine anchor = SsmsDockingGuideState.tabAnchorLineIn(
+							edgeComp, item.getMouseX(), item.getMouseY());
+					if (anchor != null) {
+						Point onScreen = edgeComp.getLocationOnScreen();
+						edge = new Point(onScreen.x + anchor.lineX,
+								onScreen.y + (anchor.lineTop + anchor.lineBottom) / 2);
+					}
+				} else {
+					// Combining two separated leaves into a stack: SplitDockStation only
+					// combines when the pointer is in the leaf *center*. Redirecting to the
+					// top tab/title band made DF treat the drop as a TOP split — so the
+					// center cue appeared but tabs never stacked.
+					edge = SsmsDockingGuideState.edgeMouseOnScreen(edgeComp,
+							SsmsDockingCues.Direction.CENTER);
 				}
 			}
 			StationDropItem redirected = new StationDropItem(
@@ -410,25 +410,17 @@ public final class SsmsDockingGuides {
 		protected void paintComponent(Graphics g) {
 			Graphics2D g2 = (Graphics2D) g.create();
 			try {
-				SsmsDockingGuideState.GuideLayout local = SsmsDockingGuideState.layoutIn(
-						new Rectangle(0, 0, getWidth(), getHeight()));
-				if (local == null && tabAnchor == null) {
-					return;
-				}
-				if (active == SsmsDockingCues.Direction.CENTER && tabAnchor != null) {
-					// Stack/tab anchor: emphasize the tab strip with a vertical insert line
-					// instead of a large center window preview.
-					SsmsDockingCues.paintTabStripHint(g2, tabAnchor.stripX, tabAnchor.stripY,
-							tabAnchor.stripW, tabAnchor.stripH);
-					SsmsDockingCues.paintTabAnchorLine(g2, tabAnchor.lineX, tabAnchor.lineTop,
-							tabAnchor.lineBottom);
-				} else {
-					Rectangle preview = previewBounds(getWidth(), getHeight(), active);
-					SsmsDockingCues.paintWindowPreview(g2, preview);
-				}
-				if (local != null) {
-					SsmsDockingCues.paintGuideCross(g2, local.x, local.y, local.cell, active,
-							SsmsDockingGuideState.allDirections());
+				if (active == SsmsDockingCues.Direction.CENTER) {
+					// Center box = “stack / put tabs back together”; line marks insert index.
+					SsmsDockingCues.paintCenterStackCue(g2, getWidth(), getHeight(), true);
+					if (tabAnchor != null) {
+						SsmsDockingCues.paintTabStripHint(g2, tabAnchor.stripX, tabAnchor.stripY,
+								tabAnchor.stripW, tabAnchor.stripH);
+						SsmsDockingCues.paintTabAnchorLine(g2, tabAnchor.lineX, tabAnchor.lineTop,
+								tabAnchor.lineBottom);
+					}
+				} else if (active != null) {
+					SsmsDockingCues.paintWindowPreview(g2, previewBounds(getWidth(), getHeight(), active));
 				}
 			} finally {
 				g2.dispose();

@@ -2290,6 +2290,23 @@ public class FormPanel extends JPanel {
 				planListScrollPane.getViewport().setBackground(bg);
 			}
 		}
+		if (tabPaneToLink != null) {
+			for (int i = 0; i < tabPaneToLink.getTabCount(); i++) {
+				Component tab = tabPaneToLink.getComponentAt(i);
+				if (tab instanceof PlanSourcePanel planSource) {
+					planSource.syncThemeSurfaces();
+				}
+			}
+		}
+		if (documentsHost != null) {
+			documentsHost.setOpaque(true);
+			documentsHost.setBackground(UiTheme.uiColor(UiTheme.surfaceColor()));
+			for (Component child : documentsHost.getComponents()) {
+				if (child instanceof DocumentsEmptyPanel empty) {
+					empty.refreshChrome();
+				}
+			}
+		}
 		revalidate();
 		repaint();
 	}

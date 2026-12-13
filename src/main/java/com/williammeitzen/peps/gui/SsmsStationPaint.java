@@ -2,7 +2,6 @@ package com.williammeitzen.peps.gui;
 
 import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.Component;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -11,8 +10,9 @@ import bibliothek.gui.DockStation;
 import bibliothek.gui.dock.station.StationPaint;
 
 /**
- * SSMS-inspired docking visuals. The cue cross is always centered on the
- * station component so hit-testing in {@link SsmsDockingGuides} matches paint.
+ * Docking drop previews: translucent split rectangles and tab-anchor lines.
+ * Side arms of the old cue cross are not painted; the center “stack” box is
+ * drawn by {@link SsmsDockingGuides}' overlay.
  */
 public class SsmsStationPaint implements StationPaint {
 
@@ -23,31 +23,12 @@ public class SsmsStationPaint implements StationPaint {
 	public void drawInsertion(Graphics g, DockStation station, Rectangle stationBounds, Rectangle dockableBounds) {
 		Graphics2D g2 = (Graphics2D) g.create();
 		try {
+			// CueOverlay owns CENTER (tab-anchor line). Side splits get the window preview.
 			SsmsDockingCues.Direction active = SsmsDockingGuideState.getActiveCue();
-			if (active == null) {
-				active = SsmsDockingCues.inferDirection(stationBounds, dockableBounds);
-			}
-
-			SsmsDockingCues.paintWindowPreview(g2, dockableBounds);
-
-			// When a cue is the drop target, SsmsDockingGuides paints the cross via a
-			// click-through overlay (DF skips insertion paint for same-side / no-op drops).
-			if (SsmsDockingGuideState.getActiveCue() != null) {
+			if (active == SsmsDockingCues.Direction.CENTER) {
 				return;
 			}
-
-			Component comp = SsmsDockingGuideState.getHoverTarget();
-			if (comp == null) {
-				comp = SsmsDockingGuideState.stationComponent(station);
-			}
-			SsmsDockingGuideState.GuideLayout local = SsmsDockingGuideState.layoutInComponent(comp);
-			if (local == null) {
-				local = SsmsDockingGuideState.layoutIn(stationBounds);
-			}
-			if (local != null) {
-				SsmsDockingCues.paintGuideCross(g2, local.x, local.y, local.cell, active,
-						SsmsDockingGuideState.allDirections());
-			}
+			SsmsDockingCues.paintWindowPreview(g2, dockableBounds);
 		} finally {
 			g2.dispose();
 		}

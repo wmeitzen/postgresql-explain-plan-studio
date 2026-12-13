@@ -1001,6 +1001,60 @@ public class PlanSourcePanel extends JPanel {
 		scrollPane.getHorizontalScrollBar().setUnitIncrement(WHEEL_UNIT_INCREMENT);
 	}
 
+	/**
+	 * Re-apply editor / results surfaces after a Look-and-Feel swap. Opaque-false
+	 * wrappers otherwise keep showing a light parent fill after Default→Dark until
+	 * a second theme change forces another tree update.
+	 */
+	public void syncThemeSurfaces() {
+		Color panel = UiTheme.uiColor(UiTheme.surfaceColor());
+		Color elevated = UiTheme.uiColor(UiTheme.elevatedSurfaceColor());
+		Color textFg = UIManager.getColor("TextArea.foreground");
+		if (textFg == null) {
+			textFg = UiTheme.sqlTextForeground();
+		}
+		textFg = UiTheme.uiColor(textFg);
+		setOpaque(true);
+		setBackground(panel);
+		paintThemeHost(sqlBlock, panel);
+		paintThemeHost(anonymizeRow, panel);
+		paintThemeHost(batchResultsHost, panel);
+		if (editorTabs != null) {
+			editorTabs.setOpaque(true);
+			editorTabs.setBackground(panel);
+		}
+		themeTextArea(planSourceFromQuerySQLTextArea, planSourceFromQuerySQLTextAreaScrollPane, elevated, textFg);
+		themeTextArea(jsonPlanTextArea, jsonPlanTextAreaScrollPane, elevated, textFg);
+		revalidate();
+		repaint();
+	}
+
+	private static void paintThemeHost(JComponent host, Color panel) {
+		if (host == null) {
+			return;
+		}
+		host.setOpaque(true);
+		host.setBackground(panel);
+	}
+
+	private static void themeTextArea(JTextArea area, JScrollPane scroll, Color bg, Color fg) {
+		if (area != null) {
+			area.setOpaque(true);
+			area.setBackground(bg);
+			area.setForeground(fg);
+			area.setCaretColor(fg);
+		}
+		if (scroll != null) {
+			scroll.setOpaque(true);
+			scroll.setBackground(bg);
+			JViewport viewport = scroll.getViewport();
+			if (viewport != null) {
+				viewport.setOpaque(true);
+				viewport.setBackground(bg);
+			}
+		}
+	}
+
 	private JPanel buildConnectionForm() {
 		// Connection / plan identity live in Edit Connection. Before/After and the plan
 		// paste field stay constructed for persistence/getters but are not on this form.

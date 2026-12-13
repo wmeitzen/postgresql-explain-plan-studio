@@ -193,6 +193,23 @@ public final class SsmsDockingCues {
 	}
 
 	/**
+	 * Single center “stack here” cue (no N/E/S/W arms). Drop on this to combine
+	 * two separated dockables into tabs.
+	 */
+	public static void paintCenterStackCue(Graphics2D g, int hostW, int hostH, boolean active) {
+		if (hostW < 40 || hostH < 40) {
+			return;
+		}
+		enableQuality(g);
+		int cell = Math.max(40, Math.min(56, Math.min(hostW, hostH) / 5));
+		int x = (hostW - cell) / 2;
+		int y = (hostH - cell) / 2;
+		g.setColor(GUIDE_BACK);
+		g.fillRoundRect(x - 6, y - 6, cell + 12, cell + 12, 8, 8);
+		paintCue(g, x, y, cell, Direction.CENTER, active);
+	}
+
+	/**
 	 * Infer which guide matches Docking Frames' current insertion rectangle.
 	 */
 	public static Direction inferDirection(Rectangle stationBounds, Rectangle dockableBounds) {

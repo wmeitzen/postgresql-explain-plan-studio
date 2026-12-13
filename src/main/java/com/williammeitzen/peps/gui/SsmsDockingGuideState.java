@@ -232,12 +232,10 @@ final class SsmsDockingGuideState {
 	}
 
 	/**
-	 * When the pointer is over the leaf but misses the small cue glyphs, treat the
-	 * middle of the leaf as CENTER so stacking does not require pixel-perfect aim.
-	 * Hovering the tab strip (or top title band) also counts as CENTER so a vertical
-	 * anchor line can appear when the drag nears another tab.
+	 * Drop direction from pointer position over a leaf (no cue-box glyphs):
+	 * tab strip or interior → {@code CENTER}; outer edge bands → side splits.
 	 */
-	static SsmsDockingCues.Direction fallbackDirection(Component target, int screenX, int screenY) {
+	static SsmsDockingCues.Direction directionFromPointer(Component target, int screenX, int screenY) {
 		Rectangle bounds = onScreenBounds(target);
 		if (bounds == null || !bounds.contains(screenX, screenY)) {
 			return null;
@@ -245,17 +243,39 @@ final class SsmsDockingGuideState {
 		if (isOverTabStrip(target, screenX, screenY)) {
 			return SsmsDockingCues.Direction.CENTER;
 		}
-		int insetX = Math.max(12, bounds.width / 4);
-		int insetY = Math.max(12, bounds.height / 4);
-		Rectangle center = new Rectangle(
-				bounds.x + insetX,
-				bounds.y + insetY,
-				Math.max(1, bounds.width - 2 * insetX),
-				Math.max(1, bounds.height - 2 * insetY));
-		if (center.contains(screenX, screenY)) {
-			return SsmsDockingCues.Direction.CENTER;
+		// Narrow edge bands so the interior (stack / center cue) is easy to hit when
+		// putting two separated tabs back together.
+		int edgeX = Math.max(12, Math.min(36, bounds.width / 8));
+		int edgeY = Math.max(12, Math.min(36, bounds.height / 8));
+		int dl = screenX - bounds.x;
+		int dr = bounds.x + bounds.width - screenX;
+		int dt = screenY - bounds.y;
+		int db = bounds.y + bounds.height - screenY;
+		boolean left = dl < edgeX;
+		boolean right = dr < edgeX;
+		boolean top = dt < edgeY;
+		boolean bottom = db < edgeY;
+		if (left || right || top || bottom) {
+			int min = Math.min(Math.min(dl, dr), Math.min(dt, db));
+			if (min == dl && left) {
+				return SsmsDockingCues.Direction.LEFT;
+			}
+			if (min == dr && right) {
+				return SsmsDockingCues.Direction.RIGHT;
+			}
+			if (min == dt && top) {
+				return SsmsDockingCues.Direction.TOP;
+			}
+			if (min == db && bottom) {
+				return SsmsDockingCues.Direction.BOTTOM;
+			}
 		}
-		return null;
+		return SsmsDockingCues.Direction.CENTER;
+	}
+
+	/** @deprecated use {@link #directionFromPointer(Component, int, int)} */
+	static SsmsDockingCues.Direction fallbackDirection(Component target, int screenX, int screenY) {
+		return directionFromPointer(target, screenX, screenY);
 	}
 
 	/** True when the pointer is in the top tab strip / title band of {@code target}. */

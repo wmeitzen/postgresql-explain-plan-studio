@@ -61,6 +61,7 @@ import javax.swing.JTabbedPane;
 //import javax.swing.JTextArea;
 //import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 
 import org.json.simple.JsonObject;
 
@@ -433,13 +434,17 @@ public class MainFrame extends JFrame {
 	}
 	
 	private void applyColorScheme(UiTheme.Scheme scheme) {
-		UiTheme.applyAndRefresh(scheme, MainFrame.this);
-		// Linux/VMware: updateComponentTreeUI can desync Docking Frames visibility vs View menu.
-		if (formPanel != null) {
-			formPanel.repairDiagramDockingAfterThemeChange();
-			formPanel.refreshDocumentsEmptyState();
-		}
-		UiTheme.styleMenuBar(getJMenuBar());
+		// Defer past View-menu popup teardown — LAF swaps mid-popup can leave Plan Source /
+		// documents half-themed until the next switch (Default→Dark is the usual miss).
+		SwingUtilities.invokeLater(() -> {
+			UiTheme.applyAndRefresh(scheme, MainFrame.this);
+			// Linux/VMware: updateComponentTreeUI can desync Docking Frames visibility vs View menu.
+			if (formPanel != null) {
+				formPanel.repairDiagramDockingAfterThemeChange();
+				formPanel.refreshDocumentsEmptyState();
+			}
+			UiTheme.styleMenuBar(getJMenuBar());
+		});
 	}
 
 	/** Window / taskbar icon — plan-diagram mark from {@code /images/app-icon.png}. */
