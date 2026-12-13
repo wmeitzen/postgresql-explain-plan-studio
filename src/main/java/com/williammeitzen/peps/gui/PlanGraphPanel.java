@@ -578,7 +578,26 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		if (planSourceOverride != null) {
 			return planSourceOverride;
 		}
-		return (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
+		if (objCurrentPlanTabs != null && objCurrentPlanTabs.getTabCount() > 0) {
+			Component tab = objCurrentPlanTabs.getComponentAt(0);
+			if (tab instanceof PlanSourcePanel planSource) {
+				return planSource;
+			}
+		}
+		Integer planId = getIdExplainPlan();
+		if (planId == null) {
+			return null;
+		}
+		java.awt.Window window = SwingUtilities.getWindowAncestor(this);
+		if (window == null) {
+			return null;
+		}
+		FormPanel formPanel = findComponentOfType(window, FormPanel.class);
+		if (formPanel == null) {
+			return null;
+		}
+		PlanEvent event = formPanel.plansMapper.get(planId);
+		return event == null ? null : event.getPlanSourcePanel();
 	}
 
 	private static boolean isPlanDiagramConstructionAction(String buttonClicked) {
@@ -3707,12 +3726,8 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		if (suppressDiagramBusyCursor) {
 			return;
 		}
-		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
-		if (sliderPanel != null) {
-			sliderPanel.setPlanTotalTimeMs(idExplainPlan);
-			applySliderTypeForPlan(sliderPanel.SLIDER_TYPE_TIME);  // SLIDER_TYPE_TIME or SLIDER_TYPE_COST
-			sliderPanel.refreshComponents();
-		}
+		refreshAllSliderPanels(idExplainPlan);
+		applySliderTypeForPlan(SliderPanel.SLIDER_TYPE_TIME);
 	}
 	
 	public void setTotalExecutionCostSlider(int idExplainPlan) {
@@ -3720,10 +3735,19 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		if (suppressDiagramBusyCursor) {
 			return;
 		}
-		SliderPanel sliderPanel = findSliderPanelInSelectedTab();
-		if (sliderPanel != null) {
-			sliderPanel.setPlanTotalCost(idExplainPlan);
-			applySliderTypeForPlan(sliderPanel.SLIDER_TYPE_COST);
+		refreshAllSliderPanels(idExplainPlan);
+		applySliderTypeForPlan(SliderPanel.SLIDER_TYPE_COST);
+	}
+
+	private void refreshAllSliderPanels(int idExplainPlan) {
+		for (SliderPanel sliderPanel : findSliderPanelsInSelectedTab()) {
+			Integer fixed = sliderPanel.getFixedSliderType();
+			if (fixed == null || fixed.intValue() == SliderPanel.SLIDER_TYPE_TIME) {
+				sliderPanel.setPlanTotalTimeMs(idExplainPlan);
+			}
+			if (fixed == null || fixed.intValue() == SliderPanel.SLIDER_TYPE_COST) {
+				sliderPanel.setPlanTotalCost(idExplainPlan);
+			}
 			sliderPanel.refreshComponents();
 		}
 	}
@@ -3749,13 +3773,37 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 	}
 
 	private List<SliderPanel> findSliderPanelsInSelectedTab() {
-		Component selected = objCurrentPlanTabs.getSelectedComponent();
-		if (!(selected instanceof Container)) {
-			return List.of();
-		}
 		List<SliderPanel> panels = new ArrayList<>();
-		collectComponentsOfType((Container) selected, SliderPanel.class, panels);
+		DiagramDockingPanel diagram = findEnclosingDiagramDockingPanel();
+		if (diagram != null) {
+			return diagram.getSliderPanels();
+		}
+		Container ancestor = getParent();
+		while (ancestor != null) {
+			collectComponentsOfType(ancestor, SliderPanel.class, panels);
+			if (!panels.isEmpty()) {
+				return panels;
+			}
+			ancestor = ancestor.getParent();
+		}
+		if (objCurrentPlanTabs != null) {
+			Component selected = objCurrentPlanTabs.getSelectedComponent();
+			if (selected instanceof Container) {
+				collectComponentsOfType((Container) selected, SliderPanel.class, panels);
+			}
+		}
 		return panels;
+	}
+
+	private DiagramDockingPanel findEnclosingDiagramDockingPanel() {
+		Container ancestor = getParent();
+		while (ancestor != null) {
+			if (ancestor instanceof DiagramDockingPanel docking) {
+				return docking;
+			}
+			ancestor = ancestor.getParent();
+		}
+		return null;
 	}
 
 	private static <T> void collectComponentsOfType(Container root, Class<T> type, List<T> out) {
@@ -9429,8 +9477,10 @@ order by id_explain_plan_property;
 		}
 
 		// plan graph needs to be repainted
-		PlanSourcePanel objComponent = (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
-		objComponent.setLineThicknessByIsDirty(true);
+		PlanSourcePanel objComponent = resolvePlanSourcePanel();
+		if (objComponent != null) {
+			objComponent.setLineThicknessByIsDirty(true);
+		}
 	}
 	
 	public Dimension getPreferredSize() {
@@ -9673,7 +9723,10 @@ order by id_explain_plan_property;
 		}
 
 		// plan graph needs to be repainted
-		PlanSourcePanel objComponent = (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
+		PlanSourcePanel objComponent = resolvePlanSourcePanel();
+		if (objComponent == null) {
+			return;
+		}
 		if (bolShowProperties == true) { System.out.println("setZoomPercentage / objComponent.setPlanTextIsDirty(true)"); }
 		//objComponent.setOperatorFontMetricsWidthAndHeightProcessed(false);
 		//objComponent.setWorkerFontMetricsWidthAndHeightProcessed(false);
@@ -9865,7 +9918,10 @@ order by id_explain_plan_property;
 		}
 
 		// plan graph needs to be repainted
-		PlanSourcePanel objComponent = (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
+		PlanSourcePanel objComponent = resolvePlanSourcePanel();
+		if (objComponent == null) {
+			return;
+		}
 		if (bolShowProperties == true) { System.out.println("setPercentageBy / objComponent.setPlanTextIsDirty(true)"); }
 		//objComponent.setDistributeToNorthSouthFieldsProcessed(false);
 		//objComponent.setOperatorFontMetricsWidthAndHeightProcessed(false);
@@ -13229,8 +13285,8 @@ order by id_explain_plan_property;
 		boolean bolEnableExclusiveTimeButton = Utils.objectToBoolean(jsnRow.get("exclusive_time_enabled"));
 		boolean bolEnableTimeDifferenceButton = Utils.objectToBoolean(jsnRow.get("time_difference_enabled"));
 
-		Window window = SwingUtilities.getWindowAncestor(objCurrentPlanTabs);
-		Container searchRoot = window != null ? window : objCurrentPlanTabs;
+		Window window = SwingUtilities.getWindowAncestor(this);
+		Container searchRoot = window != null ? window : this;
 		PlanDiagramToolbar planDiagramToolbar = findComponentOfType(searchRoot, PlanDiagramToolbar.class);
 		if (planDiagramToolbar != null) {
 			planDiagramToolbar.setCombosEnabled(true);
@@ -13246,7 +13302,7 @@ order by id_explain_plan_property;
 			planDiagramToolbar.setPercentageByOptionEnabled(PercentageBy.TIME_DIFFERENCE, bolEnableTimeDifferenceButton);
 			planDiagramToolbar.refreshPercentageByAvailability();
 
-			PlanSourcePanel objComponent = (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
+			PlanSourcePanel objComponent = resolvePlanSourcePanel();
 
 			LineThicknesses firstEnabledThickness = null;
 			for (LineThicknesses value : LineThicknesses.values()) {
@@ -13327,7 +13383,9 @@ order by id_explain_plan_property;
 				}
 			}
 
-			objComponent.setLineThicknessByIsDirty(bolLineThicknessByIsDirty);
+			if (objComponent != null) {
+				objComponent.setLineThicknessByIsDirty(bolLineThicknessByIsDirty);
+			}
 
 			boolean bolPercentageByIsDirty = false;
 			boolean anyPercentageByEnabled = bolEnableCostButton || bolEnableExclusiveTimeButton
@@ -13367,7 +13425,9 @@ order by id_explain_plan_property;
 				}
 			}
 
-			objComponent.setPercentageByIsDirty(bolPercentageByIsDirty);
+			if (objComponent != null) {
+				objComponent.setPercentageByIsDirty(bolPercentageByIsDirty);
+			}
 		}
 
 		// since buttons changed, update cost and time sliders
@@ -13473,7 +13533,10 @@ order by id_explain_plan_property;
 						Database.dml(strSQL);
 						
 						// repaint
-						PlanSourcePanel objComponent = (PlanSourcePanel) objCurrentPlanTabs.getComponentAt(0);
+						PlanSourcePanel objComponent = resolvePlanSourcePanel();
+						if (objComponent == null) {
+							return;
+						}
 						//objComponent.setPlanGraphIsSynced(false); // leads to error, probably b/c there is no planText. commenting out prevents error msg.
 						//objComponent.setWorkerColumnRowWidthsHeightsProcessed(false);
 						//objComponent.setPlanTextIsDirty(true); // works; hopefully setWorkerColumnRowWidthsHeightsProcessed(false) works, so commented out

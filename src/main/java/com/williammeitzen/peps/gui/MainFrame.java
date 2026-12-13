@@ -84,7 +84,6 @@ public class MainFrame extends JFrame {
 	//private PrefsDialog prefsDialog;
 	//private Preferences prefs;
 	private DockingLayout dockingLayout;
-	private JTabbedPane tabPane;
 	private JMenu fileMenuForAlt;
 	private JMenu viewMenuForAlt;
 	private JMenu helpMenuForAlt;
@@ -105,23 +104,27 @@ public class MainFrame extends JFrame {
 		setLayout(new BorderLayout());
 		
 		planDiagramToolbar = new PlanDiagramToolbar();
-		tabPane = new JTabbedPane();
-		// Prefer full tab titles (no "...") — FlatLaf uses preferred width of each tab
-		tabPane.putClientProperty("JTabbedPane.tabWidthMode", "preferred");
-		// Dark scheme also enables card tabs + separators via UiTheme UIManager keys
-		tabPane.putClientProperty("JTabbedPane.showTabSeparators", Boolean.TRUE);
-		tabPane.putClientProperty("JTabbedPane.tabSeparatorsFullHeight", Boolean.TRUE);
-		tabPane.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
 
 		javax.swing.JPanel documentsHost = new javax.swing.JPanel(new java.awt.CardLayout());
-		formPanel = new FormPanel(tabPane, planDiagramToolbar, documentsHost);
+		javax.swing.JPanel documentsWorkspace = new javax.swing.JPanel(new java.awt.BorderLayout());
+		formPanel = new FormPanel(null, planDiagramToolbar, documentsHost, documentsWorkspace);
 		DocumentsEmptyPanel emptyDocuments = new DocumentsEmptyPanel(formPanel);
-		documentsHost.add(tabPane, FormPanel.DOCUMENTS_CARD_TABS);
+		documentsHost.add(documentsWorkspace, FormPanel.DOCUMENTS_CARD_TABS);
 		documentsHost.add(emptyDocuments, FormPanel.DOCUMENTS_CARD_EMPTY);
 		formPanel.setDocumentsEmptyPanel(emptyDocuments);
 		formPanel.refreshDocumentsEmptyState();
 		dockingLayout = new DockingLayout(this, formPanel, documentsHost);
-		
+		formPanel.setDocumentsTitleListener(subtitle -> {
+			dockingLayout.setDocumentsTitle(subtitle);
+			String base = "PostgreSQL Explain Plan Studio";
+			if (subtitle != null && !subtitle.isBlank()) {
+				setTitle(base + " \u2014 " + subtitle);
+			} else {
+				setTitle(base);
+			}
+		});
+		formPanel.refreshDocumentsTitleFromSelection();
+
 		setJMenuBar(createMenuBar()); // can't call set JMenuBar for historical / compatibility reasons
 		UiTheme.styleMenuBar(getJMenuBar());
 		installMenuAltShortcuts();
@@ -529,13 +532,17 @@ public class MainFrame extends JFrame {
 		}
 	}
 
-	/** Locate the Plan Diagram graph under the selected tab (unwraps toolbar wrapper panel). */
+	/** Locate the Plan Diagram graph for the current plan selection. */
 	private PlanGraphPanel findSelectedPlanGraphPanel() {
-		Component selected = tabPane.getSelectedComponent();
-		if (selected == null) {
+		if (formPanel == null) {
 			return null;
 		}
-		return findPlanGraphPanel(selected);
+		Integer planId = formPanel.getSelectedPlanId();
+		if (planId == null) {
+			return null;
+		}
+		PlanEvent event = formPanel.plansMapper.get(planId);
+		return event == null ? null : event.getPlanGraphPanel();
 	}
 
 	private static PlanGraphPanel findPlanGraphPanel(Component root) {

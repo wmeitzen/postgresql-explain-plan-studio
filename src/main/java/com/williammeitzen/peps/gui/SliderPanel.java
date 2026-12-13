@@ -51,25 +51,26 @@ public class SliderPanel extends JPanel implements Scrollable {
 	private static final long serialVersionUID = 1L;
 
 	private static final int SLIDER_PREFERRED_WIDTH = 600;
-	/** Track + painted tick labels under the thumb (needs room below the line). */
-	private static final int SLIDER_PREFERRED_HEIGHT = 84;
-	private static final int THUMB_VALUE_TRACK_HEIGHT = 20;
+	/**
+	 * Track + ticks + ruler labels only. Do not pad this: extra height shows up as empty
+	 * bands above the track and below the tick numbers.
+	 */
+	private static final int SLIDER_PREFERRED_HEIGHT = 48;
+	/** Tight row for the live value (e.g. 0.00 sec) above the thumb. */
+	private static final int THUMB_VALUE_TRACK_HEIGHT = 14;
 	private static final int THUMB_VALUE_TRACK_WIDTH = 52;
 	/**
-	 * Historical value→ruler band (thumb + slider preferred + packing). Windows subtracts
-	 * {@link #WINDOWS_RULER_BOTTOM_DEAD_SPACE} (DPI-scaled) so the dock floor sits flush
-	 * under the tick labels.
+	 * Content band: live value row + slider (track through tick labels). No extra packing —
+	 * that became empty strips above the track and under the ruler.
 	 */
 	private static final int PANEL_SLIDER_BAND_HEIGHT_BASE =
-			THUMB_VALUE_TRACK_HEIGHT + SLIDER_PREFERRED_HEIGHT + 12;
-	/** Empty strip under tick labels on Windows (screenshot-measured at 100% UI scale). */
-	private static final int WINDOWS_RULER_BOTTOM_DEAD_SPACE = 21;
+			THUMB_VALUE_TRACK_HEIGHT + SLIDER_PREFERRED_HEIGHT;
 	/** Room for tick labels + track/thumb + current-value column in portrait. */
 	private static final int SLIDER_VERTICAL_PREFERRED_WIDTH = 168;
 	/** Do not let the side dock shrink past the vertical thumb/labels. */
 	public static final int PANEL_MINIMUM_WIDTH = 168;
 	/** Landscape GridBag top inset around the slider host (bottom packs to 0). */
-	private static final int LANDSCAPE_BAND_TOP_INSET = 2;
+	private static final int LANDSCAPE_BAND_TOP_INSET = 0;
 	/**
 	 * Extra space for the stack tab strip above the content band. SplitDockStation leaf
 	 * minimums should use {@code panelSliderBandHeight() + PANEL_SLIDER_TAB_STRIP}.
@@ -81,17 +82,12 @@ public class SliderPanel extends JPanel implements Scrollable {
 	 * current-value label through the tick/ruler labels. OS/DPI-aware.
 	 */
 	public static int panelSliderBandHeight() {
-		int h = PANEL_SLIDER_BAND_HEIGHT_BASE;
-		if (isWindowsOs()) {
-			h -= com.formdev.flatlaf.util.UIScale.scale(WINDOWS_RULER_BOTTOM_DEAD_SPACE);
-		}
-		return Math.max(THUMB_VALUE_TRACK_HEIGHT + 40, h);
+		return PANEL_SLIDER_BAND_HEIGHT_BASE;
 	}
 
-	/** Landscape track+labels height that fills {@link #panelSliderBandHeight()}. */
+	/** Landscape track + ruler tick labels (no leftover empty band). */
 	private static int landscapeSliderPreferredHeight() {
-		return Math.max(48,
-				panelSliderBandHeight() - THUMB_VALUE_TRACK_HEIGHT - LANDSCAPE_BAND_TOP_INSET);
+		return SLIDER_PREFERRED_HEIGHT;
 	}
 
 	/** Preferred compact panel height when showing the landscape slider band. */
@@ -99,9 +95,6 @@ public class SliderPanel extends JPanel implements Scrollable {
 		return panelSliderBandHeight();
 	}
 
-	private static boolean isWindowsOs() {
-		return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-	}
 	private static final String TIME_MODE_LABEL_FULL = "Time Difference Slider";
 	private static final String COST_MODE_LABEL_FULL = "Cost Slider";
 	/** Longest → shortest radio labels; pick the longest pair that fits the row. */
@@ -451,9 +444,9 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (planTotalCost == null) planTotalCost = 0d;
 
 		if (sliderType == SliderPanel.SLIDER_TYPE_TIME) {
-			position.put(0, new JLabel("0 sec"));
+			position.put(0, tickLabel("0 sec"));
 		} else if (sliderType == SliderPanel.SLIDER_TYPE_COST) {
-			position.put(0, new JLabel("0"));
+			position.put(0, tickLabel("0"));
 		} else {
 			System.out.println("Error in SliderPanel.createComponents(): Unknown slider type");
 		}
@@ -473,13 +466,11 @@ public class SliderPanel extends JPanel implements Scrollable {
 		selectedOperatorLabel.setToolTipText("Selected operator span on this slider");
 
 		if (sliderType == SliderPanel.SLIDER_TYPE_TIME) {
-			// Set the label to be drawn
-			timeSlider.setLabelTable(position);
+			applyRuler(timeSlider, position);
 			formattedCurrentTime = new JLabel("0.00 sec");
 			thumbValueLabel.setText(formatThreeDigitTimeMs(0));
 		} else if (sliderType == SliderPanel.SLIDER_TYPE_COST) {
-			// Set the label to be drawn
-			costSlider.setLabelTable(position);
+			applyRuler(costSlider, position);
 			formattedCurrentCost = new JLabel("0.00");
 			thumbValueLabel.setText(formatThreeDigitCost(0));
 		} else {
@@ -1259,11 +1250,48 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (slider == null) {
 			return;
 		}
+		java.util.Dictionary<?, ?> labels = slider.getLabelTable();
+		boolean paintLabels = slider.getPaintLabels();
+		boolean paintTicks = slider.getPaintTicks();
 		if (UIManager.getLookAndFeel() instanceof FlatLaf) {
 			slider.setUI(new OperatorSpanFlatSliderUI(this));
 		} else {
 			slider.setUI(new OperatorSpanBasicSliderUI(slider, this));
 		}
+		if (labels != null) {
+			slider.setLabelTable(labels);
+		}
+		slider.setPaintLabels(paintLabels);
+		slider.setPaintTicks(paintTicks);
+	}
+
+	private static JLabel tickLabel(String text) {
+		JLabel label = new JLabel(text);
+		Color fg = UIManager.getColor("Slider.foreground");
+		if (fg == null) {
+			fg = UIManager.getColor("Label.foreground");
+		}
+		if (fg != null) {
+			label.setForeground(fg);
+		}
+		Font font = UIManager.getFont("Slider.font");
+		if (font == null) {
+			font = UIManager.getFont("Label.font");
+		}
+		if (font != null) {
+			label.setFont(font.deriveFont(11f));
+		}
+		return label;
+	}
+
+	private static void applyRuler(JSlider slider, Hashtable labels) {
+		if (slider == null || labels == null) {
+			return;
+		}
+		slider.setMajorTickSpacing(100);
+		slider.setPaintTicks(true);
+		slider.setPaintLabels(true);
+		slider.setLabelTable(labels);
 	}
 
 	private static Double toDouble(Object value) {
@@ -1428,35 +1456,24 @@ public class SliderPanel extends JPanel implements Scrollable {
 		strSQL = "select execution_time_ms from explain_plan_generated_values where id_explain_plan = " + idExplainPlan;
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		JsonObject timeRow = Database.row(strSQL);
-		fltPlanTotalTimeMs = timeRow != null ? (Double) timeRow.get("execution_time_ms") : null;
+		fltPlanTotalTimeMs = timeRow != null ? toDouble(timeRow.get("execution_time_ms")) : null;
 
 		if (fltPlanTotalTimeMs != null) {
 			timeSlider.setMaximum(5000);
-			timeSlider.setMajorTickSpacing(100);
-			//timeSlider.setMinorTickSpacing(50);
-			//position.put(dblRoundedToInt(timeSlider.getMaximum() * 0.25), new JLabel(dblRoundedToString(timeSlider.getMaximum() * 0.25)));
-			//position.put(dblRoundedToInt(timeSlider.getMaximum() * 0.50), new JLabel(dblRoundedToString(timeSlider.getMaximum() * 0.50)));
 			dblPercent = 0.25;
-			position.put(dblRoundedToInt(timeSlider.getMaximum() * dblPercent), new JLabel(Utils.elapsed_time_ms(fltPlanTotalTimeMs * dblPercent)));
+			position.put(dblRoundedToInt(timeSlider.getMaximum() * dblPercent),
+					tickLabel(Utils.elapsed_time_ms(fltPlanTotalTimeMs * dblPercent)));
 			dblPercent = 0.50;
-			position.put(dblRoundedToInt(timeSlider.getMaximum() * dblPercent), new JLabel(Utils.elapsed_time_ms(fltPlanTotalTimeMs * dblPercent)));
+			position.put(dblRoundedToInt(timeSlider.getMaximum() * dblPercent),
+					tickLabel(Utils.elapsed_time_ms(fltPlanTotalTimeMs * dblPercent)));
 			dblPercent = 0.75;
-			position.put(dblRoundedToInt(timeSlider.getMaximum() * dblPercent), new JLabel(Utils.elapsed_time_ms(fltPlanTotalTimeMs * dblPercent)));
-			//position.put(dblRoundedToInt(timeSlider.getMaximum() * 0.75), new JLabel(dblRoundedToString(timeSlider.getMaximum() * 0.75)));
-			if (bolShowProperties == true) { System.out.println("timeSlider.getMajorTickSpacing(): " + timeSlider.getMajorTickSpacing()); }
-			timeSlider.setPaintTicks(true);
-			timeSlider.setPaintLabels(true);
-			//this.fltPlanTotalTimeMs = fltPlanTotalTimeMs;
-		}
-		
-		if (fltPlanTotalTimeMs != null) {
+			position.put(dblRoundedToInt(timeSlider.getMaximum() * dblPercent),
+					tickLabel(Utils.elapsed_time_ms(fltPlanTotalTimeMs * dblPercent)));
 			strElapsedTime = Utils.elapsed_time_ms_one_decimal(fltPlanTotalTimeMs);
 			if (bolShowProperties == true) { System.out.println("strElapsedTime: " + strElapsedTime); }
-			//position.put(dblRoundedToInt(fltPlanTotalTimeMs), new JLabel(strElapsedTime)); // works, but tiny elapsed times are put in the wrong spot
-			//position.put(dblRoundedToInt(fltPlanTotalTimeMs), new JLabel("goober")); // testing
-			position.put(timeSlider.getMaximum(), new JLabel(strElapsedTime));
+			position.put(timeSlider.getMaximum(), tickLabel(strElapsedTime));
 			if (bolShowProperties == true) { System.out.println("dblRoundedToInt(" + fltPlanTotalTimeMs + "): " + dblRoundedToInt(fltPlanTotalTimeMs)); }
-			timeSlider.setLabelTable(position);
+			applyRuler(timeSlider, position);
 		}
 		//setPlanTotalTimeMs(fltPlanTotalTimeMs);
 	}
@@ -1475,36 +1492,30 @@ public class SliderPanel extends JPanel implements Scrollable {
 		strSQL = "select max_total_cost from explain_plan_generated_values where id_explain_plan = " + idExplainPlan;
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		JsonObject costRow = Database.row(strSQL);
-		fltPlanTotalCost = costRow != null ? (Double) costRow.get("max_total_cost") : null;
+		fltPlanTotalCost = costRow != null ? toDouble(costRow.get("max_total_cost")) : null;
 
 		if (fltPlanTotalCost != null) {
 			costDisplayFractionDigits = Utils.fractionDigitsForScale(fltPlanTotalCost);
 			costSlider.setMaximum(5000);
-			costSlider.setMajorTickSpacing(100);
 
 			// Compact k/M ticks for large plans; enough fraction digits for tiny totals.
 			String[] tickLabels = Utils.formatCostSliderTickLabels(fltPlanTotalCost);
 			dblPercent = 0.25;
 			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
-					new JLabel(tickLabels[0]));
+					tickLabel(tickLabels[0]));
 			dblPercent = 0.50;
 			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
-					new JLabel(tickLabels[1]));
+					tickLabel(tickLabels[1]));
 			dblPercent = 0.75;
 			position.put(dblRoundedToInt(costSlider.getMaximum() * dblPercent),
-					new JLabel(tickLabels[2]));
-
-			if (bolShowProperties == true) { System.out.println("costSlider.getMajorTickSpacing(): " + costSlider.getMajorTickSpacing()); }
-			costSlider.setPaintTicks(true);
-			costSlider.setPaintLabels(true);
-
+					tickLabel(tickLabels[2]));
 			strElapsedCost = tickLabels[3];
 			if (bolShowProperties == true) { System.out.println("strElapsedCost: " + strElapsedCost); }
-			position.put(costSlider.getMaximum(), new JLabel(tickLabels[3]));
+			position.put(costSlider.getMaximum(), tickLabel(tickLabels[3]));
 			if (bolShowProperties == true) {
 				System.out.println("dblRoundedToInt(" + fltPlanTotalCost + "): " + dblRoundedToInt(fltPlanTotalCost));
 			}
-			costSlider.setLabelTable(position);
+			applyRuler(costSlider, position);
 		}
 	}
 

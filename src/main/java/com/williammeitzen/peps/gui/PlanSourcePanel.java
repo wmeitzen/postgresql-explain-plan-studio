@@ -51,6 +51,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JLayeredPane;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
@@ -66,6 +67,9 @@ import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.table.TableCellRenderer;
+import javax.swing.table.TableColumn;
 
 import com.williammeitzen.peps.model.Database;
 import com.williammeitzen.peps.model.ExplainTextPlanConverter;
@@ -198,6 +202,7 @@ public class PlanSourcePanel extends JPanel {
 	private String planName;
 	private String planSourceButtonClicked;
 	private JTabbedPane objCurrentPlanTabs;
+	private FormPanel owningFormPanel;
 	private boolean planTextIsDirty = false;
 	private boolean lineThicknessByIsDirty = true;
 	private boolean zoomPercentageIsDirty = true;
@@ -239,14 +244,16 @@ public class PlanSourcePanel extends JPanel {
 	private static final int AREA_HEIGHT = 150;
 	
 	public PlanSourcePanel(JTabbedPane objCurrentPlanTabs) {
+		this(objCurrentPlanTabs, null);
+	}
+
+	public PlanSourcePanel(JTabbedPane objCurrentPlanTabs, FormPanel owningFormPanel) {
 		boolean bolShowTiming = false;
 		Dimension dim = getPreferredSize();
 		dim.width = 300;
 		setMinimumSize(dim);
-		// Shows the tab's close X (FlatLaf reads this per tab); FormPanel handles the close.
-		putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, Boolean.TRUE);
-		
 		this.objCurrentPlanTabs = objCurrentPlanTabs;
+		this.owningFormPanel = owningFormPanel;
 		
 		planFolderLabel = new JLabel("Folder:");
 		planFolderCombo = new JComboBox<>();
@@ -622,6 +629,11 @@ public class PlanSourcePanel extends JPanel {
 		showPlanGraphButton.setEnabled(enable);
 	}
 
+	/** Clear a stuck busy state when this plan becomes the visible Documents view. */
+	public void resetQueryExecutingState() {
+		setQueryExecuting(false);
+	}
+
 	private void setQueryExecuting(boolean executing) {
 		if (planSourceFromQueryButton != null) {
 			planSourceFromQueryButton.setEnabled(!executing);
@@ -666,6 +678,8 @@ public class PlanSourcePanel extends JPanel {
 
 		// Execute fetches JSON; do not require an existing plan diagram payload.
 		if (!canExecuteAgainstServer()) {
+			showJsonPlanExecutionError(
+					"Select exactly one plan in the Plans tree, then click Execute.");
 			return;
 		}
 
@@ -901,14 +915,154 @@ public class PlanSourcePanel extends JPanel {
 		if (rows == null || rows.isEmpty()) {
 			return new JLabel("No rows.");
 		}
-		String[] header = rows.get(0);
-		String[][] data = new String[Math.max(0, rows.size() - 1)][];
-		for (int r = 1; r < rows.size(); r++) {
-			data[r - 1] = rows.get(r);
-		}
-		javax.swing.JTable table = new javax.swing.JTable(data, header);
-		table.setAutoResizeMode(javax.swing.JTable.AUTO_RESIZE_OFF);
+		QueryResultTableModel model = new QueryResultTableModel(rows);
+		JTable table = new JTable(model);
+		table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+		table.setFillsViewportHeight(true);
+		QueryResultCellRenderer renderer = new QueryResultCellRenderer();
+		table.setDefaultRenderer(Object.class, renderer);
+		table.setDefaultRenderer(String.class, renderer);
+		table.setDefaultRenderer(Integer.class, renderer);
+		sizeRowNumberColumn(table, model.getRowCount());
 		return new JScrollPane(table);
+	}
+
+	private static void sizeRowNumberColumn(JTable table, int rowCount) {
+		TableColumn col = table.getColumnModel().getColumn(0);
+		int digits = Math.max(1, String.valueOf(Math.max(rowCount, 1)).length());
+		int width = table.getFontMetrics(table.getFont()).charWidth('0') * digits + 16;
+		col.setMinWidth(width);
+		col.setPreferredWidth(width);
+		col.setMaxWidth(width + 8);
+	}
+
+	/** Header row of {@code rows} is column names; remaining rows are cell values (Java null = SQL NULL). */
+	private static final class QueryResultTableModel extends AbstractTableModel {
+		private final String[] columnNames;
+		private final String[][] data;
+
+		QueryResultTableModel(List<String[]> rows) {
+			String[] header = rows.get(0);
+			columnNames = new String[header.length + 1];
+			columnNames[0] = "";
+			System.arraycopy(header, 0, columnNames, 1, header.length);
+			data = new String[Math.max(0, rows.size() - 1)][];
+			for (int r = 1; r < rows.size(); r++) {
+				data[r - 1] = rows.get(r);
+			}
+		}
+
+		@Override
+		public int getRowCount() {
+			return data.length;
+		}
+
+		@Override
+		public int getColumnCount() {
+			return columnNames.length;
+		}
+
+		@Override
+		public String getColumnName(int column) {
+			return columnNames[column];
+		}
+
+		@Override
+		public Class<?> getColumnClass(int columnIndex) {
+			return columnIndex == 0 ? Integer.class : Object.class;
+		}
+
+		@Override
+		public boolean isCellEditable(int rowIndex, int columnIndex) {
+			return false;
+		}
+
+		@Override
+		public Object getValueAt(int rowIndex, int columnIndex) {
+			if (columnIndex == 0) {
+				return Integer.valueOf(rowIndex + 1);
+			}
+			String[] row = data[rowIndex];
+			int dataCol = columnIndex - 1;
+			if (row == null || dataCol < 0 || dataCol >= row.length) {
+				return null;
+			}
+			return row[dataCol];
+		}
+	}
+
+	/**
+	 * Result grid cells: row numbers, zebra striping, and SQL NULL as muted {@code null}.
+	 */
+	private static final class QueryResultCellRenderer extends JLabel implements TableCellRenderer {
+		QueryResultCellRenderer() {
+			setOpaque(true);
+			setBorder(new EmptyBorder(1, 4, 1, 4));
+		}
+
+		@Override
+		public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+				boolean hasFocus, int row, int column) {
+			boolean rowNumber = column == 0;
+			boolean sqlNull = !rowNumber && value == null;
+			if (rowNumber) {
+				setHorizontalAlignment(SwingConstants.RIGHT);
+				setText(value == null ? "" : String.valueOf(value));
+			} else {
+				setHorizontalAlignment(SwingConstants.LEFT);
+				setText(sqlNull ? "null" : (value == null ? "" : String.valueOf(value)));
+			}
+			if (table != null) {
+				setFont(table.getFont());
+				if (isSelected) {
+					setBackground(table.getSelectionBackground());
+					setForeground(sqlNull
+							? mutedTableForeground(table, true)
+							: table.getSelectionForeground());
+				} else {
+					Color base = table.getBackground();
+					setBackground((row % 2 == 1) ? slightlyLighter(base) : base);
+					setForeground(sqlNull
+							? mutedTableForeground(table, false)
+							: table.getForeground());
+				}
+			}
+			return this;
+		}
+
+		/** A few RGB steps toward white so stripes read as lighter, not a second theme color. */
+		private static Color slightlyLighter(Color base) {
+			if (base == null) {
+				return new Color(0x2A, 0x2A, 0x2A);
+			}
+			return new Color(
+					Math.min(255, base.getRed() + 8),
+					Math.min(255, base.getGreen() + 8),
+					Math.min(255, base.getBlue() + 8));
+		}
+
+		private static Color mutedTableForeground(JTable table, boolean isSelected) {
+			Color fg = isSelected
+					? UIManager.getColor("Table.selectionForeground")
+					: UIManager.getColor("Table.foreground");
+			Color bg = isSelected
+					? UIManager.getColor("Table.selectionBackground")
+					: UIManager.getColor("Table.background");
+			if (fg == null && table != null) {
+				fg = table.getForeground();
+			}
+			if (bg == null && table != null) {
+				bg = isSelected ? table.getSelectionBackground() : table.getBackground();
+			}
+			if (fg != null && bg != null) {
+				return new Color(
+						fg.getRed() + (int) ((bg.getRed() - fg.getRed()) * 0.45f),
+						fg.getGreen() + (int) ((bg.getGreen() - fg.getGreen()) * 0.45f),
+						fg.getBlue() + (int) ((bg.getBlue() - fg.getBlue()) * 0.45f));
+			}
+			Color disabled = UIManager.getColor("Label.disabledForeground");
+			return disabled != null ? disabled : Color.GRAY;
+		}
 	}
 
 	private static final class BatchRunResult {
@@ -1759,7 +1913,7 @@ public class PlanSourcePanel extends JPanel {
 		if (!finalName.equals(getPlanSourceFromQueryPlanNameField())) {
 			setPlanSourceFromQueryPlanNameField(finalName);
 			planSourceFromQueryPlanNameField.setText(finalName);
-			if (objCurrentPlanTabs != null && objCurrentPlanTabs.getTabCount() > 0 && formPanel != null) {
+			if (objCurrentPlanTabs != null && formPanel != null) {
 				objCurrentPlanTabs.setTitleAt(0, formPanel.getPlanSourceTabName(finalName, this));
 				int diagramIdx = formPanel.getPlanDiagramTabIndex();
 				if (diagramIdx >= 0) {
@@ -2144,7 +2298,7 @@ public class PlanSourcePanel extends JPanel {
 		FormPanel formPanel = findFormPanel();
 		if (formPanel != null) {
 			Integer planId = formPanel.findPlanIdForSource(this);
-			if (planId == null) {
+			if (planId == null && formPanel.isSinglePlanSelected()) {
 				planId = formPanel.getSelectedPlanId();
 			}
 			if (planId != null) {
@@ -2315,7 +2469,13 @@ public class PlanSourcePanel extends JPanel {
 	/** Single selected plan — enough to run SQL against the server. */
 	private boolean canExecuteAgainstServer() {
 		FormPanel formPanel = findFormPanel();
-		return formPanel != null && formPanel.isSinglePlanSelected();
+		if (formPanel == null) {
+			return false;
+		}
+		if (formPanel.findPlanIdForSource(this) != null) {
+			return true;
+		}
+		return formPanel.isSinglePlanSelected();
 	}
 
 	/** Show JSON Plan Diagram needs usable JSON already in the field. */
@@ -2323,16 +2483,19 @@ public class PlanSourcePanel extends JPanel {
 		return canExecuteAgainstServer() && hasUsableJsonPlan();
 	}
 
-	/** FormPanel is a docking sibling of the tab strip, not a JSplitPane child anymore. */
+	/** FormPanel is in the docking shell; walk from this panel (not the hidden title sink). */
 	private FormPanel findFormPanel() {
-		if (objCurrentPlanTabs == null) {
-			return null;
+		if (owningFormPanel != null) {
+			return owningFormPanel;
 		}
-		Window window = SwingUtilities.getWindowAncestor(objCurrentPlanTabs);
-		if (window == null) {
-			return findFormPanelInHierarchy(objCurrentPlanTabs);
+		Window window = SwingUtilities.getWindowAncestor(this);
+		if (window != null) {
+			FormPanel found = findFormPanelInHierarchy(window);
+			if (found != null) {
+				return found;
+			}
 		}
-		return findFormPanelInHierarchy(window);
+		return findFormPanelInHierarchy(this);
 	}
 
 	private static FormPanel findFormPanelInHierarchy(Component root) {
@@ -2593,7 +2756,7 @@ public class PlanSourcePanel extends JPanel {
 
 	private void updatePlanSourceTabTitleAnonymizedSuffix() {
 		FormPanel formPanel = findFormPanel();
-		if (formPanel == null || objCurrentPlanTabs == null || objCurrentPlanTabs.getTabCount() == 0) {
+		if (formPanel == null || objCurrentPlanTabs == null) {
 			return;
 		}
 		String name = getPlanSourceFromQueryPlanNameField();

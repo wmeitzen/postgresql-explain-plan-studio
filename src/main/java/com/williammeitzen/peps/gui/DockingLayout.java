@@ -20,6 +20,8 @@ import bibliothek.gui.dock.common.CGrid;
 import bibliothek.gui.dock.common.CLocation;
 import bibliothek.gui.dock.common.DefaultSingleCDockable;
 import bibliothek.gui.dock.common.event.CDockableAdapter;
+import bibliothek.gui.dock.common.event.CDockableLocationEvent;
+import bibliothek.gui.dock.common.event.CDockableLocationListener;
 import bibliothek.gui.dock.common.intern.CDockable;
 import bibliothek.gui.dock.util.Priority;
 import bibliothek.gui.dock.util.TextManager;
@@ -65,7 +67,7 @@ public class DockingLayout {
 			}
 		};
 		documentsHost.add(documentsContent, BorderLayout.CENTER);
-		// No parent "Documents" title — the center is the plan workspace itself.
+		// Title shows the selected plan name or "Compare Plans" (updated from FormPanel).
 		documentsDockable = new DefaultSingleCDockable(ID_DOCUMENTS, "", documentsHost);
 		documentsDockable.setCloseable(false);
 		documentsDockable.setExternalizable(false);
@@ -81,12 +83,35 @@ public class DockingLayout {
 				syncViewMenuFromDockables();
 			}
 		});
+		documentsDockable.addCDockableLocationListener(new CDockableLocationListener() {
+			@Override
+			public void changed(CDockableLocationEvent event) {
+				syncDocumentsDockChrome();
+			}
+		});
 
 		if (!restoreLayout()) {
 			applyDefaultLayout();
 		}
-		// Saved layouts may still carry the old "Documents" title.
+		// Saved layouts may still carry an old static title; selection drives the caption.
 		documentsDockable.setTitleText("");
+		syncDocumentsDockChrome();
+	}
+
+	/** Plan name, {@code Compare Plans}, or empty when nothing is open. */
+	public void setDocumentsTitle(String title) {
+		documentsDockable.setTitleShown(true);
+		documentsDockable.setTitleText(title == null ? "" : title);
+		syncDocumentsDockChrome();
+	}
+
+	/**
+	 * Keep the plan label on the Documents <em>dock title bar</em> instead of a
+	 * Docking Frames stack tab above SQL / batch results.
+	 */
+	private void syncDocumentsDockChrome() {
+		documentsDockable.setTitleShown(true);
+		SwingUtilities.invokeLater(() -> SsmsDockingGuides.enforceTopTabs(control));
 	}
 
 	public static DockingLayout getInstance() {

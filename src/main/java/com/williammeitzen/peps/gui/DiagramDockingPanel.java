@@ -9,6 +9,8 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseWheelListener;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 
 import javax.swing.AbstractAction;
@@ -123,6 +125,17 @@ public class DiagramDockingPanel extends JPanel {
 	private boolean suppressVisibilityTracking;
 	private boolean suppressLayoutSave;
 	private boolean layoutSaveScheduled;
+
+	public List<SliderPanel> getSliderPanels() {
+		List<SliderPanel> panels = new ArrayList<>();
+		if (timeSliderPanel != null) {
+			panels.add(timeSliderPanel);
+		}
+		if (costSliderPanel != null) {
+			panels.add(costSliderPanel);
+		}
+		return panels;
+	}
 
 	public DiagramDockingPanel(PlanGraphPanel graphPanel, PlanDiagramToolbar toolbar, int wheelUnitIncrement) {
 		this(graphPanel, toolbar, wheelUnitIncrement, null);

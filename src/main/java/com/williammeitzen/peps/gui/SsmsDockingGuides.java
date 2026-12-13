@@ -22,6 +22,7 @@ import bibliothek.gui.DockTheme;
 import bibliothek.gui.Dockable;
 import bibliothek.gui.dock.StackDockStation;
 import bibliothek.gui.dock.common.CControl;
+import bibliothek.gui.dock.common.DefaultSingleCDockable;
 import bibliothek.gui.dock.common.intern.CDockable;
 import bibliothek.gui.dock.common.intern.CommonDockable;
 import bibliothek.gui.dock.control.DockRelocator;
@@ -115,10 +116,38 @@ public final class SsmsDockingGuides {
 				if (tabs.getTabPlacement() != JTabbedPane.TOP) {
 					tabs.setTabPlacement(JTabbedPane.TOP);
 				}
-				// Titles are hidden in stacks — put FlatLaf close X on the tabs instead.
-				installFlatClosableStackTabs(component, tabs);
+				if (isLonelyDocumentsStack(stack)) {
+					// Plan name belongs on the dock title bar, not a duplicate stack tab.
+					tabs.putClientProperty(FlatClientProperties.TABBED_PANE_HIDE_TAB_AREA_WITH_ONE_TAB,
+							Boolean.TRUE);
+					tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, Boolean.FALSE);
+				} else {
+					tabs.putClientProperty(FlatClientProperties.TABBED_PANE_HIDE_TAB_AREA_WITH_ONE_TAB,
+							Boolean.FALSE);
+					// Titles are hidden in stacks — put FlatLaf close X on the tabs instead.
+					installFlatClosableStackTabs(component, tabs);
+				}
 			}
 		}
+	}
+
+	/** Single-tab stack that only holds the center Documents dockable (plan workspace). */
+	private static boolean isLonelyDocumentsStack(StackDockStation stack) {
+		if (stack == null || stack.getDockableCount() != 1) {
+			return false;
+		}
+		return isDocumentsDockable(stack.getDockable(0));
+	}
+
+	private static boolean isDocumentsDockable(Dockable dockable) {
+		if (!(dockable instanceof CommonDockable common)) {
+			return false;
+		}
+		CDockable cDockable = common.getDockable();
+		if (!(cDockable instanceof DefaultSingleCDockable single)) {
+			return false;
+		}
+		return DockingLayout.ID_DOCUMENTS.equals(single.getUniqueId());
 	}
 
 	/**
