@@ -36,7 +36,10 @@ public class SsmsStationPaint implements StationPaint {
 				return;
 			}
 
-			Component comp = SsmsDockingGuideState.stationComponent(station);
+			Component comp = SsmsDockingGuideState.getHoverTarget();
+			if (comp == null) {
+				comp = SsmsDockingGuideState.stationComponent(station);
+			}
 			SsmsDockingGuideState.GuideLayout local = SsmsDockingGuideState.layoutInComponent(comp);
 			if (local == null) {
 				local = SsmsDockingGuideState.layoutIn(stationBounds);

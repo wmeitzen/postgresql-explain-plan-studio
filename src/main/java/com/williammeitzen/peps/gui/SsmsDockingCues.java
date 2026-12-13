@@ -98,16 +98,18 @@ public final class SsmsDockingCues {
 		int gap = Math.max(2, cell / 10);
 		int total = cell * 3 + gap * 2;
 		int origin = 0;
-		int pad = Math.max(3, cell / 8); // slightly larger hit target than the drawn cell
-		Rectangle center = inflate(cellRect(origin, total, cell, gap, 1, 1), pad);
+		int pad = Math.max(3, cell / 8);
+		// Larger center hit so stacking/tabbing is easier than accidental side splits.
+		int centerPad = Math.max(pad + 4, cell / 3);
+		Rectangle center = inflate(cellRect(origin, total, cell, gap, 1, 1), centerPad);
 		Rectangle top = inflate(cellRect(origin, total, cell, gap, 1, 0), pad);
 		Rectangle bottom = inflate(cellRect(origin, total, cell, gap, 1, 2), pad);
 		Rectangle left = inflate(cellRect(origin, total, cell, gap, 0, 1), pad);
 		Rectangle right = inflate(cellRect(origin, total, cell, gap, 2, 1), pad);
 
-		// Prefer side cues over center when the inflated regions overlap.
-		Direction[] order = { Direction.TOP, Direction.BOTTOM, Direction.LEFT, Direction.RIGHT, Direction.CENTER };
-		Rectangle[] rects = { top, bottom, left, right, center };
+		// Prefer CENTER when it overlaps inflated side cells — stacking is the hard target.
+		Direction[] order = { Direction.CENTER, Direction.TOP, Direction.BOTTOM, Direction.LEFT, Direction.RIGHT };
+		Rectangle[] rects = { center, top, bottom, left, right };
 		for (int i = 0; i < order.length; i++) {
 			if (!isAvailable(available, order[i])) {
 				continue;

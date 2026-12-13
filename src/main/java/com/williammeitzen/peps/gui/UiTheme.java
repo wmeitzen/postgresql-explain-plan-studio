@@ -181,6 +181,8 @@ public final class UiTheme {
 		}
 		// Show full tab titles instead of truncating with "..."
 		UIManager.put("TabbedPane.tabWidthMode", "preferred");
+		// Docking Frames stacks are JTabbedPanes — keep strips on top after LAF swaps.
+		UIManager.put("TabbedPane.tabPlacement", javax.swing.JTabbedPane.TOP);
 	}
 
 	private static void clearChromeOverrides() {

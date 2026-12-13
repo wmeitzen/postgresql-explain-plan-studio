@@ -6,16 +6,24 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.util.function.IntConsumer;
 
 import javax.swing.JComponent;
 import javax.swing.JLayeredPane;
+import javax.swing.JTabbedPane;
 import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
 
+import com.formdev.flatlaf.FlatClientProperties;
+
+import bibliothek.gui.DockController;
 import bibliothek.gui.DockStation;
 import bibliothek.gui.DockTheme;
 import bibliothek.gui.Dockable;
+import bibliothek.gui.dock.StackDockStation;
 import bibliothek.gui.dock.common.CControl;
+import bibliothek.gui.dock.common.intern.CDockable;
+import bibliothek.gui.dock.common.intern.CommonDockable;
 import bibliothek.gui.dock.control.DockRelocator;
 import bibliothek.gui.dock.control.relocator.Inserter;
 import bibliothek.gui.dock.control.relocator.InserterSource;
@@ -24,8 +32,11 @@ import bibliothek.gui.dock.control.relocator.VetoableDockRelocatorAdapter;
 import bibliothek.gui.dock.station.NoStationDropOperation;
 import bibliothek.gui.dock.station.StationDropItem;
 import bibliothek.gui.dock.station.StationDropOperation;
+import bibliothek.gui.dock.station.stack.StackDockComponent;
+import bibliothek.gui.dock.station.stack.tab.layouting.TabPlacement;
 import bibliothek.gui.dock.station.support.CombinerTarget;
 import bibliothek.gui.dock.displayer.DisplayerCombinerTarget;
+import bibliothek.gui.dock.util.Priority;
 
 /**
  * Installs SSMS-style vector docking cues and makes each cue an interactive drop
@@ -41,6 +52,7 @@ public final class SsmsDockingGuides {
 			return;
 		}
 		reapplyStationPaint(control);
+		enforceTopTabs(control);
 
 		DockRelocator relocator = control.getController().getRelocator();
 		installInserter(relocator, new CueInserter());
@@ -49,6 +61,9 @@ public final class SsmsDockingGuides {
 			public void dropped(bibliothek.gui.dock.control.relocator.DockRelocatorEvent event) {
 				CueOverlay.dismiss();
 				SsmsDockingGuideState.clear();
+				// New stacks created by combine can inherit a bottom tab strip until
+				// TAB_PLACEMENT is pushed onto the station explicitly.
+				enforceTopTabs(control);
 			}
 
 			@Override
@@ -65,6 +80,73 @@ public final class SsmsDockingGuides {
 			return;
 		}
 		control.putProperty(DockTheme.STATION_PAINT, new SsmsStationPaint());
+	}
+
+	/**
+	 * Keep stack tabs above content.
+	 * <p>
+	 * {@code DefaultStackDockComponent} constructs with {@code JTabbedPane.BOTTOM},
+	 * then relies on {@code setDockTabPlacement}. If the controller property is already
+	 * {@code TOP_OF_DOCKABLE}, calling {@code stack.setTabPlacement(TOP)} is a no-op and
+	 * the strip stays on the bottom — so we set the component directly.
+	 */
+	public static void enforceTopTabs(CControl control) {
+		if (control == null || control.getController() == null) {
+			return;
+		}
+		DockController controller = control.getController();
+		controller.getProperties().set(StackDockStation.TAB_PLACEMENT, TabPlacement.TOP_OF_DOCKABLE,
+				Priority.CLIENT);
+		for (DockStation station : controller.getRegister().listDockStations()) {
+			if (!(station instanceof StackDockStation stack)) {
+				continue;
+			}
+			// Force a property change in case listeners skipped the initial BOTTOM→TOP.
+			if (stack.getTabPlacement() == TabPlacement.TOP_OF_DOCKABLE) {
+				stack.setTabPlacement(TabPlacement.BOTTOM_OF_DOCKABLE);
+			}
+			stack.setTabPlacement(TabPlacement.TOP_OF_DOCKABLE);
+			StackDockComponent component = stack.getStackComponent();
+			if (component != null) {
+				component.setDockTabPlacement(TabPlacement.TOP_OF_DOCKABLE);
+			}
+			Component awt = component == null ? null : component.getComponent();
+			if (awt instanceof JTabbedPane tabs) {
+				if (tabs.getTabPlacement() != JTabbedPane.TOP) {
+					tabs.setTabPlacement(JTabbedPane.TOP);
+				}
+				// Titles are hidden in stacks — put FlatLaf close X on the tabs instead.
+				installFlatClosableStackTabs(component, tabs);
+			}
+		}
+	}
+
+	/**
+	 * Basic-theme stacks are plain {@link JTabbedPane}s, so Docking Frames' close
+	 * action only lived on the (now hidden) title bar. FlatLaf tab-close restores X.
+	 */
+	private static void installFlatClosableStackTabs(StackDockComponent component, JTabbedPane tabs) {
+		if (component == null || tabs == null) {
+			return;
+		}
+		if (Boolean.TRUE.equals(tabs.getClientProperty("peps.stackTabClose"))) {
+			return;
+		}
+		tabs.putClientProperty("peps.stackTabClose", Boolean.TRUE);
+		tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, Boolean.TRUE);
+		tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_CALLBACK, (IntConsumer) index -> {
+			if (index < 0 || index >= component.getTabCount()) {
+				return;
+			}
+			Dockable dockable = component.getDockableAt(index);
+			if (!(dockable instanceof CommonDockable common)) {
+				return;
+			}
+			CDockable cDockable = common.getDockable();
+			if (cDockable != null && cDockable.isCloseable()) {
+				cDockable.setVisible(false);
+			}
+		});
 	}
 
 	private static void installInserter(DockRelocator relocator, Inserter cueInserter) {
@@ -102,30 +184,39 @@ public final class SsmsDockingGuides {
 			StationDropItem item = source.getItem();
 			if (station == null || item == null) {
 				SsmsDockingGuideState.setActiveCue(null);
+				SsmsDockingGuideState.setHoverTarget(null);
 				return null;
 			}
 
-			Component hoverComp = SsmsDockingGuideState.stationComponent(station);
+			// Anchor cues to the leaf/stack under the pointer — not the whole split.
+			Component hoverComp = SsmsDockingGuideState.findHoverTarget(
+					station, item.getMouseX(), item.getMouseY());
+			SsmsDockingGuideState.setHoverTarget(hoverComp);
 			SsmsDockingGuideState.GuideLayout guide = SsmsDockingGuideState.layoutOnScreen(hoverComp);
-			if (guide == null) {
-				SsmsDockingGuideState.setActiveCue(null);
-				return null;
-			}
-
-			SsmsDockingCues.Direction cue = guide.hit(item.getMouseX(), item.getMouseY());
-			SsmsDockingGuideState.setActiveCue(cue);
+			SsmsDockingCues.Direction cue = guide == null
+					? null
+					: guide.hit(item.getMouseX(), item.getMouseY());
 			if (cue == null) {
+				cue = SsmsDockingGuideState.fallbackDirection(
+						hoverComp, item.getMouseX(), item.getMouseY());
+			}
+			SsmsDockingGuideState.setActiveCue(cue);
+			if (cue == null || hoverComp == null || !hoverComp.isShowing()) {
 				CueOverlay.dismiss();
 				return null;
 			}
 
-			DockStation dropStation = SsmsDockingGuideState.resolveDropStation(station, cue);
-			Component dropComp = SsmsDockingGuideState.stationComponent(dropStation);
-			if (dropStation == null || dropComp == null || !dropComp.isShowing()) {
+			DockStation dropStation = SsmsDockingGuideState.resolveDropStation(station, cue, hoverComp);
+			// Side drops need the split; CENTER over a stack uses the stack; CENTER
+			// combine uses the leaf bounds for the redirected mouse point.
+			Component edgeComp = cue == SsmsDockingCues.Direction.CENTER
+					? hoverComp
+					: SsmsDockingGuideState.stationComponent(dropStation);
+			if (dropStation == null || edgeComp == null || !edgeComp.isShowing()) {
 				return null;
 			}
 
-			Point edge = SsmsDockingGuideState.edgeMouseOnScreen(dropComp, cue);
+			Point edge = SsmsDockingGuideState.edgeMouseOnScreen(edgeComp, cue);
 			StationDropItem redirected = new StationDropItem(
 					edge.x,
 					edge.y,
@@ -144,7 +235,7 @@ public final class SsmsDockingGuides {
 
 			// Always wrap cue redirects. Same-side / no-effect drops paint nothing in DF;
 			// the wrapper keeps the cue overlay visible in those cases too.
-			return new CueFeedbackOperation(dropStation, item.getDockable(), dropComp, cue, prepared);
+			return new CueFeedbackOperation(dropStation, item.getDockable(), hoverComp, cue, prepared);
 		}
 	}
 

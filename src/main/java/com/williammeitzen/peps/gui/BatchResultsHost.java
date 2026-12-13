@@ -190,11 +190,12 @@ public class BatchResultsHost extends JPanel {
 			empty.setAlignmentX(Component.LEFT_ALIGNMENT);
 			add(empty);
 			setSpinning(false);
-			revalidate();
-			repaint();
 			if (sharedDiagram instanceof DiagramDockingPanel diagram) {
+				diagram.clearExplainPlanText();
 				diagram.setSuppressVisibilityTracking(false);
 			}
+			revalidate();
+			repaint();
 			return;
 		}
 		for (int i = 0; i < models.size(); i++) {
@@ -209,9 +210,33 @@ public class BatchResultsHost extends JPanel {
 		}
 		setSpinning(groups.stream().anyMatch(g -> g.running));
 		attachSharedDiagramClip();
+		syncEmbeddedExplainPlanText(models);
 		revalidateAncestors();
 		repaint();
 		repairSharedDiagramTitles();
+	}
+
+	/**
+	 * Push the shared-diagram batch's JSON/Text Explain Plan into the diagram's
+	 * right-hand dock stack (next to Properties / SQL) instead of a peer tab.
+	 */
+	private void syncEmbeddedExplainPlanText(List<BatchGroupModel> models) {
+		if (!(sharedDiagram instanceof DiagramDockingPanel diagram)) {
+			return;
+		}
+		if (models != null) {
+			for (BatchGroupModel model : models) {
+				if (model != null && model.hostSharedDiagram && model.planText != null
+						&& !model.planText.isBlank()) {
+					String title = model.planTabTitle != null && !model.planTabTitle.isBlank()
+							? model.planTabTitle
+							: planTabTitleFor(model.planText);
+					diagram.setExplainPlanText(title, model.planText);
+					return;
+				}
+			}
+		}
+		diagram.clearExplainPlanText();
 	}
 
 	private static boolean hostsSharedDiagram(List<BatchGroupModel> models) {
@@ -395,11 +420,17 @@ public class BatchResultsHost extends JPanel {
 			tabs.addTab(TAB_ANONYMIZED_SQL, new JScrollPane(anonymizedArea));
 		}
 		String planTabTitle = null;
+		// Shared diagram embeds JSON/Text Explain Plan beside Properties/SQL — skip the
+		// outer peer tab so Diagram fills the batch group without a side-by-side strip.
+		boolean embedPlanInDiagram = model.hostSharedDiagram && model.planText != null
+				&& !model.planText.isBlank();
 		if (model.planText != null) {
 			planTabTitle = model.planTabTitle != null && !model.planTabTitle.isBlank()
 					? model.planTabTitle
 					: planTabTitleFor(model.planText);
-			tabs.addTab(planTabTitle, new JScrollPane(readOnlyArea(model.planText)));
+			if (!embedPlanInDiagram) {
+				tabs.addTab(planTabTitle, new JScrollPane(readOnlyArea(model.planText)));
+			}
 		}
 		JPanel diagramHost = null;
 		if (model.showDiagramTab) {

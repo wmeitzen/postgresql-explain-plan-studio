@@ -51,14 +51,57 @@ public class SliderPanel extends JPanel implements Scrollable {
 	private static final long serialVersionUID = 1L;
 
 	private static final int SLIDER_PREFERRED_WIDTH = 600;
-	private static final int SLIDER_PREFERRED_HEIGHT = 72;
+	/** Track + painted tick labels under the thumb (needs room below the line). */
+	private static final int SLIDER_PREFERRED_HEIGHT = 84;
+	private static final int THUMB_VALUE_TRACK_HEIGHT = 20;
+	private static final int THUMB_VALUE_TRACK_WIDTH = 52;
+	/**
+	 * Historical value→ruler band (thumb + slider preferred + packing). Windows subtracts
+	 * {@link #WINDOWS_RULER_BOTTOM_DEAD_SPACE} (DPI-scaled) so the dock floor sits flush
+	 * under the tick labels.
+	 */
+	private static final int PANEL_SLIDER_BAND_HEIGHT_BASE =
+			THUMB_VALUE_TRACK_HEIGHT + SLIDER_PREFERRED_HEIGHT + 12;
+	/** Empty strip under tick labels on Windows (screenshot-measured at 100% UI scale). */
+	private static final int WINDOWS_RULER_BOTTOM_DEAD_SPACE = 21;
 	/** Room for tick labels + track/thumb + current-value column in portrait. */
 	private static final int SLIDER_VERTICAL_PREFERRED_WIDTH = 168;
 	/** Do not let the side dock shrink past the vertical thumb/labels. */
 	public static final int PANEL_MINIMUM_WIDTH = 168;
-	private static final int PANEL_COMPACT_HEIGHT = 140;
-	private static final int THUMB_VALUE_TRACK_HEIGHT = 18;
-	private static final int THUMB_VALUE_TRACK_WIDTH = 52;
+	/** Landscape GridBag top inset around the slider host (bottom packs to 0). */
+	private static final int LANDSCAPE_BAND_TOP_INSET = 2;
+	/**
+	 * Extra space for the stack tab strip above the content band. SplitDockStation leaf
+	 * minimums should use {@code panelSliderBandHeight() + PANEL_SLIDER_TAB_STRIP}.
+	 */
+	public static final int PANEL_SLIDER_TAB_STRIP = 36;
+
+	/**
+	 * Height of the <em>content inside</em> a slider tab (not including the tab strip):
+	 * current-value label through the tick/ruler labels. OS/DPI-aware.
+	 */
+	public static int panelSliderBandHeight() {
+		int h = PANEL_SLIDER_BAND_HEIGHT_BASE;
+		if (isWindowsOs()) {
+			h -= com.formdev.flatlaf.util.UIScale.scale(WINDOWS_RULER_BOTTOM_DEAD_SPACE);
+		}
+		return Math.max(THUMB_VALUE_TRACK_HEIGHT + 40, h);
+	}
+
+	/** Landscape track+labels height that fills {@link #panelSliderBandHeight()}. */
+	private static int landscapeSliderPreferredHeight() {
+		return Math.max(48,
+				panelSliderBandHeight() - THUMB_VALUE_TRACK_HEIGHT - LANDSCAPE_BAND_TOP_INSET);
+	}
+
+	/** Preferred compact panel height when showing the landscape slider band. */
+	private static int panelCompactHeight() {
+		return panelSliderBandHeight();
+	}
+
+	private static boolean isWindowsOs() {
+		return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+	}
 	private static final String TIME_MODE_LABEL_FULL = "Time Difference Slider";
 	private static final String COST_MODE_LABEL_FULL = "Cost Slider";
 	/** Longest → shortest radio labels; pick the longest pair that fits the row. */
@@ -133,8 +176,8 @@ public class SliderPanel extends JPanel implements Scrollable {
 	public SliderPanel(PlanGraphPanel graphPanel, Integer fixedSliderType) {
 		planGraphPanel = graphPanel;
 		this.fixedSliderType = fixedSliderType;
-		setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, PANEL_COMPACT_HEIGHT));
-		setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, PANEL_COMPACT_HEIGHT));
+		setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, panelCompactHeight()));
+		setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, panelCompactHeight()));
 
 		//createComponents_OLD();
 		createComponents();
@@ -502,7 +545,10 @@ public class SliderPanel extends JPanel implements Scrollable {
 			rebuildSliderHost(isPortraitLayout());
 
 			gc.gridy++;
-			gc.insets = new Insets(2, 8, 6, 8);
+			// Landscape: pack flush under ruler labels (no bottom dead space). Portrait keeps a little air.
+			gc.insets = isPortraitLayout()
+					? new Insets(2, 8, 6, 8)
+					: new Insets(LANDSCAPE_BAND_TOP_INSET, 8, 0, 8);
 			if (isPortraitLayout()) {
 				gc.fill = GridBagConstraints.BOTH;
 				gc.weightx = 1;
@@ -713,16 +759,17 @@ public class SliderPanel extends JPanel implements Scrollable {
 			thumbValueTrack.setPreferredSize(new Dimension(THUMB_VALUE_TRACK_WIDTH, 10));
 			sliderHost.add(thumbValueTrack, BorderLayout.EAST);
 			sliderHost.add(spanSlider, BorderLayout.CENTER);
-			setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, PANEL_COMPACT_HEIGHT));
+			setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, panelCompactHeight()));
 			setPreferredSize(new Dimension(SLIDER_VERTICAL_PREFERRED_WIDTH, SLIDER_PREFERRED_WIDTH));
 		} else {
-			spanSlider.setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, SLIDER_PREFERRED_HEIGHT));
-			spanSlider.setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, SLIDER_PREFERRED_HEIGHT));
+			int sliderH = landscapeSliderPreferredHeight();
+			spanSlider.setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, sliderH));
+			spanSlider.setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, sliderH));
 			thumbValueTrack.setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, THUMB_VALUE_TRACK_HEIGHT));
 			sliderHost.add(thumbValueTrack, BorderLayout.NORTH);
 			sliderHost.add(spanSlider, BorderLayout.CENTER);
-			setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, PANEL_COMPACT_HEIGHT));
-			setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, PANEL_COMPACT_HEIGHT));
+			setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, panelCompactHeight()));
+			setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, panelCompactHeight()));
 		}
 		sliderHost.revalidate();
 	}
@@ -920,8 +967,22 @@ public class SliderPanel extends JPanel implements Scrollable {
 	}
 
 	@Override
+	public Dimension getMinimumSize() {
+		// Enforce the value→ruler band for landscape fixed tabs; portrait keeps a taller min.
+		if (fixedSliderType != null && !isPortraitLayout()) {
+			return new Dimension(PANEL_MINIMUM_WIDTH, panelSliderBandHeight());
+		}
+		Dimension set = super.getMinimumSize();
+		if (set == null) {
+			return new Dimension(PANEL_MINIMUM_WIDTH, panelCompactHeight());
+		}
+		return new Dimension(Math.max(PANEL_MINIMUM_WIDTH, set.width),
+				Math.max(panelCompactHeight(), set.height));
+	}
+
+	@Override
 	public Dimension getPreferredScrollableViewportSize() {
-		return new Dimension(SLIDER_PREFERRED_WIDTH, PANEL_COMPACT_HEIGHT);
+		return new Dimension(SLIDER_PREFERRED_WIDTH, panelCompactHeight());
 	}
 
 	@Override

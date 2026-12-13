@@ -17,6 +17,7 @@ import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 
@@ -42,14 +43,15 @@ import bibliothek.util.xml.XIO;
 
 /**
  * Nested docking host for a single Plan Diagram tab: Graph, Properties, SQL,
- * Sliders, and Zoom (default: Zoom to the right of Sliders) can be rearranged
- * only inside this panel (no float out to the desktop).
+ * Explain Plan text, Sliders, and Zoom (default: Zoom to the right of Sliders)
+ * can be rearranged only inside this panel (no float out to the desktop).
  * Layout XML is shared via {@code config.diagram_docking_layout}.
  * <p>
  * While {@link #AUXILIARY_DIAGRAM_DOCKS_ENABLED} is false, Zoom stays hidden.
  * {@link #PROPERTIES_DOCK_ENABLED} shows Properties on the right of the graph
  * (F4 toggles). {@link #SQL_DOCK_ENABLED} stacks SQL with Properties.
- * {@link #SLIDERS_DOCK_ENABLED} shows Sliders under the graph.
+ * {@link #PLAN_TEXT_DOCK_ENABLED} stacks JSON/Text Explain Plan with Properties
+ * and SQL. {@link #SLIDERS_DOCK_ENABLED} shows Sliders under the graph.
  */
 public class DiagramDockingPanel extends JPanel {
 
@@ -79,6 +81,12 @@ public class DiagramDockingPanel extends JPanel {
 	 */
 	public static final boolean SLIDERS_DOCK_ENABLED = true;
 
+	/**
+	 * JSON / Text Explain Plan stacked with Properties and SQL on the right.
+	 * Content is pushed from {@link BatchResultsHost} for the shared diagram batch.
+	 */
+	public static final boolean PLAN_TEXT_DOCK_ENABLED = true;
+
 	/** Stable IDs so layout XML restores across sessions and new plan tabs. */
 	private static final String ID_GRAPH = "diagram-graph";
 	private static final String ID_ZOOM = "diagram-zoom";
@@ -87,12 +95,14 @@ public class DiagramDockingPanel extends JPanel {
 	private static final String ID_TIME_SLIDER = "diagram-time-slider";
 	private static final String ID_COST_SLIDER = "diagram-cost-slider";
 	private static final String ID_SQL = "diagram-sql";
+	private static final String ID_PLAN_TEXT = "diagram-plan-text";
 
 	private final CControl control;
 	private final PlanDiagramToolbar toolbar;
 	private final PlanGraphPanel graphPanel;
 	private final DiagramFindBar findBar;
 	private final DiagramSqlPanel sqlPanel;
+	private final JTextArea planTextArea;
 	private final DefaultSingleCDockable graphDockable;
 	private final DefaultSingleCDockable propertiesDockable;
 	private final DefaultSingleCDockable timeSliderDockable;
@@ -100,6 +110,7 @@ public class DiagramDockingPanel extends JPanel {
 	private final SliderPanel timeSliderPanel;
 	private final SliderPanel costSliderPanel;
 	private final DefaultSingleCDockable sqlDockable;
+	private final DefaultSingleCDockable planTextDockable;
 	private final DefaultSingleCDockable zoomDockable;
 	private Runnable viewMenuSyncHook;
 
@@ -108,6 +119,7 @@ public class DiagramDockingPanel extends JPanel {
 	private boolean wantProperties = true;
 	private boolean wantSliders = true;
 	private boolean wantSql = true;
+	private boolean wantPlanText = false;
 	private boolean suppressVisibilityTracking;
 	private boolean suppressLayoutSave;
 	private boolean layoutSaveScheduled;
@@ -152,8 +164,16 @@ public class DiagramDockingPanel extends JPanel {
 		control.getThemes().select(bibliothek.gui.dock.common.theme.ThemeMap.KEY_BASIC_THEME);
 		installTallSplitTitles(control);
 		// Match other panes: stack tabs above content (Properties | SQL).
-		control.putProperty(StackDockStation.TAB_PLACEMENT, TabPlacement.TOP_OF_DOCKABLE);
+		control.getController().getProperties().set(
+				StackDockStation.TAB_PLACEMENT, TabPlacement.TOP_OF_DOCKABLE, Priority.CLIENT);
 		SsmsDockingGuides.install(control);
+		control.getController().getRelocator().addVetoableDockRelocatorListener(
+				new bibliothek.gui.dock.control.relocator.VetoableDockRelocatorAdapter() {
+					@Override
+					public void dropped(bibliothek.gui.dock.control.relocator.DockRelocatorEvent event) {
+						SwingUtilities.invokeLater(() -> syncStackedTitleBars());
+					}
+				});
 		installShortActionTexts(control);
 
 		JScrollPane graphScroll = new JScrollPane(graphPanel,
@@ -195,6 +215,18 @@ public class DiagramDockingPanel extends JPanel {
 		JScrollPane sqlScroll = sqlPanel.getScrollPane();
 		sqlScroll.setMinimumSize(new Dimension(320, 180));
 		sqlScroll.setPreferredSize(new Dimension(420, 480));
+
+		planTextArea = new JTextArea();
+		planTextArea.setEditable(false);
+		planTextArea.setLineWrap(true);
+		planTextArea.setWrapStyleWord(true);
+		planTextArea.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 12));
+		planTextArea.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+		Utils.installCrossPlatformEditBindings(planTextArea);
+		JScrollPane planTextScroll = new JScrollPane(planTextArea,
+				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+		planTextScroll.setMinimumSize(new Dimension(320, 180));
+		planTextScroll.setPreferredSize(new Dimension(420, 480));
 
 		graphDockable = createInnerDockable(ID_GRAPH, "Plan Diagram", graphScroll);
 		graphDockable.setCloseable(false);
@@ -239,12 +271,15 @@ public class DiagramDockingPanel extends JPanel {
 		timeSliderDockable = createInnerDockable(ID_TIME_SLIDER, "Time Difference Slider", timeSliderScroll);
 		costSliderDockable = createInnerDockable(ID_COST_SLIDER, "Cost Slider", costSliderScroll);
 		sqlDockable = createInnerDockable(ID_SQL, "SQL", sqlPanel);
+		planTextDockable = createInnerDockable(ID_PLAN_TEXT, BatchResultsHost.TAB_JSON_EXPLAIN, planTextScroll);
 		propertiesDockable.addCDockableStateListener(visibilitySyncListener(() -> wantProperties = propertiesDockable.isVisible()));
 		timeSliderDockable.addCDockableStateListener(visibilitySyncListener(
 				() -> wantSliders = isEitherSliderDockParented()));
 		costSliderDockable.addCDockableStateListener(visibilitySyncListener(
 				() -> wantSliders = isEitherSliderDockParented()));
 		sqlDockable.addCDockableStateListener(visibilitySyncListener(() -> wantSql = sqlDockable.isVisible()));
+		planTextDockable.addCDockableStateListener(visibilitySyncListener(
+				() -> wantPlanText = planTextDockable.isVisible()));
 
 		control.addDockable(graphDockable);
 		if (zoomDockable != null) {
@@ -254,6 +289,7 @@ public class DiagramDockingPanel extends JPanel {
 		control.addDockable(timeSliderDockable);
 		control.addDockable(costSliderDockable);
 		control.addDockable(sqlDockable);
+		control.addDockable(planTextDockable);
 
 		// Stack tab click selects/focuses the dockable; SHOWING_CHANGED is unreliable for DF stacks.
 		control.getController().addDockableSelectionListener(event -> {
@@ -285,6 +321,7 @@ public class DiagramDockingPanel extends JPanel {
 		installLayoutPersistenceListeners(timeSliderDockable);
 		installLayoutPersistenceListeners(costSliderDockable);
 		installLayoutPersistenceListeners(sqlDockable);
+		installLayoutPersistenceListeners(planTextDockable);
 		if (zoomDockable != null) {
 			installLayoutPersistenceListeners(zoomDockable);
 		}
@@ -294,6 +331,7 @@ public class DiagramDockingPanel extends JPanel {
 			wantProperties = true;
 			wantSliders = true;
 			wantSql = true;
+			wantPlanText = PLAN_TEXT_DOCK_ENABLED;
 			boolean restored = restoreLayout();
 			if (!restored) {
 				redeployDefaultLayout();
@@ -306,6 +344,7 @@ public class DiagramDockingPanel extends JPanel {
 			wantProperties = PROPERTIES_DOCK_ENABLED;
 			wantSliders = SLIDERS_DOCK_ENABLED;
 			wantSql = SQL_DOCK_ENABLED;
+			wantPlanText = false;
 			redeployDefaultLayout();
 			if (toolbar != null) {
 				toolbar.setZoomSliderCheckboxSelected(false);
@@ -336,6 +375,10 @@ public class DiagramDockingPanel extends JPanel {
 		wantProperties = AUXILIARY_DIAGRAM_DOCKS_ENABLED || PROPERTIES_DOCK_ENABLED;
 		wantSliders = AUXILIARY_DIAGRAM_DOCKS_ENABLED || SLIDERS_DOCK_ENABLED;
 		wantSql = AUXILIARY_DIAGRAM_DOCKS_ENABLED || SQL_DOCK_ENABLED;
+		// Plan text stays off until BatchResultsHost pushes EXPLAIN output.
+		wantPlanText = false;
+		planTextArea.setText("");
+		planTextDockable.setTitleText(BatchResultsHost.TAB_JSON_EXPLAIN);
 		redeployDefaultLayout();
 		if (AUXILIARY_DIAGRAM_DOCKS_ENABLED) {
 			saveLayout();
@@ -461,12 +504,70 @@ public class DiagramDockingPanel extends JPanel {
 		wantProperties = propertiesDockable.isVisible();
 		wantSliders = isEitherSliderDockParented();
 		wantSql = sqlDockable.isVisible();
+		wantPlanText = planTextDockable.isVisible();
 		if (zoomDockable != null) {
 			wantZoom = zoomDockable.isVisible();
 			if (toolbar != null) {
 				toolbar.setZoomSliderCheckboxSelected(wantZoom);
 			}
 		}
+	}
+
+	/**
+	 * Show the explain-plan payload (JSON or text) in the right-hand dock stack next
+	 * to Properties / SQL. Called from {@link BatchResultsHost} for the shared diagram.
+	 */
+	public void setExplainPlanText(String title, String text) {
+		if (!PLAN_TEXT_DOCK_ENABLED || text == null || text.isBlank()) {
+			clearExplainPlanText();
+			return;
+		}
+		String dockTitle = (title == null || title.isBlank())
+				? BatchResultsHost.planTabTitleFor(text)
+				: title;
+		planTextArea.setText(text);
+		planTextArea.setCaretPosition(0);
+		planTextDockable.setTitleText(dockTitle);
+		wantPlanText = true;
+		suppressVisibilityTracking = true;
+		try {
+			ensureDockedInStation();
+			refreshOfficialDockTitles();
+		} finally {
+			suppressVisibilityTracking = false;
+		}
+		fireViewMenuSync();
+	}
+
+	/** Hide the explain-plan dock when no plan payload is available. */
+	public void clearExplainPlanText() {
+		planTextArea.setText("");
+		planTextDockable.setTitleText(BatchResultsHost.TAB_JSON_EXPLAIN);
+		if (!wantPlanText && planTextDockable.intern().getDockParent() == null) {
+			return;
+		}
+		wantPlanText = false;
+		suppressVisibilityTracking = true;
+		try {
+			if (planTextDockable.isVisible()) {
+				planTextDockable.setVisible(false);
+			} else {
+				bibliothek.gui.Dockable dockable = planTextDockable.intern();
+				bibliothek.gui.DockStation parent = dockable.getDockParent();
+				if (parent != null) {
+					parent.drag(dockable);
+				}
+			}
+			ensureDockedInStation();
+			refreshOfficialDockTitles();
+		} finally {
+			suppressVisibilityTracking = false;
+		}
+		fireViewMenuSync();
+	}
+
+	public boolean isPlanTextVisible() {
+		return PLAN_TEXT_DOCK_ENABLED && planTextDockable.intern().getDockParent() != null;
 	}
 
 	private void installLayoutPersistenceListeners(DefaultSingleCDockable dockable) {
@@ -476,15 +577,46 @@ public class DiagramDockingPanel extends JPanel {
 		dockable.addCDockableLocationListener(new CDockableLocationListener() {
 			@Override
 			public void changed(CDockableLocationEvent event) {
-				if (suppressLayoutSave || suppressVisibilityTracking) {
+				if (event == null) {
 					return;
 				}
-				if (event == null) {
+				// Tabs already name the panel — drop the inner title when stacked.
+				SwingUtilities.invokeLater(() -> syncStackedTitleBars());
+				if (suppressLayoutSave || suppressVisibilityTracking) {
 					return;
 				}
 				scheduleSaveLayout();
 			}
 		});
+	}
+
+	/**
+	 * Hide the Basic-theme title bar when a dockable sits in a {@link StackDockStation}
+	 * (the tab strip is enough). Keep the title when alone in a split leaf so drag /
+	 * maximize / close still have a handle.
+	 */
+	private void syncStackedTitleBars() {
+		syncTitleBarForParent(graphDockable);
+		syncTitleBarForParent(propertiesDockable);
+		syncTitleBarForParent(timeSliderDockable);
+		syncTitleBarForParent(costSliderDockable);
+		syncTitleBarForParent(sqlDockable);
+		syncTitleBarForParent(planTextDockable);
+		if (zoomDockable != null) {
+			syncTitleBarForParent(zoomDockable);
+		}
+	}
+
+	private static void syncTitleBarForParent(DefaultSingleCDockable dockable) {
+		if (dockable == null) {
+			return;
+		}
+		bibliothek.gui.DockStation parent = dockable.intern().getDockParent();
+		boolean stacked = parent instanceof StackDockStation;
+		if (dockable.isTitleShown() == !stacked) {
+			return;
+		}
+		dockable.setTitleShown(!stacked);
 	}
 
 	private void scheduleSaveLayout() {
@@ -517,19 +649,19 @@ public class DiagramDockingPanel extends JPanel {
 				deployGraphPropertiesSliders(grid);
 				return;
 			}
+			final double sliderH = 2.2;
+			final double graphH = 3.8;
 			if (zoomDockable != null) {
-				grid.add(0, 0, 4.7, 4.6, graphDockable);
-				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
-				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 4.6, 4.0, 1.4, timeSliderDockable, costSliderDockable);
-				grid.select(0, 4.6, 4.0, 1.4, timeSliderDockable);
-				grid.add(4.0, 4.6, 0.7, 1.4, zoomDockable);
+				grid.add(0, 0, 4.7, graphH, graphDockable);
+				addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, true, true, wantPlanText);
+				grid.add(0, graphH, 4.0, sliderH, timeSliderDockable, costSliderDockable);
+				grid.select(0, graphH, 4.0, sliderH, timeSliderDockable);
+				grid.add(4.0, graphH, 0.7, sliderH, zoomDockable);
 			} else {
-				grid.add(0, 0, 4.7, 4.6, graphDockable);
-				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
-				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
-				grid.add(0, 4.6, 4.7, 1.4, timeSliderDockable, costSliderDockable);
-				grid.select(0, 4.6, 4.7, 1.4, timeSliderDockable);
+				grid.add(0, 0, 4.7, graphH, graphDockable);
+				addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, true, true, wantPlanText);
+				grid.add(0, graphH, 4.7, sliderH, timeSliderDockable, costSliderDockable);
+				grid.select(0, graphH, 4.7, sliderH, timeSliderDockable);
 			}
 			control.getContentArea().deploy(grid);
 
@@ -537,12 +669,15 @@ public class DiagramDockingPanel extends JPanel {
 			propertiesDockable.setVisible(wantProperties);
 			setSliderDockablesVisible(wantSliders);
 			sqlDockable.setVisible(wantSql);
+			planTextDockable.setVisible(wantPlanText);
 			if (zoomDockable != null) {
 				zoomDockable.setVisible(wantZoom);
 				if (toolbar != null) {
 					toolbar.setZoomSliderCheckboxSelected(wantZoom);
 				}
 			}
+			applySliderLeafMinimums();
+			SwingUtilities.invokeLater(this::ensureSliderContentBandHeight);
 		} finally {
 			if (!nestedSuppress) {
 				suppressVisibilityTracking = false;
@@ -615,6 +750,9 @@ public class DiagramDockingPanel extends JPanel {
 		}
 		if (!SQL_DOCK_ENABLED || !wantSql) {
 			sqlDockable.setVisible(false);
+		}
+		if (!PLAN_TEXT_DOCK_ENABLED || !wantPlanText) {
+			planTextDockable.setVisible(false);
 		}
 		if (zoomDockable != null) {
 			zoomDockable.setVisible(false);
@@ -747,6 +885,7 @@ public class DiagramDockingPanel extends JPanel {
 		UiTheme.applyDockableColors(timeSliderDockable.getColors());
 		UiTheme.applyDockableColors(costSliderDockable.getColors());
 		UiTheme.applyDockableColors(sqlDockable.getColors());
+		UiTheme.applyDockableColors(planTextDockable.getColors());
 		if (zoomDockable != null) {
 			UiTheme.applyDockableColors(zoomDockable.getColors());
 		}
@@ -759,6 +898,7 @@ public class DiagramDockingPanel extends JPanel {
 		if (sqlPanel != null) {
 			sqlPanel.applyThemeSurfaces();
 		}
+		SsmsDockingGuides.enforceTopTabs(control);
 		revalidate();
 		repaint();
 	}
@@ -786,17 +926,12 @@ public class DiagramDockingPanel extends JPanel {
 			// Do not select() the theme here. That reinstalls the theme and drops
 			// DockTheme.STATION_PAINT, which is the drop-preview boxes.
 			SsmsDockingGuides.reapplyStationPaint(control);
+			SsmsDockingGuides.enforceTopTabs(control);
 			// Execute can leave the panes painted while Dockable.getDockParent() is null.
 			// Drags then never start, so the preview boxes never appear.
 			ensureDockedInStation();
-			graphDockable.setTitleShown(true);
-			propertiesDockable.setTitleShown(true);
-			timeSliderDockable.setTitleShown(true);
-			costSliderDockable.setTitleShown(true);
-			sqlDockable.setTitleShown(true);
-			if (zoomDockable != null) {
-				zoomDockable.setTitleShown(true);
-			}
+			applySliderLeafMinimums();
+			syncStackedTitleBars();
 			refreshOfficialDockTitles();
 		} catch (RuntimeException ex) {
 			System.err.println("ensureDockTitlesVisible: " + ex);
@@ -806,6 +941,7 @@ public class DiagramDockingPanel extends JPanel {
 			layoutRepairInProgress = false;
 		}
 		syncThemeColors();
+		SwingUtilities.invokeLater(this::ensureSliderContentBandHeight);
 		revalidate();
 		repaint();
 	}
@@ -856,40 +992,30 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	/**
-	 * Graph on the left, Properties/SQL full height on the right, Sliders under the
-	 * graph. Zoom stays hidden.
+	 * Graph on the left, Properties/SQL/Explain Plan full height on the right,
+	 * Sliders under the graph. Zoom stays hidden.
 	 */
 	private void deployGraphPropertiesSliders(CGrid grid) {
 		boolean props = PROPERTIES_DOCK_ENABLED && wantProperties;
 		boolean sql = SQL_DOCK_ENABLED && wantSql;
+		boolean planText = PLAN_TEXT_DOCK_ENABLED && wantPlanText;
 		boolean sliders = SLIDERS_DOCK_ENABLED && wantSliders;
-		boolean right = props || sql;
+		boolean right = props || sql || planText;
+		// Bottom strip: tab row + value→ruler band (larger share so content is not clipped).
+		final double sliderH = 2.2;
+		final double graphH = 3.8;
 		if (right && sliders) {
-			grid.add(0, 0, 4.7, 4.6, graphDockable);
-			if (props && sql) {
-				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable, sqlDockable);
-				grid.select(4.7, 0, 2.0, 6.0, propertiesDockable);
-			} else if (props) {
-				grid.add(4.7, 0, 2.0, 6.0, propertiesDockable);
-			} else {
-				grid.add(4.7, 0, 2.0, 6.0, sqlDockable);
-			}
-			grid.add(0, 4.6, 4.7, 1.4, timeSliderDockable, costSliderDockable);
-			grid.select(0, 4.6, 4.7, 1.4, timeSliderDockable);
+			grid.add(0, 0, 4.7, graphH, graphDockable);
+			addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, props, sql, planText);
+			grid.add(0, graphH, 4.7, sliderH, timeSliderDockable, costSliderDockable);
+			grid.select(0, graphH, 4.7, sliderH, timeSliderDockable);
 		} else if (right) {
 			grid.add(0, 0, 4.7, 1.0, graphDockable);
-			if (props && sql) {
-				grid.add(4.7, 0, 2.0, 1.0, propertiesDockable, sqlDockable);
-				grid.select(4.7, 0, 2.0, 1.0, propertiesDockable);
-			} else if (props) {
-				grid.add(4.7, 0, 2.0, 1.0, propertiesDockable);
-			} else {
-				grid.add(4.7, 0, 2.0, 1.0, sqlDockable);
-			}
+			addRightInspectorStack(grid, 4.7, 0, 2.0, 1.0, props, sql, planText);
 		} else if (sliders) {
-			grid.add(0, 0, 1, 4.6, graphDockable);
-			grid.add(0, 4.6, 1, 1.4, timeSliderDockable, costSliderDockable);
-			grid.select(0, 4.6, 1, 1.4, timeSliderDockable);
+			grid.add(0, 0, 1, graphH, graphDockable);
+			grid.add(0, graphH, 1, sliderH, timeSliderDockable, costSliderDockable);
+			grid.select(0, graphH, 1, sliderH, timeSliderDockable);
 		} else {
 			grid.add(0, 0, 1, 1, graphDockable);
 		}
@@ -897,6 +1023,7 @@ public class DiagramDockingPanel extends JPanel {
 		graphDockable.setVisible(true);
 		propertiesDockable.setVisible(props);
 		sqlDockable.setVisible(sql);
+		planTextDockable.setVisible(planText);
 		setSliderDockablesVisible(sliders);
 		if (zoomDockable != null) {
 			zoomDockable.setVisible(false);
@@ -905,6 +1032,31 @@ public class DiagramDockingPanel extends JPanel {
 			}
 		}
 		ensureDockControllerAttached();
+		applySliderLeafMinimums();
+		SsmsDockingGuides.enforceTopTabs(control);
+		syncStackedTitleBars();
+		SwingUtilities.invokeLater(this::ensureSliderContentBandHeight);
+	}
+
+	/** Stack Properties / SQL / Explain Plan in the right-hand inspector column. */
+	private void addRightInspectorStack(CGrid grid, double x, double y, double w, double h,
+			boolean props, boolean sql, boolean planText) {
+		java.util.ArrayList<DefaultSingleCDockable> stack = new java.util.ArrayList<>(3);
+		if (props) {
+			stack.add(propertiesDockable);
+		}
+		if (sql) {
+			stack.add(sqlDockable);
+		}
+		if (planText) {
+			stack.add(planTextDockable);
+		}
+		if (stack.isEmpty()) {
+			return;
+		}
+		DefaultSingleCDockable[] arr = stack.toArray(DefaultSingleCDockable[]::new);
+		grid.add(x, y, w, h, arr);
+		grid.select(x, y, w, h, props ? propertiesDockable : arr[0]);
 	}
 
 	/**
@@ -916,16 +1068,20 @@ public class DiagramDockingPanel extends JPanel {
 		bibliothek.gui.Dockable graph = graphDockable.intern();
 		bibliothek.gui.Dockable properties = propertiesDockable.intern();
 		bibliothek.gui.Dockable sql = sqlDockable.intern();
+		bibliothek.gui.Dockable planText = planTextDockable.intern();
 		bibliothek.gui.Dockable timeSlider = timeSliderDockable.intern();
 		bibliothek.gui.Dockable costSlider = costSliderDockable.intern();
 		boolean graphIn = graph.getDockParent() != null;
 		boolean propertiesIn = properties.getDockParent() != null;
 		boolean sqlNeeded = !AUXILIARY_DIAGRAM_DOCKS_ENABLED && SQL_DOCK_ENABLED && wantSql;
 		boolean sqlIn = sql.getDockParent() != null;
+		boolean planTextNeeded = !AUXILIARY_DIAGRAM_DOCKS_ENABLED && PLAN_TEXT_DOCK_ENABLED && wantPlanText;
+		boolean planTextIn = planText.getDockParent() != null;
 		boolean slidersNeeded = !AUXILIARY_DIAGRAM_DOCKS_ENABLED && SLIDERS_DOCK_ENABLED && wantSliders;
 		boolean slidersIn = isEitherSliderDockParented();
 		boolean stacked = isPropertiesStackedVertically();
 		if (graphIn && (!wantProperties || propertiesIn) && (!sqlNeeded || sqlIn)
+				&& (!planTextNeeded || planTextIn)
 				&& (!slidersNeeded || slidersIn) && !stacked) {
 			return;
 		}
@@ -937,6 +1093,9 @@ public class DiagramDockingPanel extends JPanel {
 		}
 		if (sqlIn && sql.getDockParent() != null) {
 			sql.getDockParent().drag(sql);
+		}
+		if (planTextIn && planText.getDockParent() != null) {
+			planText.getDockParent().drag(planText);
 		}
 		if (timeSlider.getDockParent() != null) {
 			timeSlider.getDockParent().drag(timeSlider);
@@ -1137,15 +1296,153 @@ public class DiagramDockingPanel extends JPanel {
 		}
 	}
 
+	/**
+	 * Slider content for a dock tab. Minimum/preferred height is the <em>inner</em>
+	 * value→ruler band only — the stack tab strip sits outside this component.
+	 */
 	private static JScrollPane createSliderScroll(SliderPanel panel, int wheelUnitIncrement) {
 		JScrollPane scroll = new JScrollPane(panel,
-				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		// Bottom dock: room for title + slider without starting cramped.
-		// Side dock: keep wide enough for vertical thumb + tick labels.
-		scroll.setMinimumSize(new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, 180));
-		scroll.setPreferredSize(new Dimension(320, 200));
+				JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER) {
+			@Override
+			public Dimension getMinimumSize() {
+				// JScrollPane often ignores setMinimumSize(); SplitDockStation reads this.
+				return new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, SliderPanel.panelSliderBandHeight());
+			}
+
+			@Override
+			public Dimension getPreferredSize() {
+				return new Dimension(320, SliderPanel.panelSliderBandHeight());
+			}
+		};
 		scroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
 		return scroll;
+	}
+
+	private boolean sliderSplitMinGuardInstalled;
+
+	/** Tab strip + value→ruler band — hard floor for the slider dock leaf. */
+	private static int sliderLeafMinimumHeight() {
+		return SliderPanel.panelSliderBandHeight() + SliderPanel.PANEL_SLIDER_TAB_STRIP;
+	}
+
+	/**
+	 * Prevent the slider strip from being dragged shorter than the value→ruler band.
+	 * {@code setMinimumLeafSize} alone is ignored once a leaf has a displayer — the
+	 * displayer uses the dockable component's {@code getMinimumSize()}, and divider
+	 * drags are clamped via {@link bibliothek.gui.dock.station.split.SplitLayoutManager}.
+	 */
+	private void applySliderLeafMinimums() {
+		bibliothek.gui.dock.SplitDockStation center = control.getContentArea().getCenter();
+		int minH = sliderLeafMinimumHeight();
+		Dimension leafMin = new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, minH);
+		center.setMinimumLeafSize(leafMin);
+
+		// Stack / dockable component min is what Leaf.getMinimumSize() actually reads.
+		int band = SliderPanel.panelSliderBandHeight();
+		forceComponentMinHeight(timeSliderDockable.getContentPane(), band);
+		forceComponentMinHeight(costSliderDockable.getContentPane(), band);
+		bibliothek.gui.DockStation parent = timeSliderDockable.intern().getDockParent();
+		if (parent instanceof StackDockStation stack) {
+			forceComponentMinHeight(stack.getComponent(), minH);
+			bibliothek.gui.dock.station.stack.StackDockComponent tabs = stack.getStackComponent();
+			if (tabs != null) {
+				forceComponentMinHeight(tabs.getComponent(), minH);
+			}
+		} else {
+			forceComponentMinHeight(timeSliderDockable.intern().getComponent(), minH);
+			forceComponentMinHeight(costSliderDockable.intern().getComponent(), minH);
+		}
+		installSliderSplitMinimumGuard(center);
+	}
+
+	private static void forceComponentMinHeight(java.awt.Component component, int minHeight) {
+		if (!(component instanceof JComponent jc)) {
+			return;
+		}
+		Dimension cur = jc.getMinimumSize();
+		int w = Math.max(SliderPanel.PANEL_MINIMUM_WIDTH, cur == null ? 0 : cur.width);
+		// Set the floor exactly so a later tighter band can shrink (do not max with a stale min).
+		jc.setMinimumSize(new Dimension(w, minHeight));
+	}
+
+	/** Clamp divider moves so the slider leaf never drops below {@link #sliderLeafMinimumHeight()}. */
+	private void installSliderSplitMinimumGuard(bibliothek.gui.dock.SplitDockStation center) {
+		if (sliderSplitMinGuardInstalled || center == null) {
+			return;
+		}
+		sliderSplitMinGuardInstalled = true;
+		center.setSplitLayoutManager(new bibliothek.gui.dock.station.split.DefaultSplitLayoutManager() {
+			@Override
+			public double validateDivider(bibliothek.gui.dock.SplitDockStation station, double divider,
+					bibliothek.gui.dock.station.split.Node node) {
+				double d = super.validateDivider(station, divider, node);
+				return clampDividerForSliderLeaf(station, d, node);
+			}
+		});
+	}
+
+	private double clampDividerForSliderLeaf(bibliothek.gui.dock.SplitDockStation station, double divider,
+			bibliothek.gui.dock.station.split.Node node) {
+		if (node == null || node.getOrientation() != bibliothek.gui.dock.SplitDockStation.Orientation.VERTICAL) {
+			return divider;
+		}
+		bibliothek.gui.dock.station.split.Leaf sliderLeaf = findSliderSplitLeaf(station);
+		if (sliderLeaf == null) {
+			return divider;
+		}
+		boolean sliderIsBottom = node.getRight() == sliderLeaf;
+		boolean sliderIsTop = node.getLeft() == sliderLeaf;
+		if (!sliderIsBottom && !sliderIsTop) {
+			return divider;
+		}
+		// Same relative units DefaultSplitLayoutManager uses: pixels / heightFactor.
+		double factor = station.getRoot().getHeightFactor();
+		if (factor <= 0 || Double.isNaN(factor)) {
+			return divider;
+		}
+		double nodeSize = node.getHeight();
+		if (nodeSize <= 0) {
+			return divider;
+		}
+		double needFrac = Math.min(0.5, (sliderLeafMinimumHeight() / factor) / nodeSize);
+		if (sliderIsBottom) {
+			return Math.min(divider, 1.0 - needFrac);
+		}
+		return Math.max(divider, needFrac);
+	}
+
+	private bibliothek.gui.dock.station.split.Leaf findSliderSplitLeaf(
+			bibliothek.gui.dock.SplitDockStation station) {
+		bibliothek.gui.Dockable sliderLeafDockable = timeSliderDockable.intern();
+		bibliothek.gui.DockStation parent = sliderLeafDockable.getDockParent();
+		if (parent instanceof StackDockStation stack) {
+			sliderLeafDockable = stack.asDockable();
+		}
+		return station.getRoot().getLeaf(sliderLeafDockable);
+	}
+
+	/**
+	 * If content is already shorter than the band (e.g. after a bad restore), push the
+	 * divider so the leaf grows back to the floor.
+	 */
+	private void ensureSliderContentBandHeight() {
+		if (!SLIDERS_DOCK_ENABLED || !wantSliders || timeSliderPanel == null) {
+			return;
+		}
+		applySliderLeafMinimums();
+		if (timeSliderPanel.getHeight() >= SliderPanel.panelSliderBandHeight()) {
+			return;
+		}
+		bibliothek.gui.dock.SplitDockStation split = control.getContentArea().getCenter();
+		bibliothek.gui.dock.station.split.Leaf leaf = findSliderSplitLeaf(split);
+		if (leaf == null || !(leaf.getParent() instanceof bibliothek.gui.dock.station.split.Node node)) {
+			return;
+		}
+		double clamped = clampDividerForSliderLeaf(split, node.getDivider(), node);
+		if (clamped != node.getDivider()) {
+			node.setDivider(clamped);
+			split.updateBounds();
+		}
 	}
 
 	private boolean isEitherSliderDockParented() {
@@ -1160,7 +1457,9 @@ public class DiagramDockingPanel extends JPanel {
 
 	private static DefaultSingleCDockable createInnerDockable(String id, String title, java.awt.Component content) {
 		DefaultSingleCDockable dockable = new DefaultSingleCDockable(id, title, content);
-		dockable.setTitleShown(true); // drag handle — required for repositioning
+		// Title is the drag handle when alone in a split; syncStackedTitleBars() hides it
+		// once the dockable is stacked under tabs (where the title is redundant).
+		dockable.setTitleShown(true);
 		dockable.setCloseable(true);
 		dockable.setExternalizable(false); // keep repositioning inside this tab
 		dockable.setMinimizable(false);
@@ -1181,6 +1480,9 @@ public class DiagramDockingPanel extends JPanel {
 		}
 		if (ID_SQL.equals(id)) {
 			return DockPanelIcons.sql();
+		}
+		if (ID_PLAN_TEXT.equals(id)) {
+			return DockPanelIcons.plans();
 		}
 		if (ID_SLIDERS.equals(id) || ID_TIME_SLIDER.equals(id) || ID_COST_SLIDER.equals(id)) {
 			return DockPanelIcons.sliders();
