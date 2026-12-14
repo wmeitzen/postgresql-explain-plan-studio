@@ -1702,13 +1702,16 @@ public class PlanSourcePanel extends JPanel {
 				model.planTabTitle = BatchResultsHost.planTabTitleFor(model.planText);
 			}
 			Component batchDiagram = batchDiagramComponents.get(Integer.valueOf(i));
+			Component sharedDiagram = batchResultsHost.getSharedDiagram();
 			boolean isPlanBatch = model.planText != null
 					|| com.williammeitzen.peps.model.SqlBatchSplitter.looksLikeExplain(batch);
-			model.diagramComponent = batchDiagram;
-			model.showDiagramTab = isPlanBatch && (batchDiagram != null
-					|| batchResultsHost.getSharedDiagram() != null);
-			model.hostSharedDiagram = false;
-			if (model.showDiagramTab && batchDiagram != null) {
+			// Keep the primary diagram under the stable clip (hostSharedDiagram). Satellites
+			// pass diagramComponent; putting the shared dock on that path drops title bars.
+			boolean isShared = batchDiagram != null && batchDiagram == sharedDiagram;
+			model.hostSharedDiagram = isShared;
+			model.diagramComponent = isShared ? null : batchDiagram;
+			model.showDiagramTab = isPlanBatch && (batchDiagram != null || sharedDiagram != null);
+			if (model.showDiagramTab && (batchDiagram != null || isShared)) {
 				model.selectTab = BatchResultsHost.TAB_DIAGRAM;
 			} else if (model.planText != null) {
 				model.selectTab = model.planTabTitle;

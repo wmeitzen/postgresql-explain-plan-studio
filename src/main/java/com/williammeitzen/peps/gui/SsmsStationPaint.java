@@ -17,7 +17,6 @@ import bibliothek.gui.dock.station.StationPaint;
 public class SsmsStationPaint implements StationPaint {
 
 	private static final Color LINE = new Color(0x3A, 0x8A, 0xD0, 230);
-	private static final Color DIVIDER = new Color(0x6C, 0xB6, 0xF0, 120);
 
 	@Override
 	public void drawInsertion(Graphics g, DockStation station, Rectangle stationBounds, Rectangle dockableBounds) {
@@ -58,16 +57,18 @@ public class SsmsStationPaint implements StationPaint {
 
 	@Override
 	public void drawDivider(Graphics g, DockStation station, Rectangle bounds) {
-		if (bounds == null) {
+		if (bounds == null || bounds.width < 2 || bounds.height < 2) {
 			return;
 		}
-		Graphics2D g2 = (Graphics2D) g.create();
-		try {
-			g2.setColor(DIVIDER);
-			g2.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
-		} finally {
-			g2.dispose();
+		java.awt.Color background = null;
+		java.awt.Font font = null;
+		java.awt.Color mark = null;
+		if (station instanceof java.awt.Component component) {
+			background = component.getBackground();
+			font = component.getFont();
+			mark = component.getForeground();
 		}
+		VisibleSplitDividerStrategy.paintBar(g, bounds, background, font, mark);
 	}
 
 	@Override

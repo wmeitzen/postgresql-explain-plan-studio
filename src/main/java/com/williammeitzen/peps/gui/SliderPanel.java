@@ -85,6 +85,14 @@ public class SliderPanel extends JPanel implements Scrollable {
 		return PANEL_SLIDER_BAND_HEIGHT_BASE;
 	}
 
+	/**
+	 * Extra height for the opening size only: one line of tick numbers, plus a little
+	 * air so the baseline is not clipped. The minimum band stays {@link #panelSliderBandHeight()}.
+	 */
+	public static int defaultHeightExtra() {
+		return tickLabel("0").getPreferredSize().height + 4;
+	}
+
 	/** Landscape track + ruler tick labels (no leftover empty band). */
 	private static int landscapeSliderPreferredHeight() {
 		return SLIDER_PREFERRED_HEIGHT;
@@ -204,8 +212,15 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (fixedSliderType == null || planGraphPanel == null) {
 			return;
 		}
-		if (planGraphPanel.getSliderType() != fixedSliderType.intValue()) {
+		boolean modeChanged = planGraphPanel.getSliderType() != fixedSliderType.intValue();
+		if (modeChanged) {
 			planGraphPanel.setSliderType(fixedSliderType.intValue());
+		}
+		// The span is computed for the metric that was active at selection time, so the
+		// other tab still has the previous line until the operator is clicked again.
+		Integer selected = planGraphPanel.getSelectedOperatorId();
+		if (selected != null && (modeChanged || selectedOperatorId == null || !selected.equals(selectedOperatorId))) {
+			showSelectedOperator(selected);
 		}
 		// Operator fill is painted from the active slider type — refresh immediately on
 		// tab selection, not only after the thumb moves.
@@ -754,13 +769,13 @@ public class SliderPanel extends JPanel implements Scrollable {
 			setPreferredSize(new Dimension(SLIDER_VERTICAL_PREFERRED_WIDTH, SLIDER_PREFERRED_WIDTH));
 		} else {
 			int sliderH = landscapeSliderPreferredHeight();
-			spanSlider.setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, sliderH));
 			spanSlider.setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, sliderH));
+			spanSlider.setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, sliderH + defaultHeightExtra()));
 			thumbValueTrack.setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, THUMB_VALUE_TRACK_HEIGHT));
 			sliderHost.add(thumbValueTrack, BorderLayout.NORTH);
 			sliderHost.add(spanSlider, BorderLayout.CENTER);
 			setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, panelCompactHeight()));
-			setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, panelCompactHeight()));
+			setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, panelCompactHeight() + defaultHeightExtra()));
 		}
 		sliderHost.revalidate();
 	}

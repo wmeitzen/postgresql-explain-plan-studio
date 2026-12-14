@@ -18,11 +18,15 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicScrollBarUI;
+import javax.swing.plaf.basic.BasicScrollPaneUI;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import com.williammeitzen.peps.model.Database;
 
 import bibliothek.gui.Dockable;
@@ -102,6 +106,9 @@ public class DiagramDockingPanel extends JPanel {
 	private final CControl control;
 	private final PlanDiagramToolbar toolbar;
 	private final PlanGraphPanel graphPanel;
+	private final int wheelUnitIncrement;
+	/** Graph viewport — restyle after theme/repair so FlatLaf cannot restore hover bars. */
+	private JScrollPane graphScroll;
 	private final DiagramFindBar findBar;
 	private final DiagramSqlPanel sqlPanel;
 	private final JTextArea planTextArea;
@@ -147,6 +154,7 @@ public class DiagramDockingPanel extends JPanel {
 		setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
 		this.toolbar = toolbar;
 		this.graphPanel = graphPanel;
+		this.wheelUnitIncrement = wheelUnitIncrement;
 
 		JPanel northStack = new JPanel();
 		northStack.setLayout(new BoxLayout(northStack, BoxLayout.Y_AXIS));
@@ -189,11 +197,10 @@ public class DiagramDockingPanel extends JPanel {
 				});
 		installShortActionTexts(control);
 
-		JScrollPane graphScroll = new JScrollPane(graphPanel,
+		graphScroll = new JScrollPane(graphPanel,
 				JScrollPane.VERTICAL_SCROLLBAR_ALWAYS, JScrollPane.HORIZONTAL_SCROLLBAR_ALWAYS);
 		graphScroll.setPreferredSize(new Dimension(320, 480));
-		graphScroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
-		graphScroll.getHorizontalScrollBar().setUnitIncrement(wheelUnitIncrement);
+		installDiagramScrollChrome(graphScroll, wheelUnitIncrement);
 		// Ctrl+wheel (Cmd+wheel on macOS) zooms the diagram; plain wheel still scrolls.
 		MouseWheelListener ctrlZoom = e -> {
 			if (!e.isControlDown() && !e.isMetaDown()) {
@@ -351,6 +358,7 @@ public class DiagramDockingPanel extends JPanel {
 			} else {
 				syncWantsFromDockables();
 				migrateSqlDockableIfNeeded();
+				SwingUtilities.invokeLater(this::ensureSliderLeafAtMinimumHeight);
 			}
 		} else {
 			wantZoom = false;
@@ -884,6 +892,7 @@ public class DiagramDockingPanel extends JPanel {
 			} else {
 				syncWantsFromDockables();
 				migrateSqlDockableIfNeeded();
+				SwingUtilities.invokeLater(this::ensureSliderLeafAtMinimumHeight);
 			}
 		} finally {
 			suppressLayoutSave = false;
@@ -913,6 +922,9 @@ public class DiagramDockingPanel extends JPanel {
 			sqlPanel.applyThemeSurfaces();
 		}
 		SsmsDockingGuides.enforceTopTabs(control);
+		if (graphScroll != null) {
+			installDiagramScrollChrome(graphScroll, wheelUnitIncrement);
+		}
 		revalidate();
 		repaint();
 	}
@@ -947,6 +959,9 @@ public class DiagramDockingPanel extends JPanel {
 			applySliderLeafMinimums();
 			syncStackedTitleBars();
 			refreshOfficialDockTitles();
+			if (graphScroll != null) {
+				installDiagramScrollChrome(graphScroll, wheelUnitIncrement);
+			}
 		} catch (RuntimeException ex) {
 			System.err.println("ensureDockTitlesVisible: " + ex);
 			ex.printStackTrace(System.err);
@@ -1157,6 +1172,52 @@ public class DiagramDockingPanel extends JPanel {
 		if (!java.util.Arrays.asList(register.listDockStations()).contains(center)) {
 			register.add(center);
 		}
+		ensureUsableSplitDividers(center);
+	}
+
+	/** Default Basic dividers are ~4px and vanish on Dark; keep a grabable grip. */
+	private static void ensureUsableSplitDividers(bibliothek.gui.dock.SplitDockStation center) {
+		if (center == null) {
+			return;
+		}
+		// Same strip as the batch-group drag bar: panel-colored, one hairline, three dots.
+		center.setDividerSize(VerticalResizeBar.BAR_HEIGHT);
+		// Resting dividers are otherwise invisible until the pointer is on them.
+		if (!(center.getDividerStrategy() instanceof VisibleSplitDividerStrategy)) {
+			center.setDividerStrategy(new VisibleSplitDividerStrategy());
+		}
+	}
+
+	/**
+	 * Plan Diagram scrollbars stay in the layout, painted with the same FlatLaf
+	 * thumbs as the result grid. A previous Basic scrollbar painted the thick
+	 * light grip with dots.
+	 */
+	private static void installDiagramScrollChrome(JScrollPane scroll, int wheelUnitIncrement) {
+		if (scroll == null) {
+			return;
+		}
+		scroll.putClientProperty(FlatClientProperties.SCROLL_BAR_SHOW_BUTTONS, Boolean.FALSE);
+		if (scroll.getUI() instanceof BasicScrollPaneUI) {
+			scroll.updateUI();
+		}
+		restoreFlatScrollBar(scroll.getVerticalScrollBar());
+		restoreFlatScrollBar(scroll.getHorizontalScrollBar());
+		scroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
+		scroll.getHorizontalScrollBar().setUnitIncrement(wheelUnitIncrement);
+		scroll.revalidate();
+		scroll.repaint();
+	}
+
+	private static void restoreFlatScrollBar(JScrollBar bar) {
+		if (bar == null) {
+			return;
+		}
+		if (bar.getUI() instanceof BasicScrollBarUI) {
+			bar.setOpaque(false);
+			bar.setPreferredSize(null);
+			bar.updateUI();
+		}
 	}
 
 	private static void attachController(bibliothek.gui.dock.station.split.SplitNode node,
@@ -1325,7 +1386,8 @@ public class DiagramDockingPanel extends JPanel {
 
 			@Override
 			public Dimension getPreferredSize() {
-				return new Dimension(320, SliderPanel.panelSliderBandHeight());
+				return new Dimension(320,
+						SliderPanel.panelSliderBandHeight() + SliderPanel.defaultHeightExtra());
 			}
 		};
 		scroll.getVerticalScrollBar().setUnitIncrement(wheelUnitIncrement);
@@ -1339,46 +1401,53 @@ public class DiagramDockingPanel extends JPanel {
 		return SliderPanel.panelSliderBandHeight() + SliderPanel.PANEL_SLIDER_TAB_STRIP;
 	}
 
+	/** Opening height: the floor, plus one line of tick numbers and a little air. */
+	private static int sliderLeafDefaultHeight() {
+		return sliderLeafMinimumHeight() + SliderPanel.defaultHeightExtra();
+	}
+
 	/**
 	 * Prevent the slider strip from being dragged shorter than the value→ruler band.
 	 * {@code setMinimumLeafSize} alone is ignored once a leaf has a displayer — the
 	 * displayer uses the dockable component's {@code getMinimumSize()}, and divider
 	 * drags are clamped via {@link bibliothek.gui.dock.station.split.SplitLayoutManager}.
-	 * Preferred height matches the floor so layout opens at the designated minimum.
+	 * Minimum stays the value→ruler floor. Preferred height is one tick-number line taller
+	 * so the numbers are visible when the strip first opens.
 	 */
 	private void applySliderLeafMinimums() {
 		bibliothek.gui.dock.SplitDockStation center = control.getContentArea().getCenter();
 		int minH = sliderLeafMinimumHeight();
+		int prefH = sliderLeafDefaultHeight();
 		Dimension leafMin = new Dimension(SliderPanel.PANEL_MINIMUM_WIDTH, minH);
 		center.setMinimumLeafSize(leafMin);
 
 		// Stack / dockable component min is what Leaf.getMinimumSize() actually reads.
 		int band = SliderPanel.panelSliderBandHeight();
-		forceComponentHeight(timeSliderDockable.getContentPane(), band);
-		forceComponentHeight(costSliderDockable.getContentPane(), band);
+		int bandPref = band + SliderPanel.defaultHeightExtra();
+		forceComponentHeight(timeSliderDockable.getContentPane(), band, bandPref);
+		forceComponentHeight(costSliderDockable.getContentPane(), band, bandPref);
 		bibliothek.gui.DockStation parent = timeSliderDockable.intern().getDockParent();
 		if (parent instanceof StackDockStation stack) {
-			forceComponentHeight(stack.getComponent(), minH);
+			forceComponentHeight(stack.getComponent(), minH, prefH);
 			bibliothek.gui.dock.station.stack.StackDockComponent tabs = stack.getStackComponent();
 			if (tabs != null) {
-				forceComponentHeight(tabs.getComponent(), minH);
+				forceComponentHeight(tabs.getComponent(), minH, prefH);
 			}
 		} else {
-			forceComponentHeight(timeSliderDockable.intern().getComponent(), minH);
-			forceComponentHeight(costSliderDockable.intern().getComponent(), minH);
+			forceComponentHeight(timeSliderDockable.intern().getComponent(), minH, prefH);
+			forceComponentHeight(costSliderDockable.intern().getComponent(), minH, prefH);
 		}
 		installSliderSplitMinimumGuard(center);
 	}
 
-	private static void forceComponentHeight(java.awt.Component component, int height) {
+	private static void forceComponentHeight(java.awt.Component component, int minHeight, int preferredHeight) {
 		if (!(component instanceof JComponent jc)) {
 			return;
 		}
 		Dimension cur = jc.getMinimumSize();
 		int w = Math.max(SliderPanel.PANEL_MINIMUM_WIDTH, cur == null ? 0 : cur.width);
-		Dimension size = new Dimension(w, height);
-		jc.setMinimumSize(size);
-		jc.setPreferredSize(size);
+		jc.setMinimumSize(new Dimension(w, minHeight));
+		jc.setPreferredSize(new Dimension(w, preferredHeight));
 	}
 
 	/** Clamp divider moves so the slider leaf never drops below {@link #sliderLeafMinimumHeight()}. */
@@ -1440,9 +1509,8 @@ public class DiagramDockingPanel extends JPanel {
 	private int sliderLeafSnapRetries;
 
 	/**
-	 * Snap the slider leaf to the designated minimum height (tab strip + value→ruler
-	 * band) — not merely a floor. Opens and repairs at that size; the user can still
-	 * drag taller afterward.
+	 * Open the slider leaf at the default height (floor plus one line of tick numbers).
+	 * The user can still drag it down to {@link #sliderLeafMinimumHeight()} or taller.
 	 */
 	private void ensureSliderLeafAtMinimumHeight() {
 		if (!SLIDERS_DOCK_ENABLED || !wantSliders || timeSliderPanel == null) {
@@ -1477,7 +1545,7 @@ public class DiagramDockingPanel extends JPanel {
 			return;
 		}
 		sliderLeafSnapRetries = 0;
-		double needFrac = Math.min(0.5, (sliderLeafMinimumHeight() / factor) / nodeSize);
+		double needFrac = Math.min(0.5, (sliderLeafDefaultHeight() / factor) / nodeSize);
 		double target = sliderIsBottom ? (1.0 - needFrac) : needFrac;
 		if (Math.abs(node.getDivider() - target) > 1e-4) {
 			node.setDivider(target);
