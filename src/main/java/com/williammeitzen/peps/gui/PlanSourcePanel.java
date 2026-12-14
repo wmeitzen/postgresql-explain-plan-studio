@@ -181,6 +181,13 @@ public class PlanSourcePanel extends JPanel {
 	private JSplitPane workspaceSplit;
 	/** Last execute outputs keyed by batch index. Updated only when Execute finishes. */
 	private final java.util.Map<Integer, BatchExecuteOutcome> lastBatchOutcomes = new java.util.HashMap<>();
+	/** Per-batch diagram hosts (EXPLAIN outcomes); not the top-level JSON editor tab. */
+	private final java.util.Map<Integer, Component> batchDiagramComponents = new java.util.HashMap<>();
+	private final java.util.Map<Integer, PlanGraphPanel> batchGraphPanels = new java.util.HashMap<>();
+	/** Temporary plan JSON while a satellite diagram is built. */
+	private String diagramPlanTextOverride;
+	private static final String EDITOR_TAB_SQL = "SQL";
+	private static final String EDITOR_TAB_PLAN = "Explain plan text/JSON";
 	/** Script that produced {@link #lastBatchOutcomes} (selection or full editor). */
 	private String lastExecutedScript;
 	private SwingWorker<?, ?> activeExecuteWorker;
@@ -771,19 +778,12 @@ public class PlanSourcePanel extends JPanel {
 					lastExecutedScript = scriptToRun;
 					lastBatchOutcomes.clear();
 					lastBatchOutcomes.putAll(result.outcomes);
-					String lastPlan = result.lastPlanText;
-					if (lastPlan != null) {
-						setJsonPlanText(lastPlan);
-						if (graphPanel.getIdExplainPlan() != null) {
-							Database.updateExplainPlanText(graphPanel.getIdExplainPlan(), getJsonPlanText());
-						}
-						setShowPlanGraphButton(true);
-						boolean ok = graphPanel.ensurePlanDataGenerated(PlanSourcePanel.this);
-						if (!ok && !isJsonPlanShowingError()) {
-							showJsonPlanExecutionError(
-									"Could not build the plan diagram. Check connection settings and SQL.");
-						}
+					boolean diagramsOk = rebuildBatchDiagramsAfterExecute();
+					if (!diagramsOk && result.lastPlanText != null && !isJsonPlanShowingError()) {
+						showJsonPlanExecutionError(
+								"Could not build the plan diagram. Check connection settings and SQL.");
 					}
+					syncExplainPlanEditorTabVisibility();
 					FormPanel formPanel = findFormPanel();
 					if (formPanel != null) {
 						formPanel.updatePlanDiagramTabEnabled();
@@ -859,7 +859,9 @@ public class PlanSourcePanel extends JPanel {
 					@SuppressWarnings("unchecked")
 					List<String[]> rows = (List<String[]>) payload;
 					outcome.resultsComponent = buildResultsTable(rows);
-					status = (rows.size() - 1) + " row(s)";
+					boolean truncated = exec.size() > 4 && Boolean.TRUE.equals(exec.get(4));
+					status = (rows.size() - 1) + " row(s)"
+							+ (truncated ? " (maximum reached)" : "");
 					outcome.statusMessage = status;
 				} else {
 					outcome.statusOnly = com.williammeitzen.peps.model.SqlBatchSplitter.looksLikeStatusOnly(batches.get(i));
@@ -1362,7 +1364,9 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	private void syncEditorActions() {
-		boolean planEditor = editorTabs != null && editorTabs.getSelectedIndex() == 1;
+		boolean planEditor = editorTabs != null
+				&& jsonPlanTextAreaScrollPane != null
+				&& editorTabs.getSelectedComponent() == jsonPlanTextAreaScrollPane;
 		if (planSourceFromQueryButton != null) {
 			planSourceFromQueryButton.setVisible(!planEditor);
 		}
@@ -1398,6 +1402,10 @@ public class PlanSourcePanel extends JPanel {
 		}
 		anonymizeResults = anonymize;
 		showingPastedPlan = true;
+		lastExecutedScript = null;
+		lastBatchOutcomes.clear();
+		clearBatchDiagrams();
+		syncExplainPlanEditorTabVisibility();
 		setJsonPlanText(pasted);
 		jsonRenderedInDiagram = null;
 		setPlanTextIsDirty(true);
@@ -1659,13 +1667,6 @@ public class PlanSourcePanel extends JPanel {
 			sharedAnonymizer = PlanAnonymizer.anonymize("", "", executed, plans.toString(),
 					isAnonymizeAliasesEnabled());
 		}
-		int lastDiagramIndex = -1;
-		for (int i = 0; i < batches.size(); i++) {
-			BatchExecuteOutcome outcome = lastBatchOutcomes.get(i);
-			if (outcome != null && outcome.planText != null) {
-				lastDiagramIndex = i;
-			}
-		}
 		for (int i = 0; i < batches.size(); i++) {
 			String batch = batches.get(i);
 			BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
@@ -1700,22 +1701,125 @@ public class PlanSourcePanel extends JPanel {
 			if (model.planText != null) {
 				model.planTabTitle = BatchResultsHost.planTabTitleFor(model.planText);
 			}
+			Component batchDiagram = batchDiagramComponents.get(Integer.valueOf(i));
 			boolean isPlanBatch = model.planText != null
 					|| com.williammeitzen.peps.model.SqlBatchSplitter.looksLikeExplain(batch);
-			model.showDiagramTab = isPlanBatch && batchResultsHost.getSharedDiagram() != null;
-			model.hostSharedDiagram = (i == lastDiagramIndex && model.showDiagramTab);
-			if (model.hostSharedDiagram) {
+			model.diagramComponent = batchDiagram;
+			model.showDiagramTab = isPlanBatch && (batchDiagram != null
+					|| batchResultsHost.getSharedDiagram() != null);
+			model.hostSharedDiagram = false;
+			if (model.showDiagramTab && batchDiagram != null) {
 				model.selectTab = BatchResultsHost.TAB_DIAGRAM;
-			} else if (model.planText != null && !model.showDiagramTab) {
+			} else if (model.planText != null) {
 				model.selectTab = model.planTabTitle;
 			} else if (model.resultsComponent != null || (model.statusMessage != null && !model.statusMessage.isBlank())) {
 				model.selectTab = BatchResultsHost.TAB_RESULTS;
-			} else if (model.planText != null) {
-				model.selectTab = model.planTabTitle;
 			}
 			models.add(model);
 		}
 		batchResultsHost.showGroups(models);
+		if (selectAnonymized) {
+			batchResultsHost.selectFirstAnonymizedSqlTab();
+		}
+	}
+
+	/**
+	 * Build a diagram for every EXPLAIN outcome. The last plan uses the saved plan id;
+	 * earlier plans use satellite graphs with synthetic ids.
+	 */
+	private boolean rebuildBatchDiagramsAfterExecute() {
+		clearBatchDiagrams();
+		PlanGraphPanel mainGraph = findPlanGraphPanel();
+		if (mainGraph == null || mainGraph.getIdExplainPlan() == null) {
+			return false;
+		}
+		FormPanel formPanel = findFormPanel();
+		if (formPanel == null) {
+			return false;
+		}
+		java.util.ArrayList<Integer> planIndexes = new java.util.ArrayList<>();
+		for (java.util.Map.Entry<Integer, BatchExecuteOutcome> entry : lastBatchOutcomes.entrySet()) {
+			BatchExecuteOutcome outcome = entry.getValue();
+			if (outcome != null && outcome.planText != null && !outcome.planText.isBlank()) {
+				planIndexes.add(entry.getKey());
+			}
+		}
+		planIndexes.sort(Integer::compareTo);
+		if (planIndexes.isEmpty()) {
+			syncExplainPlanEditorTabVisibility();
+			refreshBatchResultsFromEditor(false);
+			return true;
+		}
+		int lastIndex = planIndexes.get(planIndexes.size() - 1).intValue();
+		String lastPlan = lastBatchOutcomes.get(Integer.valueOf(lastIndex)).planText;
+		setJsonPlanText(lastPlan);
+		Database.updateExplainPlanText(mainGraph.getIdExplainPlan(), getJsonPlanText());
+		setShowPlanGraphButton(true);
+
+		boolean allOk = true;
+		Component shared = batchResultsHost != null ? batchResultsHost.getSharedDiagram() : null;
+		for (Integer indexObj : planIndexes) {
+			int i = indexObj.intValue();
+			String planText = lastBatchOutcomes.get(indexObj).planText;
+			PlanGraphPanel graph;
+			Component diagram;
+			boolean satellite = i != lastIndex;
+			if (satellite) {
+				graph = new PlanGraphPanel(objCurrentPlanTabs);
+				graph.setOwningPlanSource(this);
+				graph.setIDExplainPlan(Integer.valueOf(batchDiagramPlanId(
+						mainGraph.getIdExplainPlan().intValue(), i)));
+				diagram = formPanel.createPlanDiagramTab(graph, this, null);
+			} else {
+				graph = mainGraph;
+				diagram = shared != null ? shared : formPanel.createPlanDiagramTab(graph, this, null);
+			}
+			boolean ok = graph.ensurePlanDataGenerated(this, planText, satellite);
+			if (!ok) {
+				allOk = false;
+			} else if (diagram instanceof DiagramDockingPanel dock) {
+				dock.setExplainPlanText(BatchResultsHost.planTabTitleFor(planText), planText);
+			}
+			batchGraphPanels.put(indexObj, graph);
+			batchDiagramComponents.put(indexObj, diagram);
+		}
+		refreshBatchResultsFromEditor(false);
+		return allOk;
+	}
+
+	private void clearBatchDiagrams() {
+		PlanGraphPanel mainGraph = findPlanGraphPanel();
+		for (java.util.Map.Entry<Integer, PlanGraphPanel> entry : batchGraphPanels.entrySet()) {
+			PlanGraphPanel graph = entry.getValue();
+			if (graph == null || graph == mainGraph) {
+				continue;
+			}
+			Integer id = graph.getIdExplainPlan();
+			if (id != null) {
+				graph.clearPlanData(id.intValue());
+			}
+		}
+		batchGraphPanels.clear();
+		batchDiagramComponents.clear();
+	}
+
+	/** Synthetic sqlite plan id for a non-primary EXPLAIN batch (avoids clobbering the saved plan). */
+	static int batchDiagramPlanId(int basePlanId, int batchIndex) {
+		return 1_000_000 + basePlanId * 1_000 + batchIndex;
+	}
+
+	/**
+	 * Keep the top Explain plan text/JSON tab available for paste/edit. Execute results
+	 * live in per-batch tabs below; this tab must stay so someone else's plan can be pasted.
+	 */
+	private void syncExplainPlanEditorTabVisibility() {
+		if (editorTabs == null || jsonPlanTextAreaScrollPane == null) {
+			return;
+		}
+		if (editorTabs.indexOfComponent(jsonPlanTextAreaScrollPane) < 0) {
+			editorTabs.addTab(EDITOR_TAB_PLAN, jsonPlanTextAreaScrollPane);
+		}
+		syncEditorActions();
 	}
 
 	/** Anonymized SQL is shown as a statement, including the semicolon the splitter removed. */
@@ -1799,11 +1903,23 @@ public class PlanSourcePanel extends JPanel {
 
 	/** Plan text used to build the diagram (scrubbed when Anonymize is on). */
 	public String getJsonPlanTextForDiagram() {
+		if (diagramPlanTextOverride != null) {
+			return diagramPlanTextOverride;
+		}
 		if (!isAnonymizeEnabled()) {
 			return getJsonPlanText();
 		}
 		ensureAnonymizeResult();
 		return cachedAnonymizeResult == null ? getJsonPlanText() : cachedAnonymizeResult.plan;
+	}
+
+	/** Temporary plan JSON for multi-EXPLAIN satellite diagram builds. */
+	void setDiagramPlanTextOverride(String planText) {
+		diagramPlanTextOverride = planText;
+	}
+
+	void clearDiagramPlanTextOverride() {
+		diagramPlanTextOverride = null;
 	}
 	
 	public void setPlanSourceFromQueryPlanNameField(String strPlanName) {

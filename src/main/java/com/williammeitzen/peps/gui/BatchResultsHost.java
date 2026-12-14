@@ -162,6 +162,17 @@ public class BatchResultsHost extends JPanel {
 		return new Dimension(Integer.MAX_VALUE, preferred.height);
 	}
 
+	/** Invisible stash so multi-EXPLAIN docks keep a parent across {@link #showGroups}. */
+	private final JPanel diagramPark = createDiagramPark();
+
+	private static JPanel createDiagramPark() {
+		JPanel park = new JPanel();
+		park.setLayout(new BoxLayout(park, BoxLayout.Y_AXIS));
+		park.setVisible(false);
+		park.setOpaque(false);
+		return park;
+	}
+
 	/** Replace all groups from models. Heights are independent; the outer workspace scrolls. */
 	public void showGroups(List<BatchGroupModel> models) {
 		if (sharedDiagram instanceof DiagramDockingPanel diagram) {
@@ -169,18 +180,10 @@ public class BatchResultsHost extends JPanel {
 			diagram.setSuppressVisibilityTracking(true);
 		}
 		pendingDiagramHost = null;
-		boolean hostDiagram = hostsSharedDiagram(models);
-		if (hostDiagram) {
-			// Park the clip on this showing host before tearing groups down, so Docking Frames
-			// is not left with a null parent (that drops title bars and restacks Properties).
-			parkSharedDiagramClip();
-		} else {
-			// No explain diagram yet — do not leave Plan Diagram / Properties on screen.
-			unparentSharedDiagramClip();
-		}
+		parkDiagramsBeforeRebuild(models);
 		Component[] children = getComponents();
 		for (Component child : children) {
-			if (child != sharedDiagramClip) {
+			if (child != sharedDiagramClip && child != diagramPark) {
 				remove(child);
 			}
 		}
@@ -223,22 +226,25 @@ public class BatchResultsHost extends JPanel {
 	 * right-hand dock stack (next to Properties / SQL) instead of a peer tab.
 	 */
 	private void syncEmbeddedExplainPlanText(List<BatchGroupModel> models) {
-		if (!(sharedDiagram instanceof DiagramDockingPanel diagram)) {
+		if (models == null) {
+			if (sharedDiagram instanceof DiagramDockingPanel shared) {
+				shared.clearExplainPlanText();
+			}
 			return;
 		}
-		if (models != null) {
-			for (BatchGroupModel model : models) {
-				if (model != null && model.hostSharedDiagram && model.planText != null
-						&& !model.planText.isBlank()) {
-					String title = model.planTabTitle != null && !model.planTabTitle.isBlank()
-							? model.planTabTitle
-							: planTabTitleFor(model.planText);
-					diagram.setExplainPlanText(title, model.planText);
-					return;
-				}
+		for (BatchGroupModel model : models) {
+			if (model == null || model.planText == null || model.planText.isBlank()) {
+				continue;
+			}
+			String title = model.planTabTitle != null && !model.planTabTitle.isBlank()
+					? model.planTabTitle
+					: planTabTitleFor(model.planText);
+			if (model.diagramComponent instanceof DiagramDockingPanel dock) {
+				dock.setExplainPlanText(title, model.planText);
+			} else if (model.hostSharedDiagram && sharedDiagram instanceof DiagramDockingPanel shared) {
+				shared.setExplainPlanText(title, model.planText);
 			}
 		}
-		diagram.clearExplainPlanText();
 	}
 
 	private static boolean hostsSharedDiagram(List<BatchGroupModel> models) {
@@ -251,6 +257,41 @@ public class BatchResultsHost extends JPanel {
 			}
 		}
 		return false;
+	}
+
+	/** Keep Docking Frames parents non-null while result groups are torn down. */
+	private void parkDiagramsBeforeRebuild(List<BatchGroupModel> models) {
+		if (diagramPark.getParent() != this) {
+			add(diagramPark);
+		}
+		java.util.LinkedHashSet<Component> toPark = new java.util.LinkedHashSet<>();
+		if (sharedDiagram != null) {
+			toPark.add(sharedDiagram);
+		}
+		if (models != null) {
+			for (BatchGroupModel model : models) {
+				if (model != null && model.diagramComponent != null) {
+					toPark.add(model.diagramComponent);
+				}
+			}
+		}
+		boolean hostShared = hostsSharedDiagram(models);
+		for (Component diagram : toPark) {
+			Container parent = diagram.getParent();
+			if (parent != null) {
+				parent.remove(diagram);
+			}
+			if (diagram == sharedDiagram && hostShared) {
+				ensureDiagramInStableClip();
+			} else {
+				diagramPark.add(diagram);
+			}
+		}
+		if (hostShared) {
+			parkSharedDiagramClip();
+		} else {
+			unparentSharedDiagramClip();
+		}
 	}
 
 	/** Take the diagram clip out of the visible results area without destroying it. */
@@ -423,27 +464,30 @@ public class BatchResultsHost extends JPanel {
 			tabs.addTab(TAB_ANONYMIZED_SQL, new JScrollPane(anonymizedArea));
 		}
 		String planTabTitle = null;
-		// Shared diagram embeds JSON/Text Explain Plan beside Properties/SQL — skip the
-		// outer peer tab so Diagram fills the batch group without a side-by-side strip.
-		boolean embedPlanInDiagram = model.hostSharedDiagram && model.planText != null
-				&& !model.planText.isBlank();
+		// Always expose JSON/text as a peer tab when present (multi-EXPLAIN scripts).
+		// Diagram docks may also embed a copy beside Properties/SQL.
 		if (model.planText != null) {
 			planTabTitle = model.planTabTitle != null && !model.planTabTitle.isBlank()
 					? model.planTabTitle
 					: planTabTitleFor(model.planText);
-			if (!embedPlanInDiagram) {
-				tabs.addTab(planTabTitle, new JScrollPane(readOnlyArea(model.planText)));
-			}
+			tabs.addTab(planTabTitle, new JScrollPane(readOnlyArea(model.planText)));
 		}
 		JPanel diagramHost = null;
 		if (model.showDiagramTab) {
 			diagramHost = new JPanel(new BorderLayout());
 			diagramHost.setOpaque(false);
-			if (model.hostSharedDiagram && sharedDiagram != null) {
+			if (model.diagramComponent != null) {
+				Component diagram = model.diagramComponent;
+				Container parent = diagram.getParent();
+				if (parent != null) {
+					parent.remove(diagram);
+				}
+				diagramHost.add(diagram, BorderLayout.CENTER);
+			} else if (model.hostSharedDiagram && sharedDiagram != null) {
 				// Clip is attached in showGroups after this host is on screen.
 				pendingDiagramHost = diagramHost;
 			} else if (model.planText != null) {
-				JLabel hint = new JLabel("Open Diagram on the last EXPLAIN batch to view the plan graph.");
+				JLabel hint = new JLabel("Plan diagram is not available for this batch.");
 				hint.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
 				diagramHost.add(hint, BorderLayout.NORTH);
 			}
@@ -685,6 +729,8 @@ public class BatchResultsHost extends JPanel {
 		public String diagramTabTitle;
 		public boolean showDiagramTab;
 		public boolean hostSharedDiagram;
+		/** Dedicated diagram for this batch (multi-EXPLAIN); preferred over {@link #hostSharedDiagram}. */
+		public Component diagramComponent;
 		public boolean statusOnly;
 		public String statusMessage;
 		/** When true, {@link #statusMessage} is shown with error styling. */

@@ -133,6 +133,12 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private Integer intYDimension = 5000;
 	/** When set, paint/rebuild uses this Plan Source instead of tab 0 (Compare Plans batch generate). */
 	private PlanSourcePanel planSourceOverride = null;
+	/** Permanent owner for satellite batch diagrams (synthetic plan ids). */
+	private PlanSourcePanel owningPlanSource;
+	/** Skip writing the explain_plans row (batch satellite builds). */
+	private boolean suppressExplainPlanRowUpdate;
+	/** Fingerprint of plan text last built into sqlite for this graph. */
+	private String lastBuiltPlanFingerprint;
 	private boolean suppressDiagramBusyCursor = false;
 
 	private Integer GRAPH_TOP_MARGIN = 25; // zoom has no effect on margins
@@ -434,24 +440,42 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		return row != null && row.get("id_explain_plan") != null;
 	}
 
+	/** Plan Source used when this graph is not the plan's primary diagram. */
+	public void setOwningPlanSource(PlanSourcePanel source) {
+		this.owningPlanSource = source;
+	}
+
 	/**
 	 * Build sqlite annotations / generated values from the given Plan Source JSON
 	 * without requiring the Plan Diagram tab to be visible. Used by Compare Plans.
 	 */
 	public boolean ensurePlanDataGenerated(PlanSourcePanel source) {
+		if (source == null) {
+			return false;
+		}
+		return ensurePlanDataGenerated(source, source.getJsonPlanTextForDiagram(), false);
+	}
+
+	/**
+	 * Build diagram data from an explicit plan text (multi-EXPLAIN batches).
+	 * {@code skipPlanRowUpdate} avoids writing the saved explain_plans row for satellite ids.
+	 */
+	public boolean ensurePlanDataGenerated(PlanSourcePanel source, String planText, boolean skipPlanRowUpdate) {
 		if (source == null || idExplainPlan == null) {
 			return false;
 		}
-		if (!source.hasUsableJsonPlan()) {
+		if (planText == null || planText.isBlank()) {
 			return false;
 		}
-		String fingerprint = PlanSourcePanel.normalizeJsonPlanText(source.getJsonPlanTextForDiagram());
-		if (hasGeneratedPlanValues() && !source.shouldRebuildDiagramFromJson(fingerprint)) {
+		String fingerprint = PlanSourcePanel.normalizeJsonPlanText(planText);
+		if (hasGeneratedPlanValues() && fingerprint.equals(lastBuiltPlanFingerprint)) {
 			return true;
 		}
 		planSourceOverride = source;
 		suppressDiagramBusyCursor = true;
+		suppressExplainPlanRowUpdate = skipPlanRowUpdate;
 		try {
+			source.setDiagramPlanTextOverride(planText);
 			source.setPlanSourceButtonClicked(PlanSourcePanel.SHOW_JSON_PLAN_DIAGRAM);
 			source.setPlanTextIsDirty(true);
 			int w = Math.max(1, getWidth());
@@ -463,10 +487,16 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 			} finally {
 				g2.dispose();
 			}
-			return hasGeneratedPlanValues();
+			if (hasGeneratedPlanValues()) {
+				lastBuiltPlanFingerprint = fingerprint;
+				return true;
+			}
+			return false;
 		} finally {
+			source.clearDiagramPlanTextOverride();
 			planSourceOverride = null;
 			suppressDiagramBusyCursor = false;
+			suppressExplainPlanRowUpdate = false;
 		}
 	}
 
@@ -578,6 +608,9 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		if (planSourceOverride != null) {
 			return planSourceOverride;
 		}
+		if (owningPlanSource != null) {
+			return owningPlanSource;
+		}
 		if (objCurrentPlanTabs != null && objCurrentPlanTabs.getTabCount() > 0) {
 			Component tab = objCurrentPlanTabs.getComponentAt(0);
 			if (tab instanceof PlanSourcePanel planSource) {
@@ -630,6 +663,9 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		if (bolShowFunctionName == true) { System.out.println("called paintComponent(Graphics g)"); }
 
 		PlanSourcePanel objComponent = resolvePlanSourcePanel();
+		if (objComponent == null) {
+			return;
+		}
 		strPlanSourceButtonClicked = objComponent.getPlanSourceButtonClicked();
 
 		boolean forceExecuteRebuild = PlanSourcePanel.EXECUTE_AND_SHOW_PLAN_DIAGRAM.equals(strPlanSourceButtonClicked);
@@ -643,7 +679,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 
 		try {
 		
-		if (strPlanSourceButtonClicked != null) {
+		if (strPlanSourceButtonClicked != null && !suppressExplainPlanRowUpdate) {
 			
 			if (bolShowTiming == true) { System.out.println("before generate a new plan name(): " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 			

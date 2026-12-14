@@ -63,6 +63,7 @@ import javax.swing.ButtonGroup;
 import javax.swing.DropMode;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -1583,6 +1584,32 @@ public class FormPanel extends JPanel {
 		body.add(hint);
 
 		body.add(Box.createVerticalStrut(16));
+		JLabel sqlResultsLabel = new JLabel("SQL results");
+		sqlResultsLabel.setFont(sqlResultsLabel.getFont().deriveFont(Font.BOLD));
+		sqlResultsLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		body.add(sqlResultsLabel);
+		body.add(Box.createVerticalStrut(6));
+
+		int maxRowsPref = Database.loadSqlQueryMaxRows();
+		JSpinner maxRowsSpinner = new JSpinner(new SpinnerNumberModel(
+				Integer.valueOf(maxRowsPref), Integer.valueOf(1),
+				Integer.valueOf(1_000_000_000), Integer.valueOf(100)));
+		sizeWarningSpinnerColumns(maxRowsSpinner, 6);
+		JCheckBox unlimitedRowsCheckbox = new JCheckBox("Unlimited");
+		unlimitedRowsCheckbox.setSelected(Database.loadSqlQueryMaxRowsUnlimited());
+		JLabel maxRowsCaption = new JLabel("Maximum # of rows returned from a SQL query:");
+		JPanel maxRowsRow = warningIndicatorsRow(
+				maxRowsCaption,
+				maxRowsSpinner,
+				unlimitedRowsCheckbox);
+		body.add(maxRowsRow);
+		Runnable syncMaxRowsEnabled = () -> {
+			maxRowsSpinner.setEnabled(!unlimitedRowsCheckbox.isSelected());
+		};
+		unlimitedRowsCheckbox.addActionListener(e -> syncMaxRowsEnabled.run());
+		syncMaxRowsEnabled.run();
+
+		body.add(Box.createVerticalStrut(16));
 		JLabel warnLabel = new JLabel("Warning Indicators");
 		warnLabel.setFont(warnLabel.getFont().deriveFont(Font.BOLD));
 		warnLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1751,6 +1778,9 @@ public class FormPanel extends JPanel {
 					String.valueOf(filterMetricCombo.getSelectedItem()));
 			Database.saveWarningHeapPreferences(
 					((Number) heapPercentSpinner.getValue()).doubleValue());
+			Database.saveSqlQueryMaxRowsPreferences(
+					((Number) maxRowsSpinner.getValue()).intValue(),
+					unlimitedRowsCheckbox.isSelected());
 			refreshOpenPlansAfterWarningSettingsChange();
 			if (plansSortManual) {
 				if (!wasManual) {
@@ -4753,10 +4783,19 @@ public class FormPanel extends JPanel {
 
 	private JPanel createPlanDiagramTab(PlanGraphPanel graphPanel,
 			int horizontalDivider, int verticalDivider, PlanSourcePanel sourcePanel) {
+		return createPlanDiagramTab(graphPanel, sourcePanel, planDiagramToolbar);
+	}
+
+	/**
+	 * Nested diagram dock for a plan. Pass {@code null} toolbar for satellite
+	 * multi-EXPLAIN diagrams so they do not steal the shared strip.
+	 */
+	JPanel createPlanDiagramTab(PlanGraphPanel graphPanel, PlanSourcePanel sourcePanel,
+			PlanDiagramToolbar toolbar) {
 		Supplier<String> sqlSupplier = () -> sourcePanel == null ? ""
 				: sourcePanel.getExplainSqlForDiagramDisplay();
 		DiagramDockingPanel diagram = new DiagramDockingPanel(
-				graphPanel, planDiagramToolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
+				graphPanel, toolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
 		// Close X on the Plan Diagram tab (see closePlanSelectionFromTab).
 		diagram.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, Boolean.TRUE);
 		diagram.setViewMenuSyncHook(this::syncDiagramViewMenuItems);
@@ -4764,8 +4803,8 @@ public class FormPanel extends JPanel {
 		SwingUtilities.invokeLater(this::syncDiagramViewMenuItems);
 
 		boolean anonymized = sourcePanel != null && sourcePanel.isAnonymizeEnabled();
-		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setAnonymizeBadgeVisible(anonymized);
+		if (toolbar != null) {
+			toolbar.setAnonymizeBadgeVisible(anonymized);
 		}
 		if (diagram.getSqlPanel() != null) {
 			diagram.getSqlPanel().setAnonymizeBadgeVisible(anonymized);

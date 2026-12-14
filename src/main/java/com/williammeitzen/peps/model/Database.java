@@ -31,7 +31,10 @@ import com.williammeitzen.peps.gui.Utils;
 
 public final class Database {
 	
-	private static double SQLITE_DB_SCHEMA_VERSION = 4.14;
+	private static double SQLITE_DB_SCHEMA_VERSION = 4.15;
+
+	/** Default cap for SELECT result grids (Settings → SQL results). */
+	public static final int DEFAULT_SQL_QUERY_MAX_ROWS = 500;
 	private static Connection objConnection = null;
 	private static Connection objPGConnection = null;
 	/** Active PostgreSQL Statement that {@link #requestQueryCancel()} may interrupt. */
@@ -309,10 +312,11 @@ public final class Database {
 
 	/**
 	 * Run one SQL batch with {@link Statement#execute(String)}.
-	 * Returns {@code [exceptionOccurred, error, kind, payload]} where kind is
+	 * Returns {@code [exceptionOccurred, error, kind, payload, truncated]} where kind is
 	 * {@code "plan"} (payload = plan text), {@code "update"} (payload = status like
 	 * {@code INSERT 0 3} / {@code SET}), or {@code "result"} (payload =
-	 * {@code List<String[]>} header+rows, capped).
+	 * {@code List<String[]>} header+rows). {@code truncated} is {@code true} when a
+	 * result grid hit the Settings row cap.
 	 */
 	public static List<Object> pg_executeStatement(String strSQL) {
 		Statement objS = null;
@@ -320,12 +324,13 @@ public final class Database {
 		String strError = null;
 		String kind = null;
 		Object payload = null;
+		Boolean truncated = null;
 
 		if (strSQL == null || strSQL.isBlank()) {
-			return Arrays.asList(false, null, "update", "");
+			return Arrays.asList(false, null, "update", "", null);
 		}
 		if (cancelRequested.get()) {
-			return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null);
+			return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null, null);
 		}
 		try {
 			objS = objPGConnection.createStatement();
@@ -343,7 +348,7 @@ public final class Database {
 						boolean first = true;
 						while (rs.next()) {
 							if (cancelRequested.get()) {
-								return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null);
+								return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null, null);
 							}
 							String row = rs.getString(1);
 							if (row == null) {
@@ -364,10 +369,17 @@ public final class Database {
 							header[c - 1] = meta.getColumnLabel(c);
 						}
 						rows.add(header);
-						int limit = 500;
-						while (rs.next() && rows.size() <= limit) {
+						boolean unlimited = loadSqlQueryMaxRowsUnlimited();
+						int limit = Math.max(1, loadSqlQueryMaxRows());
+						boolean hitLimit = false;
+						while (rs.next()) {
 							if (cancelRequested.get()) {
-								return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null);
+								return Arrays.asList(true, QUERY_CANCELLED_MESSAGE, null, null, null);
+							}
+							int dataRows = rows.size() - 1;
+							if (!unlimited && dataRows >= limit) {
+								hitLimit = true;
+								break;
 							}
 							String[] row = new String[cols];
 							for (int c = 1; c <= cols; c++) {
@@ -377,6 +389,7 @@ public final class Database {
 						}
 						kind = "result";
 						payload = rows;
+						truncated = Boolean.valueOf(hitLimit);
 					}
 				}
 			} else {
@@ -400,7 +413,7 @@ public final class Database {
 				}
 			}
 		}
-		return Arrays.asList(bolExceptionOccurred, strError, kind, payload);
+		return Arrays.asList(bolExceptionOccurred, strError, kind, payload, truncated);
 	}
 
 	// 
@@ -836,6 +849,9 @@ public final class Database {
 		ensureConfigColumn("diagram_plan_layout", "varchar(32) not null default 'LEFT_TOP'");
 		ensureConfigColumn("expand_all_properties", "int not null default 0");
 		ensureConfigColumn("show_calculated_properties", "int not null default 1");
+		ensureConfigColumn("sql_query_max_rows",
+				"int not null default " + DEFAULT_SQL_QUERY_MAX_ROWS);
+		ensureConfigColumn("sql_query_max_rows_unlimited", "int not null default 0");
 
 		// 4.09: factory color scheme is Dark (was Default). Migrate only the old factory value.
 		if (dblDBConfigVersion > 0.0 && dblDBConfigVersion < 4.09) {
@@ -2300,6 +2316,33 @@ south_1_fontmetrics_width = null;
 	/** Heap warning: fetch-share threshold percent (0 ⇒ any positive share). */
 	public static double loadWarningHeapPercent() {
 		return loadConfigDouble("warning_heap_percent", OperatorWarnings.HEAP_WARNING_PERCENT);
+	}
+
+	/** Max data rows for SELECT grids when unlimited is off (Settings). */
+	public static int loadSqlQueryMaxRows() {
+		int rows = (int) Math.round(loadConfigDouble("sql_query_max_rows", DEFAULT_SQL_QUERY_MAX_ROWS));
+		return Math.max(1, rows);
+	}
+
+	/** When true, SELECT grids are not capped by {@link #loadSqlQueryMaxRows()}. */
+	public static boolean loadSqlQueryMaxRowsUnlimited() {
+		return loadConfigDouble("sql_query_max_rows_unlimited", 0.0) != 0.0;
+	}
+
+	public static void saveSqlQueryMaxRowsPreferences(int maxRows, boolean unlimited) {
+		if (objConnection == null) {
+			return;
+		}
+		int rows = Math.max(1, maxRows);
+		String sql = "update config set sql_query_max_rows = ?, sql_query_max_rows_unlimited = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setInt(1, rows);
+			ps.setInt(2, unlimited ? 1 : 0);
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveSqlQueryMaxRowsPreferences()");
+			ex.printStackTrace();
+		}
 	}
 
 	/** Shared Plan Diagram zoom (10–400); survives plan switches and app restarts. */
