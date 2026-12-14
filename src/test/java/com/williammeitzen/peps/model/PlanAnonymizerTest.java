@@ -251,4 +251,27 @@ class PlanAnonymizerTest {
 		assertFalse(setLine.contains("mgd"), () -> setLine);
 		assertTrue(setLine.contains("public"));
 	}
+
+	@Test
+	void batchOfJsonPlansSharesOneMapIncludingIndexNames() {
+		String sql = "explain (format json)\nselect c.cellline_key from mgd.cellline c;\n\n"
+				+ "explain (format json)\nselect t.term from mgd.voc_term t where t.term_key = c.cellline_key;";
+		String plan1 = "[{\"Plan\":{\"Node Type\":\"Index Scan\",\"Relation Name\":\"cellline\","
+				+ "\"Schema\":\"mgd\",\"Alias\":\"c\",\"Index Name\":\"all_cellline_pkey\","
+				+ "\"Output\":[\"c.cellline_key\"],\"Total Cost\":1.5}}]";
+		String plan2 = "[{\"Plan\":{\"Node Type\":\"Index Scan\",\"Relation Name\":\"voc_term\","
+				+ "\"Schema\":\"mgd\",\"Alias\":\"t\",\"Index Name\":\"voc_term_pkey\","
+				+ "\"Index Cond\":\"(t.term_key = c.cellline_key)\",\"Total Cost\":2.5}}]";
+		PlanAnonymizer.Result result = PlanAnonymizer.anonymize("", "", sql, List.of(plan1, plan2), true);
+		String scrubbed1 = PlanAnonymizer.applyForwardMap(plan1, result.forwardMap);
+		String scrubbed2 = PlanAnonymizer.applyForwardMap(plan2, result.forwardMap);
+		assertFalse(scrubbed1.contains("cellline"), () -> scrubbed1);
+		assertFalse(scrubbed1.contains("all_cellline_pkey"), () -> scrubbed1);
+		assertFalse(scrubbed2.contains("voc_term"), () -> scrubbed2);
+		assertFalse(scrubbed2.contains("voc_term_pkey"), () -> scrubbed2);
+		assertTrue(scrubbed1.contains("index_"), () -> scrubbed1);
+		assertTrue(scrubbed2.contains("index_"), () -> scrubbed2);
+		assertTrue(result.sql.contains("table_"));
+		assertFalse(result.sql.contains("cellline_key"), () -> result.sql);
+	}
 }

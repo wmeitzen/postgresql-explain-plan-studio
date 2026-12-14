@@ -1652,21 +1652,7 @@ public class PlanSourcePanel extends JPanel {
 		List<String> batches = com.williammeitzen.peps.model.SqlBatchSplitter.split(executed);
 		java.util.ArrayList<BatchResultsHost.BatchGroupModel> models = new java.util.ArrayList<>();
 		boolean anonymize = isAnonymizeEnabled();
-		PlanAnonymizer.Result sharedAnonymizer = null;
-		if (anonymize) {
-			StringBuilder plans = new StringBuilder();
-			for (BatchExecuteOutcome outcome : lastBatchOutcomes.values()) {
-				if (outcome == null || outcome.planText == null || outcome.planText.isBlank()) {
-					continue;
-				}
-				if (plans.length() > 0) {
-					plans.append('\n');
-				}
-				plans.append(outcome.planText);
-			}
-			sharedAnonymizer = PlanAnonymizer.anonymize("", "", executed, plans.toString(),
-					isAnonymizeAliasesEnabled());
-		}
+		PlanAnonymizer.Result sharedAnonymizer = anonymizerForLastExecute(executed);
 		for (int i = 0; i < batches.size(); i++) {
 			String batch = batches.get(i);
 			BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
@@ -1711,8 +1697,13 @@ public class PlanSourcePanel extends JPanel {
 			model.hostSharedDiagram = isShared;
 			model.diagramComponent = isShared ? null : batchDiagram;
 			model.showDiagramTab = isPlanBatch && (batchDiagram != null || sharedDiagram != null);
+			if (anonymize && model.showDiagramTab) {
+				model.diagramTabTitle = "Anonymized Diagram";
+			}
 			if (model.showDiagramTab && (batchDiagram != null || isShared)) {
-				model.selectTab = BatchResultsHost.TAB_DIAGRAM;
+				model.selectTab = model.diagramTabTitle != null
+						? model.diagramTabTitle
+						: BatchResultsHost.TAB_DIAGRAM;
 			} else if (model.planText != null) {
 				model.selectTab = model.planTabTitle;
 			} else if (model.resultsComponent != null || (model.statusMessage != null && !model.statusMessage.isBlank())) {
@@ -1758,12 +1749,21 @@ public class PlanSourcePanel extends JPanel {
 		setJsonPlanText(lastPlan);
 		Database.updateExplainPlanText(mainGraph.getIdExplainPlan(), getJsonPlanText());
 		setShowPlanGraphButton(true);
+		mainGraph.setDiagramDisplaySql(null);
+
+		String executed = scriptForResults();
+		List<String> batches = executed == null
+				? java.util.List.of()
+				: com.williammeitzen.peps.model.SqlBatchSplitter.split(executed);
+		PlanAnonymizer.Result scrub = anonymizerForLastExecute(executed);
 
 		boolean allOk = true;
 		Component shared = batchResultsHost != null ? batchResultsHost.getSharedDiagram() : null;
 		for (Integer indexObj : planIndexes) {
 			int i = indexObj.intValue();
 			String planText = lastBatchOutcomes.get(indexObj).planText;
+			String displayPlan = scrubWith(planText, scrub);
+			String batchSql = i >= 0 && i < batches.size() ? batches.get(i) : "";
 			PlanGraphPanel graph;
 			Component diagram;
 			boolean satellite = i != lastIndex;
@@ -1777,11 +1777,16 @@ public class PlanSourcePanel extends JPanel {
 				graph = mainGraph;
 				diagram = shared != null ? shared : formPanel.createPlanDiagramTab(graph, this, null);
 			}
-			boolean ok = graph.ensurePlanDataGenerated(this, planText, satellite);
+			graph.setDiagramDisplaySql(withStatementSemicolon(scrubWith(batchSql, scrub)));
+			boolean ok = graph.ensurePlanDataGenerated(this, displayPlan, satellite);
 			if (!ok) {
 				allOk = false;
 			} else if (diagram instanceof DiagramDockingPanel dock) {
-				dock.setExplainPlanText(BatchResultsHost.planTabTitleFor(planText), planText);
+				dock.setExplainPlanText(BatchResultsHost.planTabTitleFor(displayPlan), displayPlan);
+			}
+			if (diagram instanceof DiagramDockingPanel dock && dock.getSqlPanel() != null) {
+				dock.getSqlPanel().invalidatePlanCache();
+				dock.getSqlPanel().showOperator(graph.getSelectedOperatorId());
 			}
 			batchGraphPanels.put(indexObj, graph);
 			batchDiagramComponents.put(indexObj, diagram);
@@ -1837,18 +1842,51 @@ public class PlanSourcePanel extends JPanel {
 		return trimmed + ";";
 	}
 
-	/** Rebuild the visible diagram from original or anonymized plan text. */
+	/** Rebuild every batch diagram from original or anonymized plan text. */
 	private void rebuildDiagramForDisplayMode() {
 		if (lastExecutedScript == null || !hasUsableJsonPlan()) {
+			return;
+		}
+		if (!lastBatchOutcomes.isEmpty()) {
+			rebuildBatchDiagramsAfterExecute();
 			return;
 		}
 		PlanGraphPanel graph = findPlanGraphPanel();
 		if (graph == null) {
 			return;
 		}
+		graph.setDiagramDisplaySql(null);
 		jsonRenderedInDiagram = null;
 		setPlanTextIsDirty(true);
 		graph.ensurePlanDataGenerated(this);
+	}
+
+	/**
+	 * One map for the whole script and every plan, so each query and diagram
+	 * anonymize the same names. Null when Anonymize is off.
+	 */
+	private PlanAnonymizer.Result anonymizerForLastExecute(String executed) {
+		if (!isAnonymizeEnabled()) {
+			return null;
+		}
+		java.util.ArrayList<String> plans = new java.util.ArrayList<>();
+		for (BatchExecuteOutcome outcome : lastBatchOutcomes.values()) {
+			if (outcome == null || outcome.planText == null || outcome.planText.isBlank()) {
+				continue;
+			}
+			plans.add(outcome.planText);
+		}
+		return PlanAnonymizer.anonymize("", "", executed == null ? "" : executed, plans,
+				isAnonymizeAliasesEnabled());
+	}
+
+	/** Plan or SQL text after the shared anonymize map. Unchanged when {@code scrub} is null. */
+	private static String scrubWith(String text, PlanAnonymizer.Result scrub) {
+		if (text == null || scrub == null) {
+			return text;
+		}
+		String scrubbed = PlanAnonymizer.applyForwardMap(text, scrub.forwardMap);
+		return scrubbed == null || scrubbed.isBlank() ? text : scrubbed;
 	}
 
 	/** Script from the last successful Execute, or null before Execute. */
@@ -2558,8 +2596,8 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	/**
-	 * SQL for the Plan Diagram SQL dock: the last EXPLAIN batch only (not {@code SET}
-	 * / other setup statements in a multi-batch script).
+	 * Fallback SQL for a diagram dock that has no per-batch statement: the last
+	 * EXPLAIN in the script (not {@code SET} / other setup statements).
 	 */
 	public String getExplainSqlForDiagramDisplay() {
 		return com.williammeitzen.peps.model.SqlBatchSplitter.lastExplainBatch(

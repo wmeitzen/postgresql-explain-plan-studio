@@ -4792,8 +4792,15 @@ public class FormPanel extends JPanel {
 	 */
 	JPanel createPlanDiagramTab(PlanGraphPanel graphPanel, PlanSourcePanel sourcePanel,
 			PlanDiagramToolbar toolbar) {
-		Supplier<String> sqlSupplier = () -> sourcePanel == null ? ""
-				: sourcePanel.getExplainSqlForDiagramDisplay();
+		Supplier<String> sqlSupplier = () -> {
+			if (graphPanel != null) {
+				String perDiagram = graphPanel.getDiagramDisplaySql();
+				if (perDiagram != null) {
+					return perDiagram;
+				}
+			}
+			return sourcePanel == null ? "" : sourcePanel.getExplainSqlForDiagramDisplay();
+		};
 		DiagramDockingPanel diagram = new DiagramDockingPanel(
 				graphPanel, toolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
 		// Close X on the Plan Diagram tab (see closePlanSelectionFromTab).

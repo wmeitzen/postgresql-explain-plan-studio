@@ -10,6 +10,7 @@ import javax.swing.JFrame;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
+import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
@@ -18,6 +19,7 @@ import javax.swing.plaf.UIResource;
 
 import org.json.simple.JsonObject;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.FlatDarkLaf;
 import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
@@ -541,6 +543,21 @@ public final class UiTheme {
 		}
 		Color border = UIManager.getColor("Component.borderColor");
 		return border != null ? border : new Color(0xE2, 0xE8, 0xF0);
+	}
+
+	/**
+	 * Keep every tab title on one line. When the row is wider than the pane, FlatLaf
+	 * draws a left arrow and a right arrow so the hidden tabs can be reached.
+	 */
+	public static void useScrollableTabs(JTabbedPane tabs) {
+		if (tabs == null) {
+			return;
+		}
+		tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
+		tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SCROLL_BUTTONS_POLICY,
+				FlatClientProperties.TABBED_PANE_POLICY_AS_NEEDED);
+		tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SCROLL_BUTTONS_PLACEMENT,
+				FlatClientProperties.TABBED_PANE_PLACEMENT_BOTH);
 	}
 
 	/** SQL pane highlight for direct-input / selected-operator matches. */

@@ -105,11 +105,37 @@ public final class PlanAnonymizer {
 
 	public static Result anonymize(String preCommand, String postCommand, String sql, String plan,
 			boolean anonymizeAliases) {
+		List<String> plans = new ArrayList<>();
+		if (plan != null && !plan.isBlank()) {
+			plans.add(plan);
+		}
+		return anonymize(preCommand, postCommand, sql, plans, anonymizeAliases);
+	}
+
+	/**
+	 * One map for a script and every plan in it. Each plan is scanned on its own so a
+	 * batch of JSON documents is not concatenated into text that no longer parses.
+	 * {@link Result#plan} is the plans joined by newlines after the shared map is applied.
+	 */
+	public static Result anonymize(String preCommand, String postCommand, String sql, List<String> plans,
+			boolean anonymizeAliases) {
 		Collector collector = new Collector(anonymizeAliases);
 		collector.scanText(preCommand);
 		collector.scanText(postCommand);
 		collector.scanText(sql);
-		collector.scanPlan(plan);
+		StringBuilder joined = new StringBuilder();
+		if (plans != null) {
+			for (String plan : plans) {
+				if (plan == null || plan.isBlank()) {
+					continue;
+				}
+				collector.scanPlan(plan);
+				if (joined.length() > 0) {
+					joined.append('\n');
+				}
+				joined.append(plan);
+			}
+		}
 
 		Map<String, String> forward = collector.buildForwardMap();
 		Map<String, String> reverse = new LinkedHashMap<>();
@@ -121,7 +147,7 @@ public final class PlanAnonymizer {
 				applyForward(preCommand, forward),
 				applyForward(postCommand, forward),
 				applyForward(sql, forward),
-				applyForward(plan, forward),
+				applyForward(joined.toString(), forward),
 				forward,
 				reverse);
 	}

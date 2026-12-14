@@ -139,6 +139,11 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private boolean suppressExplainPlanRowUpdate;
 	/** Fingerprint of plan text last built into sqlite for this graph. */
 	private String lastBuiltPlanFingerprint;
+	/**
+	 * SQL shown in this diagram's dock. Null falls back to the plan source
+	 * (last EXPLAIN in the script). Batch diagrams set the statement they explain.
+	 */
+	private String diagramDisplaySql;
 	private boolean suppressDiagramBusyCursor = false;
 
 	private Integer GRAPH_TOP_MARGIN = 25; // zoom has no effect on margins
@@ -443,6 +448,15 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	/** Plan Source used when this graph is not the plan's primary diagram. */
 	public void setOwningPlanSource(PlanSourcePanel source) {
 		this.owningPlanSource = source;
+	}
+
+	/** Statement for this diagram's SQL dock, or null to use the plan-source default. */
+	public String getDiagramDisplaySql() {
+		return diagramDisplaySql;
+	}
+
+	public void setDiagramDisplaySql(String sql) {
+		this.diagramDisplaySql = sql == null || sql.isBlank() ? null : sql;
 	}
 
 	/**
