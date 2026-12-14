@@ -706,8 +706,9 @@ public class PlanSourcePanel extends JPanel {
 		final boolean previousAnonymize = anonymizeResults;
 		anonymizeResults = anonymize;
 		final java.util.Map<Integer, String> progressStatus = new java.util.LinkedHashMap<>();
+		final java.util.Set<Integer> progressErrors = new java.util.HashSet<>();
 		final int[] progressRunning = new int[] { 0 };
-		showBatchProgress(batches, 0, progressStatus);
+		showBatchProgress(batches, 0, progressStatus, progressErrors);
 
 		SwingWorker<BatchRunResult, BatchTick> worker = new SwingWorker<BatchRunResult, BatchTick>() {
 			@Override
@@ -726,12 +727,15 @@ public class PlanSourcePanel extends JPanel {
 						progressRunning[0] = tick.index;
 					} else {
 						progressStatus.put(Integer.valueOf(tick.index), tick.status);
+						if (tick.error) {
+							progressErrors.add(Integer.valueOf(tick.index));
+						}
 						if (progressRunning[0] == tick.index) {
 							progressRunning[0] = -1;
 						}
 					}
 				}
-				showBatchProgress(batches, progressRunning[0], progressStatus);
+				showBatchProgress(batches, progressRunning[0], progressStatus, progressErrors);
 			}
 
 			@Override
@@ -817,7 +821,8 @@ public class PlanSourcePanel extends JPanel {
 				out.exceptionOccurred = true;
 				out.error = (String) init.get(1);
 				if (!batches.isEmpty()) {
-					tick.accept(BatchTick.finished(0, "Could not connect"));
+					tick.accept(BatchTick.finishedError(0,
+							out.error != null ? out.error : "Could not connect"));
 				}
 				return out;
 			}
@@ -829,7 +834,7 @@ public class PlanSourcePanel extends JPanel {
 				if (Database.isCancelRequested()) {
 					out.cancelled = true;
 					out.error = Database.QUERY_CANCELLED_MESSAGE;
-					tick.accept(BatchTick.finished(i, Database.QUERY_CANCELLED_MESSAGE));
+					tick.accept(BatchTick.finishedError(i, Database.QUERY_CANCELLED_MESSAGE));
 					return out;
 				}
 				List<Object> exec = Database.pg_executeStatement(batches.get(i));
@@ -839,7 +844,7 @@ public class PlanSourcePanel extends JPanel {
 					out.exceptionOccurred = true;
 					out.error = err;
 					out.cancelled = Database.isQueryCancelledMessage(err);
-					tick.accept(BatchTick.finished(i, err == null ? "Failed" : err));
+					tick.accept(BatchTick.finishedError(i, err == null ? "Failed" : err));
 					return out;
 				}
 				String kind = (String) exec.get(2);
@@ -871,7 +876,8 @@ public class PlanSourcePanel extends JPanel {
 		}
 	}
 
-	private void showBatchProgress(List<String> batches, int runningIndex, java.util.Map<Integer, String> done) {
+	private void showBatchProgress(List<String> batches, int runningIndex,
+			java.util.Map<Integer, String> done, java.util.Set<Integer> errorIndexes) {
 		if (batchResultsHost == null) {
 			return;
 		}
@@ -885,6 +891,7 @@ public class PlanSourcePanel extends JPanel {
 			if (!model.running && status != null) {
 				model.statusOnly = true;
 				model.statusMessage = status;
+				model.statusIsError = errorIndexes != null && errorIndexes.contains(Integer.valueOf(i));
 			}
 			models.add(model);
 		}
@@ -895,19 +902,25 @@ public class PlanSourcePanel extends JPanel {
 		final int index;
 		final boolean started;
 		final String status;
+		final boolean error;
 
-		private BatchTick(int index, boolean started, String status) {
+		private BatchTick(int index, boolean started, String status, boolean error) {
 			this.index = index;
 			this.started = started;
 			this.status = status;
+			this.error = error;
 		}
 
 		static BatchTick started(int index) {
-			return new BatchTick(index, true, null);
+			return new BatchTick(index, true, null, false);
 		}
 
 		static BatchTick finished(int index, String status) {
-			return new BatchTick(index, false, status);
+			return new BatchTick(index, false, status, false);
+		}
+
+		static BatchTick finishedError(int index, String status) {
+			return new BatchTick(index, false, status, true);
 		}
 	}
 
@@ -1014,15 +1027,16 @@ public class PlanSourcePanel extends JPanel {
 			}
 			if (table != null) {
 				setFont(table.getFont());
+				boolean muted = rowNumber || sqlNull;
 				if (isSelected) {
 					setBackground(table.getSelectionBackground());
-					setForeground(sqlNull
+					setForeground(muted
 							? mutedTableForeground(table, true)
 							: table.getSelectionForeground());
 				} else {
 					Color base = table.getBackground();
 					setBackground((row % 2 == 1) ? slightlyLighter(base) : base);
-					setForeground(sqlNull
+					setForeground(muted
 							? mutedTableForeground(table, false)
 							: table.getForeground());
 				}

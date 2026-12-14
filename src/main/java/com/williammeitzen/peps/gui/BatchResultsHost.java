@@ -2,6 +2,7 @@ package com.williammeitzen.peps.gui;
 
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -25,6 +26,7 @@ import javax.swing.JTextArea;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.UIManager;
 
 import com.williammeitzen.peps.model.SqlBatchSplitter;
 
@@ -409,7 +411,8 @@ public class BatchResultsHost extends JPanel {
 				&& model.resultsComponent == null
 				&& !model.showDiagramTab;
 		if (statusOnlyOutput) {
-			root.add(stackNorth(header, boxedStatus(model.statusMessage)), BorderLayout.NORTH);
+			root.add(stackNorth(header, boxedStatus(model.statusMessage, model.statusIsError)),
+					BorderLayout.NORTH);
 			return new GroupWidgets(root, null, null, false, model.running);
 		}
 
@@ -453,7 +456,7 @@ public class BatchResultsHost extends JPanel {
 			tabs.addTab(TAB_RESULTS, model.resultsComponent);
 		} else if (model.statusMessage != null && !model.statusMessage.isBlank() && model.planText == null) {
 			JPanel statusPane = new JPanel(new BorderLayout());
-			statusPane.add(boxedStatus(model.statusMessage), BorderLayout.NORTH);
+			statusPane.add(boxedStatus(model.statusMessage, model.statusIsError), BorderLayout.NORTH);
 			tabs.addTab(TAB_RESULTS, statusPane);
 		}
 
@@ -463,7 +466,8 @@ public class BatchResultsHost extends JPanel {
 				root.add(header, BorderLayout.NORTH);
 				return new GroupWidgets(root, null, null, false, model.running);
 			}
-			root.add(stackNorth(header, boxedStatus(model.statusMessage)), BorderLayout.NORTH);
+			root.add(stackNorth(header, boxedStatus(model.statusMessage, model.statusIsError)),
+					BorderLayout.NORTH);
 			return new GroupWidgets(root, null, null, false, model.running);
 		}
 
@@ -474,7 +478,7 @@ public class BatchResultsHost extends JPanel {
 			root.add(header, BorderLayout.NORTH);
 			if (TAB_RESULTS.equals(title) && model.resultsComponent == null
 					&& model.statusMessage != null && !model.statusMessage.isBlank()) {
-				root.add(boxedStatus(model.statusMessage), BorderLayout.CENTER);
+				root.add(boxedStatus(model.statusMessage, model.statusIsError), BorderLayout.CENTER);
 			} else {
 				root.add(only, BorderLayout.CENTER);
 			}
@@ -498,14 +502,94 @@ public class BatchResultsHost extends JPanel {
 		return new GroupWidgets(root, tabs, anonymizedArea, canGrow, model.running);
 	}
 
-	private static JLabel boxedStatus(String text) {
-		JLabel status = topAlignedLabel(text);
+	private static JComponent boxedStatus(String text, boolean error) {
+		String display = error ? formatBatchErrorText(text) : text;
+		if (error) {
+			JTextArea area = readOnlyArea(display);
+			Color border = errorBorderColor();
+			Color bg = errorBackgroundColor();
+			Color fg = errorForegroundColor();
+			area.setBackground(bg);
+			area.setForeground(fg);
+			area.setOpaque(true);
+			area.setBorder(BorderFactory.createCompoundBorder(
+					BorderFactory.createLineBorder(border, 2),
+					BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+			JPanel wrap = new JPanel(new BorderLayout());
+			wrap.setOpaque(false);
+			wrap.setBorder(BorderFactory.createEmptyBorder(0, 10, 8, 10));
+			wrap.add(area, BorderLayout.CENTER);
+			return wrap;
+		}
+		JLabel status = topAlignedLabel(display);
 		status.setBorder(BorderFactory.createCompoundBorder(
 				BorderFactory.createEmptyBorder(0, 10, 8, 10),
 				BorderFactory.createCompoundBorder(
 						BorderFactory.createLineBorder(status.getBackground().darker()),
 						BorderFactory.createEmptyBorder(8, 10, 8, 10))));
 		return status;
+	}
+
+	/** Drop internal method prefixes so the box shows the Postgres message. */
+	static String formatBatchErrorText(String text) {
+		if (text == null) {
+			return "";
+		}
+		String cleaned = text.strip();
+		cleaned = cleaned.replaceFirst("(?is)^Error from Database\\.pg_executeStatement\\(\\):\\s*", "");
+		cleaned = cleaned.replaceFirst("(?is)^Error from Database\\.pg_init\\(\\):\\s*", "");
+		return cleaned.strip();
+	}
+
+	private static Color errorBorderColor() {
+		Color c = UIManager.getColor("Component.error.borderColor");
+		if (c == null) {
+			c = UIManager.getColor("Objects.Red");
+		}
+		return c != null ? c : new Color(0xC0, 0x28, 0x28);
+	}
+
+	private static Color errorForegroundColor() {
+		Color c = UIManager.getColor("Component.error.foreground");
+		if (c != null) {
+			return c;
+		}
+		Color border = errorBorderColor();
+		Color bg = UIManager.getColor("TextArea.background");
+		if (bg == null) {
+			bg = UIManager.getColor("Panel.background");
+		}
+		if (bg != null && isDark(bg)) {
+			return new Color(
+					Math.min(255, border.getRed() + 40),
+					Math.min(255, border.getGreen() + 40),
+					Math.min(255, border.getBlue() + 40));
+		}
+		return border;
+	}
+
+	private static Color errorBackgroundColor() {
+		Color bg = UIManager.getColor("TextArea.background");
+		if (bg == null) {
+			bg = UIManager.getColor("Panel.background");
+		}
+		if (bg == null) {
+			return new Color(0x3A, 0x1F, 0x1F);
+		}
+		Color border = errorBorderColor();
+		float t = isDark(bg) ? 0.22f : 0.12f;
+		return new Color(
+				clampRgb(bg.getRed() + (int) ((border.getRed() - bg.getRed()) * t)),
+				clampRgb(bg.getGreen() + (int) ((border.getGreen() - bg.getGreen()) * t)),
+				clampRgb(bg.getBlue() + (int) ((border.getBlue() - bg.getBlue()) * t)));
+	}
+
+	private static boolean isDark(Color c) {
+		return (c.getRed() * 0.299 + c.getGreen() * 0.587 + c.getBlue() * 0.114) < 128;
+	}
+
+	private static int clampRgb(int v) {
+		return Math.max(0, Math.min(255, v));
 	}
 
 	private JComponent batchHeader(String label, boolean running) {
@@ -603,6 +687,8 @@ public class BatchResultsHost extends JPanel {
 		public boolean hostSharedDiagram;
 		public boolean statusOnly;
 		public String statusMessage;
+		/** When true, {@link #statusMessage} is shown with error styling. */
+		public boolean statusIsError;
 		public Component resultsComponent;
 		public boolean running;
 		public String selectTab;

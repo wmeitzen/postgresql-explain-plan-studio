@@ -198,9 +198,41 @@ public final class SqlBatchSplitter {
 		return piece.substring(start, end);
 	}
 
-	/** Short label for a batch group header. */
+	/**
+	 * Batch text with leading line/block SQL comments and whitespace removed.
+	 * Does not change what is sent to the server — labels and UI heuristics only.
+	 */
+	static String skipLeadingSqlComments(String batch) {
+		if (batch == null || batch.isEmpty()) {
+			return batch == null ? "" : batch;
+		}
+		int i = 0;
+		final int n = batch.length();
+		while (i < n) {
+			char c = batch.charAt(i);
+			if (Character.isWhitespace(c)) {
+				i++;
+				continue;
+			}
+			if (c == '-' && i + 1 < n && batch.charAt(i + 1) == '-') {
+				int end = batch.indexOf('\n', i + 2);
+				i = end < 0 ? n : end + 1;
+				continue;
+			}
+			if (c == '/' && i + 1 < n && batch.charAt(i + 1) == '*') {
+				int end = batch.indexOf("*/", i + 2);
+				i = end < 0 ? n : end + 2;
+				continue;
+			}
+			break;
+		}
+		return i == 0 ? batch : batch.substring(i);
+	}
+
+	/** Short label for a batch group header (starts at the first non-comment SQL). */
 	public static String labelFor(int oneBasedIndex, String batch) {
-		String oneLine = batch == null ? "" : batch.replace('\n', ' ').replace('\r', ' ').trim();
+		String significant = skipLeadingSqlComments(batch);
+		String oneLine = significant.replace('\n', ' ').replace('\r', ' ').trim();
 		if (oneLine.length() > 64) {
 			oneLine = oneLine.substring(0, 61) + "…";
 		}
@@ -212,7 +244,8 @@ public final class SqlBatchSplitter {
 		if (batch == null || batch.isBlank()) {
 			return false;
 		}
-		Matcher m = Pattern.compile("(?is)^\\s*explain\\b").matcher(batch);
+		String significant = skipLeadingSqlComments(batch);
+		Matcher m = Pattern.compile("(?is)^\\s*explain\\b").matcher(significant);
 		return m.find();
 	}
 
@@ -238,7 +271,7 @@ public final class SqlBatchSplitter {
 		if (batch == null || batch.isBlank()) {
 			return false;
 		}
-		String head = batch.stripLeading().toLowerCase(Locale.ROOT);
+		String head = skipLeadingSqlComments(batch).stripLeading().toLowerCase(Locale.ROOT);
 		return head.startsWith("set ")
 				|| head.startsWith("set\t")
 				|| head.startsWith("begin")

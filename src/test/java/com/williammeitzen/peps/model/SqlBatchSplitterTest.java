@@ -81,4 +81,51 @@ class SqlBatchSplitterTest {
 		assertEquals("", SqlBatchSplitter.lastExplainBatch("select 1;"));
 		assertEquals("", SqlBatchSplitter.lastExplainBatch(null));
 	}
+
+	@Test
+	void labelForSkipsLeadingBlockComment() {
+		String batch = "/* SELECT c._cellline_key FROM all_cellline_view */\n"
+				+ "explain (format json, analyze) select 1";
+		String label = SqlBatchSplitter.labelFor(2, batch);
+		assertTrue(label.startsWith("2  explain"), label);
+		assertFalse(label.contains("/*"), label);
+	}
+
+	@Test
+	void labelForSkipsLeadingLineComments() {
+		String label = SqlBatchSplitter.labelFor(1, "-- old select\n-- still comment\nset search_path = public");
+		assertEquals("1  set search_path = public", label);
+	}
+
+	@Test
+	void looksLikeExplainAfterLeadingBlockComment() {
+		assertTrue(SqlBatchSplitter.looksLikeExplain(
+				"/* archived select */\nexplain (analyze) select 1"));
+		assertFalse(SqlBatchSplitter.looksLikeExplain(
+				"/* explain is only in the comment */\nselect 1"));
+	}
+
+	@Test
+	void looksLikeStatusOnlyAfterLeadingComment() {
+		assertTrue(SqlBatchSplitter.looksLikeStatusOnly("/* setup */\nset work_mem = '64MB'"));
+	}
+
+	@Test
+	void lastExplainBatchFindsExplainAfterBlockComment() {
+		String script = "set search_path = public;\n"
+				+ "/* SELECT * FROM t */\n"
+				+ "explain (format json) select 1;\n"
+				+ "select 2;";
+		assertEquals("/* SELECT * FROM t */\nexplain (format json) select 1",
+				SqlBatchSplitter.lastExplainBatch(script));
+	}
+
+	@Test
+	void splitKeepsLeadingCommentWithBatch() {
+		List<String> batches = SqlBatchSplitter.split(
+				"set x = 1;\n/* note */\nexplain select 1;");
+		assertEquals(2, batches.size());
+		assertTrue(batches.get(1).startsWith("/* note */"));
+		assertTrue(batches.get(1).contains("explain select 1"));
+	}
 }
