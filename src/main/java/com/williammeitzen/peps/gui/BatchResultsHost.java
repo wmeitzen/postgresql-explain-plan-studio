@@ -6,6 +6,8 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
@@ -398,15 +400,34 @@ public class BatchResultsHost extends JPanel {
 		diagram.setSuppressVisibilityTracking(true);
 		// invokeLater retries finish before the batch clip is laid out (still 0×0) and then
 		// never run again. Wait on a timer until the diagram has a real size.
-		if ((diagram.getWidth() < 200 || diagram.getHeight() < 120) && attempt < 40) {
-			Timer wait = new Timer(100, ev -> {
-				((Timer) ev.getSource()).stop();
-				repairDiagramTitlesWhenSized(diagram, attempt + 1);
-			});
-			wait.setRepeats(false);
-			wait.start();
+		if (diagram.getWidth() < 200 || diagram.getHeight() < 120) {
+			if (attempt < 40) {
+				Timer wait = new Timer(100, ev -> {
+					((Timer) ev.getSource()).stop();
+					repairDiagramTitlesWhenSized(diagram, attempt + 1);
+				});
+				wait.setRepeats(false);
+				wait.start();
+				return;
+			}
+			// The clip was still tiny when the timer gave up (execute was busy, or the
+			// group had not been scrolled into view). Repair once it actually has a size.
+			if (diagram.getClientProperty("peps.diagramRepairOnResize") == null) {
+				diagram.putClientProperty("peps.diagramRepairOnResize", Boolean.TRUE);
+				diagram.addComponentListener(new ComponentAdapter() {
+					@Override
+					public void componentResized(ComponentEvent e) {
+						if (diagram.getWidth() >= 200 && diagram.getHeight() >= 120) {
+							diagram.removeComponentListener(this);
+							diagram.putClientProperty("peps.diagramRepairOnResize", null);
+							repairDiagramTitlesWhenSized(diagram, 0);
+						}
+					}
+				});
+			}
 			return;
 		}
+		diagram.putClientProperty("peps.diagramRepairOnResize", null);
 		try {
 			diagram.ensureDockTitlesVisible();
 		} finally {

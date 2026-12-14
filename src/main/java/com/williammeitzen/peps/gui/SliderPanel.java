@@ -1,10 +1,14 @@
 package com.williammeitzen.peps.gui;
 
+import java.awt.AWTEvent;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.IllegalComponentStateException;
+import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
@@ -21,12 +25,18 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.HierarchyListener;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import javax.swing.SwingUtilities;
+import java.util.Dictionary;
+import java.util.Enumeration;
 import java.util.Hashtable;
 import java.util.function.IntUnaryOperator;
 
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
@@ -34,7 +44,6 @@ import javax.swing.JSlider;
 import javax.swing.JViewport;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
-import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
@@ -129,7 +138,12 @@ public class SliderPanel extends JPanel implements Scrollable {
 	private JLabel selectedOperatorLabel;
 	private boolean modeLabelListenerInstalled;
 	private boolean updatingSliderChrome;
+	/** True while a press that started inside this slider has not been released. */
+	private boolean thumbDragArmed;
 	private int lastSliderOrientation = -1;
+	/** Totals captured when the ruler is built, so a thumb drag does not query on every pixel. */
+	private Double cachedPlanTotalTimeMs;
+	private Double cachedPlanTotalCost;
 	private JViewport watchedViewport;
 	private final ComponentAdapter viewportResizeListener = new ComponentAdapter() {
 		@Override
@@ -186,7 +200,7 @@ public class SliderPanel extends JPanel implements Scrollable {
 		//layoutComponents_OLD();
 		layoutComponents();
 		installModeLabelResizeListener();
-		installFixedModeActivationListener();
+		installScreenDragCapture();
 		SwingUtilities.invokeLater(this::updateSliderChrome);
 	}
 
@@ -195,21 +209,9 @@ public class SliderPanel extends JPanel implements Scrollable {
 		return fixedSliderType;
 	}
 
-	private void installFixedModeActivationListener() {
-		if (fixedSliderType == null) {
-			return;
-		}
-		addHierarchyListener(e -> {
-			if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0 || !isShowing()) {
-				return;
-			}
-			activateFixedModeOnGraph();
-		});
-	}
-
 	/** Make the diagram use this panel's metric when its dock tab is selected. */
 	void activateFixedModeOnGraph() {
-		if (fixedSliderType == null || planGraphPanel == null) {
+		if (fixedSliderType == null || planGraphPanel == null || !isShowing()) {
 			return;
 		}
 		boolean modeChanged = planGraphPanel.getSliderType() != fixedSliderType.intValue();
@@ -386,12 +388,13 @@ public class SliderPanel extends JPanel implements Scrollable {
 
 		ChangeListener timeSliderChangeListener = new ChangeListener() {
 			public void stateChanged(ChangeEvent e) {
-				activateFixedModeOnGraph();
-				//System.out.println("slider value: " + ((JSlider) e.getSource()).getValue());
+				// Do not activate the metric or query here. Both run on every thumb pixel
+				// and the first drag's focus change was rebuilding this slider mid-gesture.
 				int value = ((JSlider) e.getSource()).getValue();
-				Double getPlanTotalTimeMs = getPlanTotalTimeMs();
+				Double getPlanTotalTimeMs = cachedPlanTotalTimeMs != null
+						? cachedPlanTotalTimeMs : getPlanTotalTimeMs();
 				if (bolShowProperties == true) { System.out.println("value: " + value); }
-				if (getPlanTotalTimeMs != null) {
+				if (getPlanTotalTimeMs != null && timeSlider.getMaximum() > 0) {
 					double msValue = getPlanTotalTimeMs * value / timeSlider.getMaximum();
 					if (bolShowProperties == true) { System.out.println("msValue: " + msValue); }
 					//setCurrentPlanTimeMs(value);
@@ -407,11 +410,11 @@ public class SliderPanel extends JPanel implements Scrollable {
 
 		ChangeListener costSliderChangeListener = new ChangeListener() {
 			public void stateChanged(ChangeEvent e) {
-				activateFixedModeOnGraph();
 				int value = ((JSlider) e.getSource()).getValue();
-				Double getPlanTotalCost = getPlanTotalCost(); // runs a sql command
+				Double getPlanTotalCost = cachedPlanTotalCost != null
+						? cachedPlanTotalCost : getPlanTotalCost();
 				if (bolShowProperties == true) { System.out.println("value: " + value); }
-				if (getPlanTotalCost != null) {
+				if (getPlanTotalCost != null && costSlider.getMaximum() > 0) {
 					double msValue = getPlanTotalCost * value / costSlider.getMaximum();
 					if (bolShowProperties == true) { System.out.println("msValue: " + msValue); }
 					//setCurrentPlanTimeMs(value);
@@ -548,6 +551,7 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (activeSlider != null) {
 			spanSlider = activeSlider;
 			installSpanAwareSliderUI(spanSlider);
+			installFirstDragListener(spanSlider);
 			rebuildSliderHost(isPortraitLayout());
 
 			gc.gridy++;
@@ -686,6 +690,11 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (updatingSliderChrome || timeSliderRB == null || costSliderRB == null) {
 			return;
 		}
+		// Rebuilding the slider (removeAll + new UI) drops an in-progress thumb drag.
+		if ((timeSlider != null && timeSlider.getValueIsAdjusting())
+				|| (costSlider != null && costSlider.getValueIsAdjusting())) {
+			return;
+		}
 		boolean portrait = isPortraitLayout();
 		int orientation = portrait ? SwingConstants.VERTICAL : SwingConstants.HORIZONTAL;
 		if (orientation != lastSliderOrientation) {
@@ -765,6 +774,7 @@ public class SliderPanel extends JPanel implements Scrollable {
 			thumbValueTrack.setPreferredSize(new Dimension(THUMB_VALUE_TRACK_WIDTH, 10));
 			sliderHost.add(thumbValueTrack, BorderLayout.EAST);
 			sliderHost.add(spanSlider, BorderLayout.CENTER);
+			forwardPointerToSlider(thumbValueTrack, spanSlider);
 			setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, panelCompactHeight()));
 			setPreferredSize(new Dimension(SLIDER_VERTICAL_PREFERRED_WIDTH, SLIDER_PREFERRED_WIDTH));
 		} else {
@@ -774,6 +784,7 @@ public class SliderPanel extends JPanel implements Scrollable {
 			thumbValueTrack.setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, THUMB_VALUE_TRACK_HEIGHT));
 			sliderHost.add(thumbValueTrack, BorderLayout.NORTH);
 			sliderHost.add(spanSlider, BorderLayout.CENTER);
+			forwardPointerToSlider(thumbValueTrack, spanSlider);
 			setMinimumSize(new Dimension(PANEL_MINIMUM_WIDTH, panelCompactHeight()));
 			setPreferredSize(new Dimension(SLIDER_PREFERRED_WIDTH, panelCompactHeight() + defaultHeightExtra()));
 		}
@@ -1261,6 +1272,202 @@ public class SliderPanel extends JPanel implements Scrollable {
 		}
 	}
 
+	/**
+	 * The slider UI calls {@code requestFocus} before it arms the thumb drag. The first
+	 * press on an unfocused dockable transfers focus and that gesture never moves the thumb;
+	 * the next one does. Apply the pointer position ourselves so the first gesture counts,
+	 * and switch the diagram metric once on press rather than on every pixel.
+	 */
+	/**
+	 * Docking focus and child labels can swallow the slider's own mouse drag, so the
+	 * thumb stays put until a later gesture. Follow the pointer from its screen position
+	 * for any press that starts inside this slider.
+	 */
+	private void installScreenDragCapture() {
+		if (Boolean.TRUE.equals(getClientProperty("peps.screenDrag"))) {
+			return;
+		}
+		putClientProperty("peps.screenDrag", Boolean.TRUE);
+		Toolkit.getDefaultToolkit().addAWTEventListener(event -> {
+			if (!(event instanceof MouseEvent e)) {
+				return;
+			}
+			int id = e.getID();
+			if (id != MouseEvent.MOUSE_PRESSED && id != MouseEvent.MOUSE_DRAGGED
+					&& id != MouseEvent.MOUSE_RELEASED) {
+				return;
+			}
+			if (id == MouseEvent.MOUSE_PRESSED) {
+				boolean inside = isScreenPointInSlider(e);
+				if (!SwingUtilities.isLeftMouseButton(e) || !inside) {
+					thumbDragArmed = false;
+					return;
+				}
+				JSlider slider = spanSlider;
+				if (slider == null || !slider.isEnabled()) {
+					thumbDragArmed = false;
+					return;
+				}
+				thumbDragArmed = true;
+				slider.setValueIsAdjusting(true);
+				applyScreenPoint(slider, e);
+				return;
+			}
+			if (!thumbDragArmed) {
+				return;
+			}
+			JSlider slider = spanSlider;
+			if (slider == null || !slider.isEnabled()) {
+				thumbDragArmed = false;
+				return;
+			}
+			applyScreenPoint(slider, e);
+			if (id == MouseEvent.MOUSE_RELEASED) {
+				thumbDragArmed = false;
+				slider.setValueIsAdjusting(false);
+				SwingUtilities.invokeLater(this::activateFixedModeOnGraph);
+			}
+		}, AWTEvent.MOUSE_EVENT_MASK | AWTEvent.MOUSE_MOTION_EVENT_MASK);
+	}
+
+	private boolean isScreenPointInSlider(MouseEvent e) {
+		if (!isShowing()) {
+			return false;
+		}
+		Point screen = screenPoint(e);
+		if (screen == null) {
+			return false;
+		}
+		boolean sliderHit = containsScreen(spanSlider, screen);
+		boolean hostHit = containsScreen(sliderHost, screen);
+		if (!sliderHit && !hostHit) {
+			return false;
+		}
+		Component deepest = deepestAt(screen);
+		boolean owns = deepest == this || (deepest != null && SwingUtilities.isDescendingFrom(deepest, this));
+		// Prefer the slider that owns the component under the pointer. A hidden tab can
+		// still report host bounds over the visible one, so a host-only hit is not enough
+		// unless this panel's own slider contains the point.
+		return owns || sliderHit;
+	}
+
+	private static boolean containsScreen(JComponent component, Point screen) {
+		if (component == null || !component.isShowing() || component.getWidth() <= 0 || component.getHeight() <= 0) {
+			return false;
+		}
+		try {
+			return new Rectangle(component.getLocationOnScreen(), component.getSize()).contains(screen);
+		} catch (IllegalComponentStateException ex) {
+			return false;
+		}
+	}
+
+	private Component deepestAt(Point screen) {
+		Window window = SwingUtilities.getWindowAncestor(this);
+		if (window == null) {
+			return null;
+		}
+		Point inWindow = new Point(screen);
+		SwingUtilities.convertPointFromScreen(inWindow, window);
+		return SwingUtilities.getDeepestComponentAt(window, inWindow.x, inWindow.y);
+	}
+
+	private static void applyScreenPoint(JSlider slider, MouseEvent e) {
+		if (slider == null || !slider.isShowing() || !(slider.getUI() instanceof BasicSliderUI ui)
+				|| slider.getMaximum() <= slider.getMinimum()) {
+			return;
+		}
+		Point screen = screenPoint(e);
+		if (screen == null) {
+			return;
+		}
+		Point local = new Point(screen);
+		SwingUtilities.convertPointFromScreen(local, slider);
+		int value = slider.getOrientation() == SwingConstants.VERTICAL
+				? ui.valueForYPosition(local.y)
+				: ui.valueForXPosition(local.x);
+		if (value != slider.getValue()) {
+			slider.setValue(value);
+		}
+	}
+
+	private static Point screenPoint(MouseEvent e) {
+		try {
+			return e.getLocationOnScreen();
+		} catch (IllegalComponentStateException ex) {
+			return null;
+		}
+	}
+
+	private void installFirstDragListener(JSlider slider) {
+		if (slider == null || Boolean.TRUE.equals(slider.getClientProperty("peps.firstDrag"))) {
+			return;
+		}
+		slider.putClientProperty("peps.firstDrag", Boolean.TRUE);
+		// BasicSliderUI.requestFocus() during mousePressed drops the rest of that gesture
+		// when the dockable was not already focused. Focus on entry instead.
+		slider.setRequestFocusEnabled(false);
+		MouseAdapter drag = new MouseAdapter() {
+			private boolean armed;
+
+			@Override
+			public void mouseEntered(MouseEvent e) {
+				focusSliderForDrag();
+			}
+
+			@Override
+			public void mousePressed(MouseEvent e) {
+				if (!slider.isEnabled() || !SwingUtilities.isLeftMouseButton(e)) {
+					armed = false;
+					return;
+				}
+				armed = true;
+				// Set the value before any dockable focus change can drop the gesture.
+				slider.setValueIsAdjusting(true);
+				applyPointer(e);
+			}
+
+			private void focusSliderForDrag() {
+				if (!slider.isFocusOwner()) {
+					slider.requestFocusInWindow();
+				}
+				activateFixedModeOnGraph();
+			}
+
+			@Override
+			public void mouseDragged(MouseEvent e) {
+				if (!armed || !slider.isEnabled()) {
+					return;
+				}
+				applyPointer(e);
+			}
+
+			@Override
+			public void mouseReleased(MouseEvent e) {
+				if (!armed) {
+					return;
+				}
+				armed = false;
+				applyPointer(e);
+				slider.setValueIsAdjusting(false);
+			}
+
+			private void applyPointer(MouseEvent e) {
+				if (!(slider.getUI() instanceof BasicSliderUI ui) || slider.getMaximum() <= slider.getMinimum()) {
+					return;
+				}
+				int value = slider.getOrientation() == SwingConstants.VERTICAL
+						? ui.valueForYPosition(e.getY())
+						: ui.valueForXPosition(e.getX());
+				if (value != slider.getValue()) {
+					slider.setValue(value);
+				}
+			}
+		};
+		slider.addMouseListener(drag);
+		slider.addMouseMotionListener(drag);
+	}
+
 	private void installSpanAwareSliderUI(JSlider slider) {
 		if (slider == null) {
 			return;
@@ -1307,6 +1514,62 @@ public class SliderPanel extends JPanel implements Scrollable {
 		slider.setPaintTicks(true);
 		slider.setPaintLabels(true);
 		slider.setLabelTable(labels);
+		// Tick labels are child components and otherwise eat the press, so a drag
+		// that starts on a number never reaches the slider.
+		Dictionary<?, ?> table = slider.getLabelTable();
+		if (table == null) {
+			return;
+		}
+		Enumeration<?> keys = table.keys();
+		while (keys.hasMoreElements()) {
+			Object value = table.get(keys.nextElement());
+			if (value instanceof JComponent label) {
+				forwardPointerToSlider(label, slider);
+			}
+		}
+	}
+
+	/** Send presses on a sibling or child (value row, tick label) to the slider. */
+	private static void forwardPointerToSlider(JComponent source, JSlider slider) {
+		if (source == null || slider == null
+				|| Boolean.TRUE.equals(source.getClientProperty("peps.forwardToSlider"))) {
+			return;
+		}
+		source.putClientProperty("peps.forwardToSlider", Boolean.TRUE);
+		MouseAdapter forward = new MouseAdapter() {
+			@Override
+			public void mouseEntered(MouseEvent e) {
+				if (!slider.isFocusOwner()) {
+					slider.requestFocusInWindow();
+				}
+			}
+
+			private void retarget(MouseEvent e) {
+				if (!slider.isEnabled() || !SwingUtilities.isLeftMouseButton(e)) {
+					return;
+				}
+				Point p = SwingUtilities.convertPoint(source, e.getPoint(), slider);
+				slider.dispatchEvent(new MouseEvent(slider, e.getID(), e.getWhen(), e.getModifiersEx(),
+						p.x, p.y, e.getClickCount(), e.isPopupTrigger(), e.getButton()));
+			}
+
+			@Override
+			public void mousePressed(MouseEvent e) {
+				retarget(e);
+			}
+
+			@Override
+			public void mouseDragged(MouseEvent e) {
+				retarget(e);
+			}
+
+			@Override
+			public void mouseReleased(MouseEvent e) {
+				retarget(e);
+			}
+		};
+		source.addMouseListener(forward);
+		source.addMouseMotionListener(forward);
 	}
 
 	private static Double toDouble(Object value) {
@@ -1472,8 +1735,20 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		JsonObject timeRow = Database.row(strSQL);
 		fltPlanTotalTimeMs = timeRow != null ? toDouble(timeRow.get("execution_time_ms")) : null;
+		if (fltPlanTotalTimeMs == null || fltPlanTotalTimeMs <= 0) {
+			// Text plans sometimes omit "Execution Time". The latest operator end still
+			// defines a range, otherwise the thumb is stuck at a 0 maximum.
+			JsonObject fallback = Database.row(
+					"select max(max_actual_total_time_ms) as execution_time_ms\n"
+							+ "from explain_plan_operator_annotations where id_explain_plan = " + idExplainPlan);
+			Double fromOperators = fallback != null ? toDouble(fallback.get("execution_time_ms")) : null;
+			if (fromOperators != null && fromOperators > 0) {
+				fltPlanTotalTimeMs = fromOperators;
+			}
+		}
+		cachedPlanTotalTimeMs = fltPlanTotalTimeMs;
 
-		if (fltPlanTotalTimeMs != null) {
+		if (fltPlanTotalTimeMs != null && fltPlanTotalTimeMs > 0) {
 			timeSlider.setMaximum(5000);
 			dblPercent = 0.25;
 			position.put(dblRoundedToInt(timeSlider.getMaximum() * dblPercent),
@@ -1508,8 +1783,18 @@ public class SliderPanel extends JPanel implements Scrollable {
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		JsonObject costRow = Database.row(strSQL);
 		fltPlanTotalCost = costRow != null ? toDouble(costRow.get("max_total_cost")) : null;
+		if (fltPlanTotalCost == null || fltPlanTotalCost <= 0) {
+			JsonObject fallback = Database.row(
+					"select max(total_cost) as max_total_cost\n"
+							+ "from explain_plan_operator_annotations where id_explain_plan = " + idExplainPlan);
+			Double fromOperators = fallback != null ? toDouble(fallback.get("max_total_cost")) : null;
+			if (fromOperators != null && fromOperators > 0) {
+				fltPlanTotalCost = fromOperators;
+			}
+		}
+		cachedPlanTotalCost = fltPlanTotalCost;
 
-		if (fltPlanTotalCost != null) {
+		if (fltPlanTotalCost != null && fltPlanTotalCost > 0) {
 			costDisplayFractionDigits = Utils.fractionDigitsForScale(fltPlanTotalCost);
 			costSlider.setMaximum(5000);
 
