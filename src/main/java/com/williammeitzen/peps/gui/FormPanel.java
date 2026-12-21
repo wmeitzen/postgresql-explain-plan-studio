@@ -1593,7 +1593,7 @@ public class FormPanel extends JPanel {
 		int maxRowsPref = Database.loadSqlQueryMaxRows();
 		JSpinner maxRowsSpinner = new JSpinner(new SpinnerNumberModel(
 				Integer.valueOf(maxRowsPref), Integer.valueOf(1),
-				Integer.valueOf(1_000_000_000), Integer.valueOf(100)));
+		Integer.valueOf(1_000_000_000), Integer.valueOf(200)));
 		sizeWarningSpinnerColumns(maxRowsSpinner, 6);
 		JCheckBox unlimitedRowsCheckbox = new JCheckBox("Unlimited");
 		unlimitedRowsCheckbox.setSelected(Database.loadSqlQueryMaxRowsUnlimited());

@@ -34,7 +34,7 @@ public final class Database {
 	private static double SQLITE_DB_SCHEMA_VERSION = 4.15;
 
 	/** Default cap for SELECT result grids (Settings → SQL results). */
-	public static final int DEFAULT_SQL_QUERY_MAX_ROWS = 500;
+public static final int DEFAULT_SQL_QUERY_MAX_ROWS = 200;
 	private static Connection objConnection = null;
 	private static Connection objPGConnection = null;
 	/** Active PostgreSQL Statement that {@link #requestQueryCancel()} may interrupt. */
