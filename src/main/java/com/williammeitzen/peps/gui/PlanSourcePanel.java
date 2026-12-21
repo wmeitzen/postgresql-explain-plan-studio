@@ -618,6 +618,13 @@ public class PlanSourcePanel extends JPanel {
 
 		cancelQueryButton = new JButton("Cancel Query");
 		cancelQueryButton.setEnabled(false);
+		// The exec row can squeeze this button narrow enough that the LAF paints
+		// an ellipsis ("Cancel Que..."). Lock a slightly wider size so the full
+		// label always fits.
+		Dimension cancelQueryButtonSize = cancelQueryButton.getPreferredSize();
+		cancelQueryButtonSize.width += 24;
+		cancelQueryButton.setMinimumSize(cancelQueryButtonSize);
+		cancelQueryButton.setPreferredSize(cancelQueryButtonSize);
 		cancelQueryButton.addActionListener(new ActionListener() {
 			public void actionPerformed(ActionEvent e) {
 				cancelQueryButton.setEnabled(false);

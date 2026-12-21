@@ -89,7 +89,7 @@ public class MainFrame extends JFrame {
 	private JMenu helpMenuForAlt;
 	
 	public MainFrame() {
-		super("PostgreSQL Explain Plan Studio_");
+		super("PostgreSQL Explain Plan Studio");
 
 		boolean bolShowProperties = false;
 
@@ -116,7 +116,7 @@ public class MainFrame extends JFrame {
 		dockingLayout = new DockingLayout(this, formPanel, documentsHost);
 		formPanel.setDocumentsTitleListener(subtitle -> {
 			dockingLayout.setDocumentsTitle(subtitle);
-			String base = "PostgreSQL Explain Plan Studio_";
+			String base = "PostgreSQL Explain Plan Studio";
 			if (subtitle != null && !subtitle.isBlank()) {
 				setTitle(base + " \u2014 " + subtitle);
 			} else {
