@@ -120,6 +120,7 @@ import com.williammeitzen.peps.gui.Utils.LineThicknesses;
 
 import com.williammeitzen.peps.model.Database;
 import com.williammeitzen.peps.model.OperatorWarnings;
+import com.williammeitzen.peps.model.PlanConnectionSettings;
 
 public class FormPanel extends JPanel {
 
@@ -721,12 +722,70 @@ public class FormPanel extends JPanel {
 	// ------------------------------------------------------------------
 
 	private void addPlan() {
-		addPlanWithContent(null, null, null);
-		Integer newPlanId = getSelectedPlanId();
-		if (newPlanId != null) {
-			// After Add Plan, collect connection details before SQL / plan text.
-			SwingUtilities.invokeLater(() -> showEditConnectionDialog(newPlanId.intValue(), true));
+		if (getSelectedTreeNodes().size() > 1) {
+			return;
 		}
+		Integer targetFolderId = folderIdOf(resolveAddTargetFolderNode());
+		Window owner = SwingUtilities.getWindowAncestor(this);
+		EditConnectionDialog dialog = EditConnectionDialog.forNewPlan(owner, this, targetFolderId,
+				suggestNewPlanName(targetFolderId));
+		dialog.setVisible(true);
+		// The plan row is inserted only when the dialog is confirmed (addPlanFromDialog);
+		// Cancel leaves the database unchanged.
+	}
+
+	/** Default name suggested by the Add Plan dialog: "Plan N", unique within the folder. */
+	private String suggestNewPlanName(Integer folderId) {
+		JsonObject idRow = Database.row("select coalesce(max(id_explain_plan) + 1, 1) as next_id from explain_plans;");
+		Integer nextId = idRow == null ? null : toInteger(idRow.get("next_id"));
+		return nextId == null ? "Plan 1" : uniquePlanNameInFolder("Plan " + nextId, folderId);
+	}
+
+	/**
+	 * Commit an Add Plan dialog confirmation: insert the plan row (the only database
+	 * write for the toolbar Add Plan flow), add the tree node, and open the plan's tabs.
+	 * Returns the new plan id, or null when the insert failed.
+	 */
+	public Integer addPlanFromDialog(Integer folderId, String requestedName, PlanConnectionSettings settings) {
+		if (getSelectedTreeNodes().size() > 1) {
+			return null;
+		}
+		DefaultMutableTreeNode targetFolder = folderId == null ? planTreeRoot : findFolderNode(folderId.intValue());
+		if (targetFolder == null) {
+			targetFolder = planTreeRoot;
+			folderId = null;
+		}
+		TreePath addAnchor = contextMenuAnchorPath;
+		Integer insertIndex = resolveManualInsertIndex(targetFolder, addAnchor);
+
+		PlanSourcePanel newPlanSourcePanel = new PlanSourcePanel(tabPaneToLink, this);
+		PlanGraphPanel newPlanGraphPanel = new PlanGraphPanel(tabPaneToLink);
+		PlanEvent pEvent = new PlanEvent(newPlanSourcePanel, newPlanGraphPanel);
+		Integer newPlanId = addNamedPlanToDatabase(requestedName, folderId, newPlanSourcePanel, newPlanGraphPanel);
+		if (newPlanId == null) {
+			return null;
+		}
+		JsonObject nameRow = Database.row("select plan_name from explain_plans where id_explain_plan = " + newPlanId);
+		String newPlanName = nameRow == null ? ("Plan " + newPlanId) : String.valueOf(nameRow.get("plan_name"));
+
+		pEvent.setPlanName(newPlanName);
+		newPlanSourcePanel.setPlanSourceFromQueryPlanNameField(newPlanName);
+		newPlanGraphPanel.setIDExplainPlan(newPlanId);
+		plansMapper.put(newPlanId, pEvent);
+
+		if (settings != null) {
+			Database.updateExplainPlanConnection(newPlanId.intValue(), settings);
+			newPlanSourcePanel.applyConnectionSettings(settings);
+		}
+
+		int sortOrder = readPlanSortOrder(newPlanId.intValue());
+		DefaultMutableTreeNode node = new DefaultMutableTreeNode(
+				PlansTreeNode.plan(newPlanId.intValue(), folderId, newPlanName, sortOrder));
+		insertTreeNode(targetFolder, node, insertIndex);
+		refreshDocumentsEmptyState();
+		// Selection listener builds the Plan Source / Compare / Diagram tabs.
+		selectTreeNode(node);
+		return newPlanId;
 	}
 
 	/**
@@ -4909,17 +4968,10 @@ public class FormPanel extends JPanel {
 
 	/** Right-click Edit Connection for a single plan. */
 	public void showEditConnectionDialog(int planId) {
-		showEditConnectionDialog(planId, false);
-	}
-
-	/**
-	 * @param forNewPlan {@code true} after toolbar Add Plan ({@code Add Connection} title).
-	 */
-	public void showEditConnectionDialog(int planId, boolean forNewPlan) {
 		PlanEvent pEvent = plansMapper.get(Integer.valueOf(planId));
 		PlanSourcePanel source = pEvent == null ? null : pEvent.getPlanSourcePanel();
 		Window owner = SwingUtilities.getWindowAncestor(this);
-		EditConnectionDialog dialog = new EditConnectionDialog(owner, this, planId, source, forNewPlan);
+		EditConnectionDialog dialog = new EditConnectionDialog(owner, this, planId, source);
 		dialog.setVisible(true);
 	}
 

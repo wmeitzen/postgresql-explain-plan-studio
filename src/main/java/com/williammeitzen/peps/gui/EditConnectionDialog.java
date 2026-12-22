@@ -47,6 +47,7 @@ public class EditConnectionDialog extends JDialog {
 	private final FormPanel formPanel;
 	private final int planId;
 	private final PlanSourcePanel openSourcePanel;
+	private final boolean forNewPlan;
 
 	private final JComboBox<FormPanel.FolderChoice> folderCombo = new JComboBox<>();
 	private final JTextField planNameField = new JTextField(28);
@@ -71,20 +72,34 @@ public class EditConnectionDialog extends JDialog {
 	private Integer initialFolderId;
 	private String initialPlanName = "";
 
+	/** Edit mode: loads and persists an existing plan. */
 	public EditConnectionDialog(Window owner, FormPanel formPanel, int planId, PlanSourcePanel openSourcePanel) {
-		this(owner, formPanel, planId, openSourcePanel, false);
+		this(owner, formPanel, planId, openSourcePanel, false, null, null);
 	}
 
 	/**
-	 * @param forNewPlan when true, title is {@code Add Connection} (toolbar Add Plan);
-	 *                   otherwise {@code Edit Connection}.
+	 * Add Plan mode (toolbar Add Plan): no plan row exists yet. The row is inserted
+	 * only when the user confirms via {@link FormPanel#addPlanFromDialog}; Cancel
+	 * leaves the database unchanged. Titled {@code Add Plan} with an {@code Add Plan}
+	 * confirm button.
 	 */
-	public EditConnectionDialog(Window owner, FormPanel formPanel, int planId, PlanSourcePanel openSourcePanel,
-			boolean forNewPlan) {
-		super(owner, forNewPlan ? "Add Connection" : "Edit Connection", Dialog.ModalityType.APPLICATION_MODAL);
+	public static EditConnectionDialog forNewPlan(Window owner, FormPanel formPanel, Integer initialFolderId,
+			String suggestedPlanName) {
+		return new EditConnectionDialog(owner, formPanel, 0, null, true, initialFolderId, suggestedPlanName);
+	}
+
+	private EditConnectionDialog(Window owner, FormPanel formPanel, int planId, PlanSourcePanel openSourcePanel,
+			boolean forNewPlan, Integer initialFolderId, String suggestedPlanName) {
+		super(owner, forNewPlan ? "Add Plan" : "Edit Connection", Dialog.ModalityType.APPLICATION_MODAL);
 		this.formPanel = formPanel;
 		this.planId = planId;
 		this.openSourcePanel = openSourcePanel;
+		this.forNewPlan = forNewPlan;
+		if (forNewPlan) {
+			this.initialFolderId = initialFolderId;
+			this.initialPlanName = suggestedPlanName == null ? "" : suggestedPlanName;
+			okButton.setText("Add Plan");
+		}
 		setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
 		buildUi();
@@ -221,6 +236,10 @@ public class EditConnectionDialog extends JDialog {
 	}
 
 	private void loadFromPlan() {
+		if (forNewPlan) {
+			loadNewPlanDefaults();
+			return;
+		}
 		JsonObject nameRow = Database.row(
 				"select plan_name, folder_id from explain_plans where id_explain_plan = " + planId);
 		initialPlanName = nameRow == null || nameRow.get("plan_name") == null
@@ -234,19 +253,7 @@ public class EditConnectionDialog extends JDialog {
 		}
 		planNameField.setText(initialPlanName);
 
-		folderCombo.removeAllItems();
-		FormPanel.FolderChoice selected = null;
-		for (FormPanel.FolderChoice choice : formPanel.listFolderChoices()) {
-			folderCombo.addItem(choice);
-			if (Objects.equals(choice.getFolderId(), initialFolderId)) {
-				selected = choice;
-			}
-		}
-		if (selected != null) {
-			folderCombo.setSelectedItem(selected);
-		} else if (folderCombo.getItemCount() > 0) {
-			folderCombo.setSelectedIndex(0);
-		}
+		populateFolderCombo(initialFolderId);
 
 		PlanConnectionSettings settings = Database.loadExplainPlanConnection(planId);
 		if (openSourcePanel != null) {
@@ -265,6 +272,31 @@ public class EditConnectionDialog extends JDialog {
 		applySettingsToFields(settings);
 		updateConnectByMode();
 		updateAuthenticationMode();
+	}
+
+	/** Add Plan mode: suggested name, folder combo, and blank connection fields. */
+	private void loadNewPlanDefaults() {
+		planNameField.setText(initialPlanName);
+		populateFolderCombo(initialFolderId);
+		applySettingsToFields(new PlanConnectionSettings());
+		updateConnectByMode();
+		updateAuthenticationMode();
+	}
+
+	private void populateFolderCombo(Integer selectFolderId) {
+		folderCombo.removeAllItems();
+		FormPanel.FolderChoice selected = null;
+		for (FormPanel.FolderChoice choice : formPanel.listFolderChoices()) {
+			folderCombo.addItem(choice);
+			if (Objects.equals(choice.getFolderId(), selectFolderId)) {
+				selected = choice;
+			}
+		}
+		if (selected != null) {
+			folderCombo.setSelectedItem(selected);
+		} else if (folderCombo.getItemCount() > 0) {
+			folderCombo.setSelectedIndex(0);
+		}
 	}
 
 	private void applySettingsToFields(PlanConnectionSettings settings) {
@@ -351,14 +383,28 @@ public class EditConnectionDialog extends JDialog {
 	private void saveAndClose() {
 		String requestedName = planNameField.getText() == null ? "" : planNameField.getText().trim();
 		if (requestedName.isEmpty()) {
-			JOptionPane.showMessageDialog(this, "Plan name cannot be empty.", "Edit Connection",
-					JOptionPane.WARNING_MESSAGE);
+			JOptionPane.showMessageDialog(this, "Plan name cannot be empty.",
+					forNewPlan ? "Add Plan" : "Edit Connection", JOptionPane.WARNING_MESSAGE);
 			return;
 		}
 
 		FormPanel.FolderChoice folderChoice = (FormPanel.FolderChoice) folderCombo.getSelectedItem();
 		Integer newFolderId = folderChoice == null ? null : folderChoice.getFolderId();
 		PlanConnectionSettings settings = readSettingsFromFields();
+
+		if (forNewPlan) {
+			// Deferred create: the plan row is inserted only now, when the user confirms.
+			// Cancel never reaches this point, so the database stays unchanged.
+			Integer createdPlanId = formPanel.addPlanFromDialog(newFolderId, requestedName, settings);
+			if (createdPlanId == null) {
+				JOptionPane.showMessageDialog(this, "Could not add the plan to the database.", "Add Plan",
+						JOptionPane.ERROR_MESSAGE);
+				return;
+			}
+			accepted = true;
+			dispose();
+			return;
+		}
 
 		Database.updateExplainPlanConnection(planId, settings);
 
