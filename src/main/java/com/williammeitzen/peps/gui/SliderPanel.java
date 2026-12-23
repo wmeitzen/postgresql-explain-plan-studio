@@ -61,10 +61,10 @@ public class SliderPanel extends JPanel implements Scrollable {
 
 	private static final int SLIDER_PREFERRED_WIDTH = 600;
 	/**
-	 * Track + ticks + ruler labels only. Do not pad this: extra height shows up as empty
-	 * bands above the track and below the tick numbers.
+	 * Track + ticks + ruler labels only. Needs enough height for FlatLaf track/thumb,
+	 * major ticks, and the full descenders of tick numbers without clipping.
 	 */
-	private static final int SLIDER_PREFERRED_HEIGHT = 48;
+	private static final int SLIDER_PREFERRED_HEIGHT = 56;
 	/** Tight row for the live value (e.g. 0.00 sec) above the thumb. */
 	private static final int THUMB_VALUE_TRACK_HEIGHT = 14;
 	private static final int THUMB_VALUE_TRACK_WIDTH = 52;
