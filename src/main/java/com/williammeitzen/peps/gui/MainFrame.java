@@ -4,8 +4,6 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import java.awt.BorderLayout;
 import java.awt.Color;
-import java.awt.Component;
-import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Desktop;
 
@@ -56,7 +54,6 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JRootPane;
-import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 //import javax.swing.JTextArea;
 //import javax.swing.JTextField;
@@ -70,15 +67,11 @@ import org.json.simple.JsonObject;
 //import com.github.cliftonlabs.json_simple.JsonObject;
 //import com.github.cliftonlabs.json_simple.JsonKey;
 
-import com.williammeitzen.peps.gui.Utils.LineThicknesses;
-import com.williammeitzen.peps.gui.Utils.PercentageBy;
-
 public class MainFrame extends JFrame {
 	
 	private static final long serialVersionUID = 1L;
 	
 	private static final String APPLICATION_VERSION = "1.5.0";
-	private PlanDiagramToolbar planDiagramToolbar;
 	private FormPanel formPanel;
 	//private JFileChooser fileChooser;
 	//private PrefsDialog prefsDialog;
@@ -102,12 +95,13 @@ public class MainFrame extends JFrame {
 		installApplicationIcons();
 
 		setLayout(new BorderLayout());
-		
-		planDiagramToolbar = new PlanDiagramToolbar();
 
 		javax.swing.JPanel documentsHost = new javax.swing.JPanel(new java.awt.CardLayout());
 		javax.swing.JPanel documentsWorkspace = new javax.swing.JPanel(new java.awt.BorderLayout());
-		formPanel = new FormPanel(null, planDiagramToolbar, documentsHost, documentsWorkspace);
+		// Per-diagram toolbars: FormPanel.createPlanDiagramTab creates one
+		// PlanDiagramToolbar per Plan Diagram tab (independent zoom / line
+		// thickness / percentage-by / Find state per diagram).
+		formPanel = new FormPanel(null, null, documentsHost, documentsWorkspace);
 		DocumentsEmptyPanel emptyDocuments = new DocumentsEmptyPanel(formPanel);
 		documentsHost.add(documentsWorkspace, FormPanel.DOCUMENTS_CARD_TABS);
 		documentsHost.add(emptyDocuments, FormPanel.DOCUMENTS_CARD_EMPTY);
@@ -151,74 +145,9 @@ public class MainFrame extends JFrame {
 			}
 		});
 
-		planDiagramToolbar.setZoomToolbarListener(new ZoomToolbarListener() {
-			public void zoomPlusEventOccurred() {
-				repaintOnZoomPlusOrMinus(10, true);
-			}
-			
-			public void zoomMinusEventOccurred() {
-				repaintOnZoomPlusOrMinus(-10, false);
-			}
-
-			public void zoom100EventOccurred() {
-				repaintOnZoomChange(100, true);
-			}
-
-			public void zoomFitEventOccurred() {
-				repaintOnZoomChange(-1, false);
-			}
-
-			public void zoomPercentEventOccurred(int zoomPercentage) {
-				// Slider-driven: apply zoom only; do not rebuild slider max/Fit (that caused jerking).
-				repaintOnZoomChangeFromSlider(zoomPercentage);
-			}
-		});
-		planDiagramToolbar.setZoomSliderSyncHook(() -> {
-			PlanGraphPanel planGraphPanel = findSelectedPlanGraphPanel();
-			if (planGraphPanel != null) {
-				planDiagramToolbar.refreshZoomSliderFromGraph(planGraphPanel);
-			}
-		});
-		
-		planDiagramToolbar.setLineThicknessListener(new LineThicknessByRadioButtonsToolbarListener() {
-			public void lineThicknessByActualMassEventOccurred() {
-				repaintOnLineThicknessByChange(LineThicknesses.ACTUAL_DATA_MASS);
-			}
-			
-			public void lineThicknessByEstimatedMassEventOccurred() {
-				repaintOnLineThicknessByChange(LineThicknesses.ESTIMATED_DATA_MASS);
-			}
-			
-			public void lineThicknessByActualRowsEventOccurred() {
-				repaintOnLineThicknessByChange(LineThicknesses.ACTUAL_ROWS);
-			}
-			
-			public void lineThicknessByEstimatedRowsEventOccurred() {
-				repaintOnLineThicknessByChange(LineThicknesses.ESTIMATED_ROWS);
-			}
-			
-			public void lineThicknessByActualVsEstimatedRowsRatioEventOccurred() {
-				repaintOnLineThicknessByChange(LineThicknesses.ACTUAL_VS_ESTIMATED_ROWS_RATIO);
-			}
-			
-			public void lineThicknessByActualVsEstimatedMassRatioEventOccurred() {
-				repaintOnLineThicknessByChange(LineThicknesses.ACTUAL_VS_ESTIMATED_MASS_RATIO);
-			}
-		});
-
-		planDiagramToolbar.setPercentageByListener(new PercentageByRadioButtonsToolbarListener() {
-			public void percentageByCostEventOccurred() {
-				repaintOnPercentageByChange(PercentageBy.COST);
-			}
-			
-			public void percentageByExclusiveTimeEventOccurred() {
-				repaintOnPercentageByChange(PercentageBy.EXCLUSIVE_TIME);
-			}
-			
-			public void percentageByTimeDifferenceEventOccurred() {
-				repaintOnPercentageByChange(PercentageBy.TIME_DIFFERENCE);
-			}
-		});
+		// Per-diagram toolbars: each Plan Diagram tab owns an independent strip.
+		// Wiring lives in PlanDiagramToolbar.createFor(graphPanel) and
+		// FormPanel.createPlanDiagramTab; MainFrame no longer installs listeners.
 
 		// Toolbar lives inside the Plan Diagram tab content (see FormPanel.createPlanDiagramTab)
 		add(dockingLayout.getContentArea(), BorderLayout.CENTER);
@@ -471,100 +400,8 @@ public class MainFrame extends JFrame {
 		}
 	}
 
-	private void repaintOnZoomChange(int zoomPct, boolean keepSelectedVisible) {
-		PlanGraphPanel planGraphPanel = findSelectedPlanGraphPanel();
-		if (planGraphPanel != null) {
-			planGraphPanel.setZoomPercentage(zoomPct);
-			planGraphPanel.refreshScrollableSizeAfterZoom(keepSelectedVisible);
-			if (planDiagramToolbar != null) {
-				planDiagramToolbar.syncZoomPercentage(planGraphPanel.getZoomPercentage());
-			}
-		}
-	}
-
-	/** Slider path: update zoom without re-entering the slider change listener. */
-	private void repaintOnZoomChangeFromSlider(int zoomPct) {
-		PlanGraphPanel planGraphPanel = findSelectedPlanGraphPanel();
-		if (planGraphPanel == null) {
-			return;
-		}
-		if (planGraphPanel.getZoomPercentage() == zoomPct) {
-			return;
-		}
-		planGraphPanel.setZoomPercentage(zoomPct);
-		planGraphPanel.refreshScrollableSizeAfterZoom(true);
-	}
-	
-	private void repaintOnZoomPlusOrMinus(int zoomPct, boolean keepSelectedVisible) {
-		PlanGraphPanel planGraphPanel = findSelectedPlanGraphPanel();
-		if (planGraphPanel != null) {
-			planGraphPanel.setZoomPercentage(planGraphPanel.getZoomPercentage() + zoomPct);
-			planGraphPanel.refreshScrollableSizeAfterZoom(keepSelectedVisible);
-			if (planDiagramToolbar != null) {
-				planDiagramToolbar.syncZoomPercentage(planGraphPanel.getZoomPercentage());
-			}
-		}
-	}
-
-	private void repaintOnPercentageByChange(PercentageBy percentageBy) {
-		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setSelectedPercentageBy(percentageBy);
-		}
-		PlanGraphPanel planGraphPanel = findSelectedPlanGraphPanel();
-		if (planGraphPanel != null) {
-			planGraphPanel.setPercentageBy(percentageBy);
-			planGraphPanel.repaint();
-		}
-	}
-	
 	public String applicationVersion() {
 		return APPLICATION_VERSION;
-	}
-	
-	private void repaintOnLineThicknessByChange(LineThicknesses lineThickness) {
-		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setSelectedLineThickness(lineThickness);
-		}
-		PlanGraphPanel planGraphPanel = findSelectedPlanGraphPanel();
-		if (planGraphPanel != null) {
-			planGraphPanel.setLineThicknessBy(lineThickness);
-			planGraphPanel.repaint();
-		}
-	}
-
-	/** Locate the Plan Diagram graph for the current plan selection. */
-	private PlanGraphPanel findSelectedPlanGraphPanel() {
-		if (formPanel == null) {
-			return null;
-		}
-		Integer planId = formPanel.getSelectedPlanId();
-		if (planId == null) {
-			return null;
-		}
-		PlanEvent event = formPanel.plansMapper.get(planId);
-		return event == null ? null : event.getPlanGraphPanel();
-	}
-
-	private static PlanGraphPanel findPlanGraphPanel(Component root) {
-		if (root instanceof PlanGraphPanel) {
-			return (PlanGraphPanel) root;
-		}
-		if (root instanceof JScrollPane) {
-			Component view = ((JScrollPane) root).getViewport().getView();
-			if (view instanceof PlanGraphPanel) {
-				return (PlanGraphPanel) view;
-			}
-			return findPlanGraphPanel(view);
-		}
-		if (root instanceof Container) {
-			for (Component child : ((Container) root).getComponents()) {
-				PlanGraphPanel found = findPlanGraphPanel(child);
-				if (found != null) {
-					return found;
-				}
-			}
-		}
-		return null;
 	}
 	
 }
