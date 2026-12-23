@@ -70,7 +70,7 @@ class NestedLoopOuterInnerTest {
 						+ "where id_explain_plan = 400000 and operator_display_number = 7");
 		String text = graph.getOperatorDescription(nl.getInteger("id"));
 		assertTrue(text.startsWith("This <b>Nested Loop</b>"), text);
-		assertTrue(text.contains("<b>Hash Join</b> (#8, the outer loop)"), text);
+		assertTrue(text.contains("<b>Parallel Hash Join</b> (#8, the outer loop)"), text);
 		assertTrue(text.contains("(#12, the inner loop)"), text);
 		assertTrue(text.contains("<b>") && text.contains("Index Scan"), text);
 		assertTrue(!text.contains("All matching") && !text.contains("weighing"), text);

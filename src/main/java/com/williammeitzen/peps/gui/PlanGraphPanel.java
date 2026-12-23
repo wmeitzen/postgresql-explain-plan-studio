@@ -3696,14 +3696,17 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 				arrowW = row.getInteger("arrow_w");
 			}
 
-			/** Content width needed when this operator is centered in its column. */
-			int contentWidth() {
+			int leftReach() {
 				int halfBox = boxWidth / 2;
 				int halfLabel = (labelW + 1) / 2;
-				int left = Math.max(halfBox, halfLabel);
+				return Math.max(halfBox, halfLabel);
+			}
+
+			int rightReach() {
+				int halfBoxRight = boxWidth - boxWidth / 2;
+				int halfLabel = (labelW + 1) / 2;
 				// Arrow mass/rows text sits to the right of the box in top-root layouts.
-				int right = Math.max(halfLabel, halfBox + arrowGap + arrowW);
-				return Math.max(1, left + right);
+				return Math.max(halfLabel, halfBoxRight + arrowGap + arrowW);
 			}
 		}
 
@@ -3726,14 +3729,16 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		int maxRight = pad;
 		for (int yCart : columnOrder) {
 			List<ColOp> band = byColumn.get(yCart);
-			int colWidth = 0;
+			int colLeftReach = 0;
+			int colRightReach = 0;
 			for (ColOp op : band) {
-				colWidth = Math.max(colWidth, op.contentWidth());
+				colLeftReach = Math.max(colLeftReach, op.leftReach());
+				colRightReach = Math.max(colRightReach, op.rightReach());
 			}
-			colWidth = Math.max(colWidth, 1);
+			int colWidth = Math.max(1, colLeftReach + colRightReach);
 			int colLeft = cursor;
 			int colRight = cursor + colWidth;
-			int center = colLeft + colWidth / 2;
+			int center = colLeft + colLeftReach;
 			for (ColOp op : band) {
 				int newLeft = center - op.boxWidth / 2;
 				int newRight = newLeft + op.boxWidth;
