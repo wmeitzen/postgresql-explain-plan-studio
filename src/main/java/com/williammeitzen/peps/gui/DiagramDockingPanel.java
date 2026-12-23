@@ -680,20 +680,16 @@ public class DiagramDockingPanel extends JPanel {
 				deployGraphPropertiesSliders(grid);
 				return;
 			}
-			// Tiny slider share — ensureSliderLeafAtMinimumHeight() snaps to the pixel floor.
-			final double sliderH = 0.9;
+			// Tiny zoom share when Zoom dock is enabled; sliders sit at the end of the right inspector stack.
+			final double zoomH = 0.9;
 			final double graphH = 5.1;
 			if (zoomDockable != null) {
 				grid.add(0, 0, 4.7, graphH, graphDockable);
-				addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, true, true, wantPlanText);
-				grid.add(0, graphH, 4.0, sliderH, timeSliderDockable, costSliderDockable);
-				grid.select(0, graphH, 4.0, sliderH, timeSliderDockable);
-				grid.add(4.0, graphH, 0.7, sliderH, zoomDockable);
+				addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + zoomH, true, true, wantPlanText, true);
+				grid.add(0, graphH, 4.7, zoomH, zoomDockable);
 			} else {
-				grid.add(0, 0, 4.7, graphH, graphDockable);
-				addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, true, true, wantPlanText);
-				grid.add(0, graphH, 4.7, sliderH, timeSliderDockable, costSliderDockable);
-				grid.select(0, graphH, 4.7, sliderH, timeSliderDockable);
+				grid.add(0, 0, 4.7, 1.0, graphDockable);
+				addRightInspectorStack(grid, 4.7, 0, 2.0, 1.0, true, true, wantPlanText, true);
 			}
 			control.getContentArea().deploy(grid);
 
@@ -1031,30 +1027,18 @@ public class DiagramDockingPanel extends JPanel {
 	}
 
 	/**
-	 * Graph on the left, Properties/SQL/Explain Plan full height on the right,
-	 * Sliders under the graph. Zoom stays hidden.
+	 * Graph on the left, Properties/SQL/Explain Plan/Sliders full height on the right.
+	 * Zoom stays hidden.
 	 */
 	private void deployGraphPropertiesSliders(CGrid grid) {
 		boolean props = PROPERTIES_DOCK_ENABLED && wantProperties;
 		boolean sql = SQL_DOCK_ENABLED && wantSql;
 		boolean planText = PLAN_TEXT_DOCK_ENABLED && wantPlanText;
 		boolean sliders = SLIDERS_DOCK_ENABLED && wantSliders;
-		boolean right = props || sql || planText;
-		// Tiny slider share — ensureSliderLeafAtMinimumHeight() snaps to the pixel floor.
-		final double sliderH = 0.9;
-		final double graphH = 5.1;
-		if (right && sliders) {
-			grid.add(0, 0, 4.7, graphH, graphDockable);
-			addRightInspectorStack(grid, 4.7, 0, 2.0, graphH + sliderH, props, sql, planText);
-			grid.add(0, graphH, 4.7, sliderH, timeSliderDockable, costSliderDockable);
-			grid.select(0, graphH, 4.7, sliderH, timeSliderDockable);
-		} else if (right) {
+		boolean right = props || sql || planText || sliders;
+		if (right) {
 			grid.add(0, 0, 4.7, 1.0, graphDockable);
-			addRightInspectorStack(grid, 4.7, 0, 2.0, 1.0, props, sql, planText);
-		} else if (sliders) {
-			grid.add(0, 0, 1, graphH, graphDockable);
-			grid.add(0, graphH, 1, sliderH, timeSliderDockable, costSliderDockable);
-			grid.select(0, graphH, 1, sliderH, timeSliderDockable);
+			addRightInspectorStack(grid, 4.7, 0, 2.0, 1.0, props, sql, planText, sliders);
 		} else {
 			grid.add(0, 0, 1, 1, graphDockable);
 		}
@@ -1077,10 +1061,10 @@ public class DiagramDockingPanel extends JPanel {
 		SwingUtilities.invokeLater(this::ensureSliderLeafAtMinimumHeight);
 	}
 
-	/** Stack Properties / SQL / Explain Plan in the right-hand inspector column. */
+	/** Stack Properties / SQL / Explain Plan / Sliders in the right-hand inspector column. */
 	private void addRightInspectorStack(CGrid grid, double x, double y, double w, double h,
-			boolean props, boolean sql, boolean planText) {
-		java.util.ArrayList<DefaultSingleCDockable> stack = new java.util.ArrayList<>(3);
+			boolean props, boolean sql, boolean planText, boolean sliders) {
+		java.util.ArrayList<DefaultSingleCDockable> stack = new java.util.ArrayList<>(5);
 		if (props) {
 			stack.add(propertiesDockable);
 		}
@@ -1089,6 +1073,10 @@ public class DiagramDockingPanel extends JPanel {
 		}
 		if (planText) {
 			stack.add(planTextDockable);
+		}
+		if (sliders) {
+			stack.add(timeSliderDockable);
+			stack.add(costSliderDockable);
 		}
 		if (stack.isEmpty()) {
 			return;
@@ -1452,10 +1440,20 @@ public class DiagramDockingPanel extends JPanel {
 		forceComponentHeight(costSliderDockable.getContentPane(), band, bandPref);
 		bibliothek.gui.DockStation parent = timeSliderDockable.intern().getDockParent();
 		if (parent instanceof StackDockStation stack) {
-			forceComponentHeight(stack.getComponent(), minH, prefH);
-			bibliothek.gui.dock.station.stack.StackDockComponent tabs = stack.getStackComponent();
-			if (tabs != null) {
-				forceComponentHeight(tabs.getComponent(), minH, prefH);
+			boolean slidersOnly = true;
+			for (int i = 0; i < stack.getDockableCount(); i++) {
+				bibliothek.gui.Dockable d = stack.getDockable(i);
+				if (d != timeSliderDockable.intern() && d != costSliderDockable.intern()) {
+					slidersOnly = false;
+					break;
+				}
+			}
+			if (slidersOnly) {
+				forceComponentHeight(stack.getComponent(), minH, prefH);
+				bibliothek.gui.dock.station.stack.StackDockComponent tabs = stack.getStackComponent();
+				if (tabs != null) {
+					forceComponentHeight(tabs.getComponent(), minH, prefH);
+				}
 			}
 		} else {
 			forceComponentHeight(timeSliderDockable.intern().getComponent(), minH, prefH);

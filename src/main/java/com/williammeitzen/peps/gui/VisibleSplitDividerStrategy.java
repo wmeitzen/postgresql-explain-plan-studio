@@ -48,9 +48,11 @@ public final class VisibleSplitDividerStrategy implements SplitDividerStrategy {
 
 	@Override
 	public void paint(SplitDockStation station, Graphics g) {
-		Root root = station.getRoot();
-		if (root != null) {
-			paintDividers(g, root.getChild(), station.getBackground(), station.getFont(), station.getForeground());
+		if (!station.isFullScreen()) {
+			Root root = station.getRoot();
+			if (root != null) {
+				paintDividers(g, root.getChild(), station.getBackground(), station.getFont(), station.getForeground());
+			}
 		}
 		delegate.paint(station, g);
 	}

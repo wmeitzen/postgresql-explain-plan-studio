@@ -612,8 +612,11 @@ public class FormPanel extends JPanel {
 				refreshComparePlansTab(statisticsPanel);
 				// Per-diagram toolbars: each diagram's strip owns its option state.
 			} else {
-				JPanel diagramTab = createPlanDiagramTab(pEvent.getPlanGraphPanel(), 1000, 500, sourcePanel);
-				sourcePanel.attachWorkspaceDiagram(diagramTab);
+				if (sourcePanel.getBatchResultsHost() == null
+						|| sourcePanel.getBatchResultsHost().getSharedDiagram() == null) {
+					JPanel diagramTab = createPlanDiagramTab(pEvent.getPlanGraphPanel(), 1000, 500, sourcePanel);
+					sourcePanel.attachWorkspaceDiagram(diagramTab);
+				}
 				sourcePanel.setAnonymizeModeListener(() -> {
 					if (!sourcePanel.isShowingPastedPlan()) {
 						sourcePanel.refreshBatchResultsFromEditor(false);

@@ -63,9 +63,19 @@ class DiagramResetLayoutTest {
 					assertTrue(diagram.isSlidersVisible());
 					assertTrue(timeSlider.isVisible());
 					assertTrue(costSlider.isVisible());
-					assertTrue(timeSlider.getContentPane().getLocationOnScreen().y
-									> graph.getContentPane().getLocationOnScreen().y,
-							"Time Difference slider should sit under the graph");
+					bibliothek.gui.DockStation propsParent = props.intern().getDockParent();
+					assertTrue(propsParent instanceof bibliothek.gui.dock.StackDockStation,
+							"Properties should be in the right-hand inspector stack");
+					bibliothek.gui.dock.StackDockStation stack = (bibliothek.gui.dock.StackDockStation) propsParent;
+					assertTrue(timeSlider.intern().getDockParent() == stack,
+							"Time Difference Slider should be in the right-hand inspector stack");
+					assertTrue(costSlider.intern().getDockParent() == stack,
+							"Cost Slider should be in the right-hand inspector stack");
+					int count = stack.getDockableCount();
+					assertTrue(stack.getDockable(count - 2) == timeSlider.intern(),
+							"Time Difference Slider should be second-to-last tab");
+					assertTrue(stack.getDockable(count - 1) == costSlider.intern(),
+							"Cost Slider should be the last tab");
 				} else {
 					assertFalse(timeSlider.isVisible());
 					assertFalse(costSlider.isVisible());

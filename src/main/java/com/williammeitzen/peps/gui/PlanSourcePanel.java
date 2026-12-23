@@ -1640,6 +1640,17 @@ public class PlanSourcePanel extends JPanel {
 		if (batchResultsHost == null) {
 			batchResultsHost = new BatchResultsHost();
 		}
+		Component previousShared = batchResultsHost.getSharedDiagram();
+		if (previousShared == diagram && diagram != null) {
+			return;
+		}
+		if (previousShared != null && diagram != null) {
+			for (java.util.Map.Entry<Integer, Component> entry : batchDiagramComponents.entrySet()) {
+				if (entry.getValue() == previousShared) {
+					entry.setValue(diagram);
+				}
+			}
+		}
 		batchResultsHost.setSharedDiagram(diagram);
 		refreshBatchResultsFromEditor(false);
 	}
