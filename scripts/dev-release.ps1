@@ -5,9 +5,10 @@
 
 .DESCRIPTION
   Interactive menu (unless -Action is set):
-    (1) Publish Pre-release — GitHub --prerelease; README Download links unchanged
-    (2) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
-    (3) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
+    (1) Run Regression Tests — run full Maven test suite
+    (2) Publish Pre-release — GitHub --prerelease; README Download links unchanged
+    (3) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
+    (4) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
 
   Then: bump version if needed, commit/tag/push (unless -SkipGit), build Windows + Ubuntu +
   macOS assets, upload the GitHub release.
@@ -23,7 +24,7 @@
   is normalized for Pre-release vs Stable. New releases still start title-only.
 
 .PARAMETER Action
-  PreRelease, PromoteStable, or Stable. Prompted via menu if omitted.
+  RegressionTests, PreRelease, PromoteStable, or Stable. Prompted via menu if omitted.
 
 .PARAMETER Version
   Release version like 1.0.0 (without a leading v). Prompted if omitted; default is current pom.
@@ -68,7 +69,7 @@
   .\scripts\dev-release.ps1 -Action PreRelease -Version 1.0.1
 #>
 param(
-	[ValidateSet("", "PreRelease", "PromoteStable", "Stable")]
+	[ValidateSet("", "RegressionTests", "PreRelease", "PromoteStable", "Stable")]
 	[string]$Action = "",
 	[string]$Version,
 	[string]$UbuntuSsh,
@@ -422,6 +423,71 @@ function Get-DefaultReleaseVersion {
 	return $PomVersion.Trim()
 }
 
+function Invoke-RegressionTests {
+	Write-Host ""
+	Write-Status "Running regression tests (.\mvnw.cmd test)..."
+	Write-Host "  Note: GUI drag tests control the mouse — please do not move the mouse until complete." -ForegroundColor Yellow
+	Write-Host ""
+
+	$mvnw = Join-Path $RepoRoot "mvnw.cmd"
+	$prevEap = $ErrorActionPreference
+	$ErrorActionPreference = "Continue"
+	try {
+		& $mvnw test
+		$exitCode = $LASTEXITCODE
+	} finally {
+		$ErrorActionPreference = $prevEap
+	}
+
+	$reportsDir = Join-Path $RepoRoot "target\surefire-reports"
+	$totalTests = 0
+	$totalFailures = 0
+	$totalErrors = 0
+	$totalSkipped = 0
+	$failedCases = New-Object System.Collections.Generic.List[string]
+
+	if (Test-Path $reportsDir) {
+		Get-ChildItem -Path $reportsDir -Filter "TEST-*.xml" -ErrorAction SilentlyContinue | ForEach-Object {
+			try {
+				[xml]$xml = Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8
+				$suite = $xml.testsuite
+				if ($suite) {
+					$totalTests += [int]$suite.tests
+					$totalFailures += [int]$suite.failures
+					$totalErrors += [int]$suite.errors
+					$totalSkipped += [int]$suite.skipped
+					foreach ($tc in $suite.testcase) {
+						$failNode = if ($tc.failure) { $tc.failure } elseif ($tc.error) { $tc.error } else { $null }
+						if ($failNode) {
+							$msg = if ($failNode.message) { ($failNode.message -replace '\r?\n', ' ').Trim() } else { "Failed" }
+							$failedCases.Add("$($tc.classname).$($tc.name): $msg")
+						}
+					}
+				}
+			} catch {
+				# Ignore malformed/partial report files
+			}
+		}
+	}
+
+	Write-Host ""
+	if ($exitCode -eq 0) {
+		Write-Host "============================================================" -ForegroundColor Green
+		Write-Host "  REGRESSION TESTS PASSED ($totalTests run, $totalSkipped skipped)" -ForegroundColor Green
+		Write-Host "============================================================" -ForegroundColor Green
+	} else {
+		Write-Host "============================================================" -ForegroundColor Red
+		Write-Host "  REGRESSION TESTS FAILED ($totalTests run, $totalFailures failures, $totalErrors errors, $totalSkipped skipped)" -ForegroundColor Red
+		foreach ($fc in $failedCases) {
+			Write-Host "  - $fc" -ForegroundColor Red
+		}
+		Write-Host "  Full reports: $reportsDir" -ForegroundColor Yellow
+		Write-Host "============================================================" -ForegroundColor Red
+	}
+	Write-Host ""
+	return $exitCode
+}
+
 function Resolve-ReleaseAction {
 	param(
 		[string]$Explicit,
@@ -429,10 +495,11 @@ function Resolve-ReleaseAction {
 	)
 	if (-not [string]::IsNullOrWhiteSpace($Explicit)) {
 		$normalized = $Explicit.Trim()
+		if ($normalized -match '^(?i)regression(-?tests)?|tests?$') { return "RegressionTests" }
 		if ($normalized -match '^(?i)pre-?release$') { return "PreRelease" }
 		if ($normalized -match '^(?i)promote(-?stable)?$') { return "PromoteStable" }
 		if ($normalized -match '^(?i)stable$') { return "Stable" }
-		throw "Invalid -Action '$Explicit'. Use PreRelease, PromoteStable, or Stable."
+		throw "Invalid -Action '$Explicit'. Use RegressionTests, PreRelease, PromoteStable, or Stable."
 	}
 	$verLabel = if (-not [string]::IsNullOrWhiteSpace($CurrentVersion)) {
 		$v = $CurrentVersion.Trim()
@@ -442,15 +509,18 @@ function Resolve-ReleaseAction {
 	}
 	Write-Host ""
 	Write-Host "Release action:"
-	Write-Host "  (1) Publish Pre-release   — build/upload as GitHub Pre-release (Latest unchanged)"
-	Write-Host "  (2) Promote Pre-release ($verLabel) to Stable — publish as official Latest; then bump to next patch"
-	Write-Host "  (3) Publish to Stable     — publish as official Latest; keep working version (no bump)"
-	$choice = Read-Host "Choose [1/2/3]"
+	Write-Host "  (1) Run Regression Tests  — run full Maven test suite"
+	Write-Host "  (2) Publish Pre-release   — build/upload as GitHub Pre-release (Latest unchanged)"
+	Write-Host "  (3) Promote Pre-release ($verLabel) to Stable — publish as official Latest; then bump to next patch"
+	Write-Host "  (4) Publish to Stable     — publish as official Latest; keep working version (no bump)"
+	$choice = Read-Host "Choose [1/2/3/4, or q to quit]"
 	switch -Regex ($choice.Trim()) {
-		'^(1|pre)$' { return "PreRelease" }
-		'^(2|promote)$' { return "PromoteStable" }
-		'^(3|stable)$' { return "Stable" }
-		default { throw "Invalid choice '$choice'. Enter 1, 2, or 3." }
+		'^(1|test|tests|regression)$' { return "RegressionTests" }
+		'^(2|pre)$' { return "PreRelease" }
+		'^(3|promote)$' { return "PromoteStable" }
+		'^(4|stable)$' { return "Stable" }
+		'^(q|quit|exit)$' { return "Quit" }
+		default { throw "Invalid choice '$choice'. Enter 1, 2, 3, 4, or q." }
 	}
 }
 
@@ -1068,7 +1138,21 @@ echo "Built `$ZIP_ABS"
 
 # --- action + version ---
 $current = Get-CurrentPomVersion
-$ReleaseAction = Resolve-ReleaseAction -Explicit $Action -CurrentVersion $current
+while ($true) {
+	$ReleaseAction = Resolve-ReleaseAction -Explicit $Action -CurrentVersion $current
+	if ($ReleaseAction -eq "Quit") {
+		Write-Status "Cancelled."
+		exit 0
+	}
+	if ($ReleaseAction -eq "RegressionTests") {
+		$testExit = Invoke-RegressionTests
+		if (-not [string]::IsNullOrWhiteSpace($Action)) {
+			exit $testExit
+		}
+		continue
+	}
+	break
+}
 $IsPrerelease = ($ReleaseAction -eq "PreRelease")
 $IsStableChannel = ($ReleaseAction -eq "Stable" -or $ReleaseAction -eq "PromoteStable")
 $BumpAfterStable = ($ReleaseAction -eq "PromoteStable")

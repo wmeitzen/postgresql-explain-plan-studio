@@ -91,6 +91,7 @@ class MultiDiagramTabDragTest {
 			frame.add(scroll, BorderLayout.CENTER);
 			frame.setSize(1300, 820);
 			frame.setLocation(40, 40);
+			frame.setAlwaysOnTop(true);
 			frame.setVisible(true);
 			frame.validate();
 
