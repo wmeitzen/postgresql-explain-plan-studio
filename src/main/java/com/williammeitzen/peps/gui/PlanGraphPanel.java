@@ -6995,8 +6995,8 @@ from explain_plan_operator_annotations order by id_explain_plan_property, worker
 				+ "arrow_text = case\n"
 				+ " when '" + strLineThicknessBy + "' = 'ACTUAL_DATA_MASS' then actual_data_size_label_string\n"  
 				+ " when '" + strLineThicknessBy + "' = 'ACTUAL_ROWS' then actual_rows_label_string\n"  
-				+ " when '" + strLineThicknessBy + "' = 'ACTUAL_VS_ESTIMATED_ROWS_RATIO' then null\n" // dne by design
-				+ " when '" + strLineThicknessBy + "' = 'ACTUAL_VS_ESTIMATED_MASS_RATIO' then null\n" // dne by design
+				+ " when '" + strLineThicknessBy + "' = 'ACTUAL_VS_ESTIMATED_ROWS_RATIO' then null\n" // filled below
+				+ " when '" + strLineThicknessBy + "' = 'ACTUAL_VS_ESTIMATED_MASS_RATIO' then null\n" // filled below
 				+ " when '" + strLineThicknessBy + "' = 'ESTIMATED_DATA_MASS' then estimated_data_size_label_string\n"  
 				+ " when '" + strLineThicknessBy + "' = 'ESTIMATED_ROWS' then estimated_rows_label_string\n"
 				+ "end\n"
@@ -7076,6 +7076,8 @@ from explain_plan_operator_annotations order by id_explain_plan_property, worker
 				+ "and cast(actual_loops as real) = 0;\n";
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		Database.dml(strSQL);
+
+		applyRatioArrowLabels(intIDExplainPlan);
 
 		// Font metrics for the replacement arrow label (same font family drawArrowAndText uses).
 		FontMetrics neverFm = arrowTextFontMetrics();
@@ -8639,6 +8641,11 @@ order by id_explain_plan_property;
 			} else if (enmLineThickness == LineThicknesses.ESTIMATED_ROWS) {
 				arrowTextFont = new Font(ESTIMATED_ROWS_ARROW_FONT_NAME, ESTIMATED_ROWS_ARROW_FONT_STYLE, withZoom(ESTIMATED_ROWS_ARROW_FONT_SIZE));
 				arrowTextColor = ESTIMATED_ROWS_ARROW_FONT_COLOR;
+			} else if (enmLineThickness == LineThicknesses.ACTUAL_VS_ESTIMATED_ROWS_RATIO
+					|| enmLineThickness == LineThicknesses.ACTUAL_VS_ESTIMATED_MASS_RATIO) {
+				// Ratios are derived, so keep the plain estimated-rows arrow font.
+				arrowTextFont = new Font(ESTIMATED_ROWS_ARROW_FONT_NAME, ESTIMATED_ROWS_ARROW_FONT_STYLE, withZoom(ESTIMATED_ROWS_ARROW_FONT_SIZE));
+				arrowTextColor = ESTIMATED_ROWS_ARROW_FONT_COLOR;
 			}
 			if (plan_width_is_zero == true)
 				arrowTextColor = PLAN_WIDTH_0_ARROW_FONT_COLOR;
@@ -9506,6 +9513,83 @@ order by id_explain_plan_property;
 				actual ? ACTUAL_ROWS_ARROW_FONT_NAME : ESTIMATED_ROWS_ARROW_FONT_NAME,
 				actual ? ACTUAL_ROWS_ARROW_FONT_STYLE : ESTIMATED_ROWS_ARROW_FONT_STYLE,
 				withZoom(actual ? ACTUAL_ROWS_ARROW_FONT_SIZE : ESTIMATED_ROWS_ARROW_FONT_SIZE)));
+	}
+
+	/**
+	 * West-of-operator labels for the ratio Line Thickness modes.
+	 * Shows {@code 9:1}, {@code 1:5}, {@code 1:1}, and the same forms for mass.
+	 */
+	private void applyRatioArrowLabels(int intIDExplainPlan) {
+		LineThicknesses thickness = getLineThicknessBy();
+		boolean rowsRatio = thickness == LineThicknesses.ACTUAL_VS_ESTIMATED_ROWS_RATIO;
+		boolean massRatio = thickness == LineThicknesses.ACTUAL_VS_ESTIMATED_MASS_RATIO;
+		if (!rowsRatio && !massRatio) {
+			return;
+		}
+		String actualCol = rowsRatio ? "total_actual_rows" : "actual_data_size_bytes";
+		String estimatedCol = rowsRatio ? "total_estimated_rows" : "estimated_data_size_bytes";
+		JsonArray rows = Database.rows("select id_explain_plan_property, " + actualCol + " as actual_value, "
+				+ estimatedCol + " as estimated_value, actual_loops\n"
+				+ "from explain_plan_operator_annotations\n"
+				+ "where id_explain_plan = " + intIDExplainPlan);
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		FontMetrics fm = arrowTextFontMetrics();
+		int height = fm.getAscent();
+		StringBuilder sql = new StringBuilder();
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			Integer id = row.getInteger("id_explain_plan_property");
+			if (id == null || isNeverExecuted(row.get("actual_loops"))) {
+				continue;
+			}
+			Double actual = toDouble(row.get("actual_value"));
+			Double estimated = toDouble(row.get("estimated_value"));
+			if (actual == null || estimated == null) {
+				continue;
+			}
+			String label = formatDiagramRatio(actual.doubleValue(), estimated.doubleValue());
+			if (label == null) {
+				continue;
+			}
+			sql.append("update explain_plan_operator_annotations set\n")
+					.append("arrow_text = '").append(label.replace("'", "''")).append("'\n")
+					.append(", arrow_text_fontmetrics_width = ").append(fm.stringWidth(label)).append("\n")
+					.append(", arrow_text_fontmetrics_height = ").append(height).append("\n")
+					.append("where id_explain_plan = ").append(intIDExplainPlan).append("\n")
+					.append("and id_explain_plan_property = ").append(id).append(";\n");
+		}
+		if (sql.length() > 0) {
+			Database.dml(sql.toString());
+		}
+	}
+
+	private static boolean isNeverExecuted(Object actualLoops) {
+		if (actualLoops == null) {
+			return false;
+		}
+		String text = String.valueOf(actualLoops).trim();
+		if (text.isEmpty()) {
+			return false;
+		}
+		try {
+			return Double.parseDouble(text) == 0.0d;
+		} catch (NumberFormatException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Diagram ratio text: {@code N:1}, {@code 1:N}, or {@code 1:1}.
+	 * Estimated zero with a positive actual side is {@code ∞}.
+	 */
+	static String formatDiagramRatio(double numerator, double denominator) {
+		String formatted = formatCalculatedRatio(numerator, denominator);
+		if ("1:1 (equal)".equals(formatted)) {
+			return "1:1";
+		}
+		return formatted;
 	}
 
 	private String operatorContentBoundsSql(Integer operatorId) {
