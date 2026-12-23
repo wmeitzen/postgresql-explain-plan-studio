@@ -6,6 +6,7 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
@@ -203,10 +204,11 @@ public class PlanDiagramToolbar extends JPanel {
 		});
 
 		lineThicknessCombo = new JComboBox<>(LineThicknesses.values());
+		lineThicknessCombo.setName("lineThicknessCombo");
 		lineThicknessCombo.setRenderer(new EnumComboRenderer<>());
 		lineThicknessCombo.setSelectedItem(LineThicknesses.ACTUAL_DATA_MASS);
 		lineThicknessCombo.putClientProperty("lastEnabledSelection", LineThicknesses.ACTUAL_DATA_MASS);
-		lineThicknessCombo.setPrototypeDisplayValue(LineThicknesses.ACTUAL_VS_ESTIMATED_MASS_RATIO);
+		sizeLineThicknessCombo();
 		lineThicknessCombo.addActionListener(e -> {
 			if (suppressComboEvents) {
 				return;
@@ -791,6 +793,29 @@ public class PlanDiagramToolbar extends JPanel {
 		default:
 			break;
 		}
+	}
+
+	/**
+	 * Size the closed combo for the widest label. "Rows Ratio" can be wider than
+	 * "Mass Ratio" in a proportional font, and the drop-down button needs extra room.
+	 */
+	private void sizeLineThicknessCombo() {
+		LineThicknesses widest = LineThicknesses.ACTUAL_VS_ESTIMATED_ROWS_RATIO;
+		FontMetrics metrics = lineThicknessCombo.getFontMetrics(lineThicknessCombo.getFont());
+		int widestText = 0;
+		for (LineThicknesses value : LineThicknesses.values()) {
+			int textWidth = metrics.stringWidth(displayName(value));
+			if (textWidth > widestText) {
+				widestText = textWidth;
+				widest = value;
+			}
+		}
+		lineThicknessCombo.setPrototypeDisplayValue(widest);
+		Dimension preferred = lineThicknessCombo.getPreferredSize();
+		int width = Math.max(preferred.width, widestText + 40);
+		Dimension sized = new Dimension(width, preferred.height);
+		lineThicknessCombo.setPreferredSize(sized);
+		lineThicknessCombo.setMinimumSize(sized);
 	}
 
 	static String displayName(LineThicknesses value) {
