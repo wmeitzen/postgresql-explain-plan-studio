@@ -8,7 +8,7 @@ On the diagram toolbar / **Sliders** dock:
 
 - **Line Thickness** -- chooses the value shown west of each operator and scales each arrow's thickness by it. Options are mass/rows (actual or estimated), or actual-vs-estimated ratios.
   - **Mass (using Actual Rows)** / **Mass (using Est Rows)** approximate data volume as rows × Plan Width (kB, MB, GB, and so on). Plan Width is a planner estimate, so mass is approximate even when row counts are exact.
-  - The **Actual vs Estimated** ratio options are different: a thin line means actual and estimated are close or equal; a thick line means they differ by orders of magnitude. A thick line often points to a table worth tuning, for example with VACUUM / ANALYZE settings. The west label is the ratio itself, such as `9:1`, `1:5`, or `1:1`.
+  - The **Actual vs Estimated** ratio options are different: a thin line means actual and estimated are close or equal; a thicker line means a larger mismatch, by orders of magnitude. `1:1` is thinnest, `1:125` is thicker, and `1:2058` is thicker still. A thick line often points to a table worth tuning, for example with VACUUM / ANALYZE settings. The west label is the ratio itself, such as `9:1`, `1:5`, or `1:1`.
 - **Percentage By** -- chooses the value shown north of each operator: cost, operator time, or time difference (options depend on plan data). The highest value is red on yellow and the second highest is yellow on dark red, so hotspots stand out.
 - Sliders emphasize hotspots (for example time difference vs cost).
 

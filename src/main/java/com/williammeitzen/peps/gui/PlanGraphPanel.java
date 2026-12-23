@@ -5263,6 +5263,7 @@ from explain_plan_operator_annotations
 				";\n";
 		if (bolShowSQL == true) { System.out.println(strSQL); }
 		Database.dml(strSQL);
+		applyRatioLineThicknesses(intIDExplainPlan);
 	}
 
 /*
@@ -9577,6 +9578,73 @@ order by id_explain_plan_property;
 			return Double.parseDouble(text) == 0.0d;
 		} catch (NumberFormatException ex) {
 			return false;
+		}
+	}
+
+	/**
+	 * Ratio line thickness grows with orders of magnitude.
+	 * {@code 1:1} is thinnest; {@code 1:125} is thicker than {@code 1:10};
+	 * {@code 1:2058} is thicker still. A zero on one side uses the maximum.
+	 */
+	static int ratioLineThickness(double actual, double estimated, int maxThickness) {
+		int max = Math.max(1, maxThickness);
+		if (Double.isNaN(actual) || Double.isNaN(estimated)) {
+			return 1;
+		}
+		double hi = Math.max(Math.abs(actual), Math.abs(estimated));
+		double lo = Math.min(Math.abs(actual), Math.abs(estimated));
+		if (hi == 0.0d) {
+			return 1;
+		}
+		if (lo == 0.0d) {
+			return max;
+		}
+		double orders = Math.log10(hi / lo);
+		int thickness = (int) Math.round(1.0d + orders * ((max - 1) / 4.0d));
+		if (thickness < 1) {
+			return 1;
+		}
+		if (thickness > max) {
+			return max;
+		}
+		return thickness;
+	}
+
+	private void applyRatioLineThicknesses(int intIDExplainPlan) {
+		JsonArray rows = Database.rows(
+				"select id_explain_plan_property, total_actual_rows, total_estimated_rows, "
+						+ "actual_data_size_bytes, estimated_data_size_bytes\n"
+						+ "from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + intIDExplainPlan);
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		int maxThickness = 13;
+		StringBuilder sql = new StringBuilder();
+		for (int i = 0; i < rows.size(); i++) {
+			JsonObject row = (JsonObject) rows.get(i);
+			Integer id = row.getInteger("id_explain_plan_property");
+			if (id == null) {
+				continue;
+			}
+			Double actualRows = toDouble(row.get("total_actual_rows"));
+			Double estimatedRows = toDouble(row.get("total_estimated_rows"));
+			Double actualMass = toDouble(row.get("actual_data_size_bytes"));
+			Double estimatedMass = toDouble(row.get("estimated_data_size_bytes"));
+			int rowsThickness = (actualRows == null || estimatedRows == null)
+					? withZoomMinimumOne(1)
+					: withZoomMinimumOne(ratioLineThickness(actualRows.doubleValue(), estimatedRows.doubleValue(), maxThickness));
+			int massThickness = (actualMass == null || estimatedMass == null)
+					? withZoomMinimumOne(1)
+					: withZoomMinimumOne(ratioLineThickness(actualMass.doubleValue(), estimatedMass.doubleValue(), maxThickness));
+			sql.append("update explain_plan_operator_annotations set\n")
+					.append("actual_vs_estimated_rows_ratio_line_thickness = ").append(rowsThickness).append("\n")
+					.append(", actual_vs_estimated_mass_ratio_line_thickness = ").append(massThickness).append("\n")
+					.append("where id_explain_plan = ").append(intIDExplainPlan).append("\n")
+					.append("and id_explain_plan_property = ").append(id).append(";\n");
+		}
+		if (sql.length() > 0) {
+			Database.dml(sql.toString());
 		}
 	}
 

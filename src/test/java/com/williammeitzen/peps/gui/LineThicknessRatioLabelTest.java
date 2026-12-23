@@ -31,6 +31,16 @@ class LineThicknessRatioLabelTest {
 	}
 
 	@Test
+	void ratioThicknessGrowsWithMismatch() {
+		int equal = PlanGraphPanel.ratioLineThickness(2, 2, 13);
+		int mild = PlanGraphPanel.ratioLineThickness(1, 125, 13);
+		int severe = PlanGraphPanel.ratioLineThickness(1, 2058, 13);
+		assertEquals(1, equal);
+		assertTrue(mild > equal, "1:125 should be thicker than 1:1");
+		assertTrue(severe > mild, "1:2058 should be thicker than 1:125");
+	}
+
+	@Test
 	void diagramRatioTextMatchesExamples() {
 		assertEquals("9:1", PlanGraphPanel.formatDiagramRatio(9, 1));
 		assertEquals("1:5", PlanGraphPanel.formatDiagramRatio(1, 5));
@@ -66,6 +76,9 @@ class LineThicknessRatioLabelTest {
 		assertEquals("1:1", arrowText(planId, "same"));
 		assertEquals("Never executed", arrowText(planId, "skipped"));
 		assertTrue(arrowWidth(planId, "over") > 0);
+		assertEquals(1, arrowThickness(planId, "same"));
+		assertTrue(arrowThickness(planId, "under") > arrowThickness(planId, "same"));
+		assertTrue(arrowThickness(planId, "over") > arrowThickness(planId, "same"));
 
 		graph.setLineThicknessBy(LineThicknesses.ACTUAL_VS_ESTIMATED_MASS_RATIO);
 		graph.copyLineThicknessByForArrow(planId);
@@ -81,6 +94,15 @@ class LineThicknessRatioLabelTest {
 						+ "where id_explain_plan = " + planId
 						+ " and relation_name = '" + relation + "'");
 		return row == null ? null : row.getString("arrow_text");
+	}
+
+	private static int arrowThickness(int planId, String relation) {
+		JsonObject row = Database.row(
+				"select arrow_line_thickness from explain_plan_operator_annotations\n"
+						+ "where id_explain_plan = " + planId
+						+ " and relation_name = '" + relation + "'");
+		Integer thickness = row == null ? null : row.getInteger("arrow_line_thickness");
+		return thickness == null ? 0 : thickness.intValue();
 	}
 
 	private static int arrowWidth(int planId, String relation) {
