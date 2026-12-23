@@ -383,6 +383,119 @@ public class PlanDiagramToolbar extends JPanel {
 		zoomSliderSidePanel.repaint();
 	}
 
+	/**
+	 * Per-diagram toolbar factory: every Plan Diagram tab owns an independent strip
+	 * so zoom, line thickness, percentage-by, slider and Find state never bleed
+	 * across diagrams. All controls act on {@code graphPanel} only.
+	 */
+	public static PlanDiagramToolbar createFor(final PlanGraphPanel graphPanel) {
+		final PlanDiagramToolbar toolbar = new PlanDiagramToolbar();
+		if (graphPanel == null) {
+			return toolbar;
+		}
+		toolbar.setZoomToolbarListener(new ZoomToolbarListener() {
+			@Override
+			public void zoomPlusEventOccurred() {
+				toolbar.applyZoomToGraph(graphPanel, graphPanel.getZoomPercentage() + 10, true);
+			}
+
+			@Override
+			public void zoomMinusEventOccurred() {
+				toolbar.applyZoomToGraph(graphPanel, graphPanel.getZoomPercentage() - 10, false);
+			}
+
+			@Override
+			public void zoom100EventOccurred() {
+				toolbar.applyZoomToGraph(graphPanel, 100, true);
+			}
+
+			@Override
+			public void zoomFitEventOccurred() {
+				toolbar.applyZoomToGraph(graphPanel, -1, false);
+			}
+
+			@Override
+			public void zoomPercentEventOccurred(int zoomPercentage) {
+				// Slider-driven: apply zoom only; do not rebuild slider max/Fit (that caused jerking).
+				if (graphPanel.getZoomPercentage() == zoomPercentage) {
+					return;
+				}
+				graphPanel.setZoomPercentage(zoomPercentage);
+				graphPanel.refreshScrollableSizeAfterZoom(true);
+			}
+		});
+		toolbar.setZoomSliderSyncHook(() -> toolbar.refreshZoomSliderFromGraph(graphPanel));
+		toolbar.setLineThicknessListener(new LineThicknessByRadioButtonsToolbarListener() {
+			@Override
+			public void lineThicknessByActualMassEventOccurred() {
+				toolbar.applyLineThicknessToGraph(graphPanel, LineThicknesses.ACTUAL_DATA_MASS);
+			}
+
+			@Override
+			public void lineThicknessByEstimatedMassEventOccurred() {
+				toolbar.applyLineThicknessToGraph(graphPanel, LineThicknesses.ESTIMATED_DATA_MASS);
+			}
+
+			@Override
+			public void lineThicknessByActualRowsEventOccurred() {
+				toolbar.applyLineThicknessToGraph(graphPanel, LineThicknesses.ACTUAL_ROWS);
+			}
+
+			@Override
+			public void lineThicknessByEstimatedRowsEventOccurred() {
+				toolbar.applyLineThicknessToGraph(graphPanel, LineThicknesses.ESTIMATED_ROWS);
+			}
+
+			@Override
+			public void lineThicknessByActualVsEstimatedRowsRatioEventOccurred() {
+				toolbar.applyLineThicknessToGraph(graphPanel, LineThicknesses.ACTUAL_VS_ESTIMATED_ROWS_RATIO);
+			}
+
+			@Override
+			public void lineThicknessByActualVsEstimatedMassRatioEventOccurred() {
+				toolbar.applyLineThicknessToGraph(graphPanel, LineThicknesses.ACTUAL_VS_ESTIMATED_MASS_RATIO);
+			}
+		});
+		toolbar.setPercentageByListener(new PercentageByRadioButtonsToolbarListener() {
+			@Override
+			public void percentageByCostEventOccurred() {
+				toolbar.applyPercentageByToGraph(graphPanel, PercentageBy.COST);
+			}
+
+			@Override
+			public void percentageByExclusiveTimeEventOccurred() {
+				toolbar.applyPercentageByToGraph(graphPanel, PercentageBy.EXCLUSIVE_TIME);
+			}
+
+			@Override
+			public void percentageByTimeDifferenceEventOccurred() {
+				toolbar.applyPercentageByToGraph(graphPanel, PercentageBy.TIME_DIFFERENCE);
+			}
+		});
+		return toolbar;
+	}
+
+	/** +/-/100/Fit button path: set zoom on the graph, refresh scroll, sync this toolbar's slider. */
+	private void applyZoomToGraph(PlanGraphPanel graphPanel, int zoomPct, boolean keepSelectedVisible) {
+		graphPanel.setZoomPercentage(zoomPct);
+		graphPanel.refreshScrollableSizeAfterZoom(keepSelectedVisible);
+		syncZoomPercentage(graphPanel.getZoomPercentage());
+	}
+
+	/** Line-thickness path: mirror selection on this toolbar, then restyle the graph. */
+	private void applyLineThicknessToGraph(PlanGraphPanel graphPanel, LineThicknesses lineThickness) {
+		setSelectedLineThickness(lineThickness);
+		graphPanel.setLineThicknessBy(lineThickness);
+		graphPanel.repaint();
+	}
+
+	/** Percentage-by path: mirror selection on this toolbar, then restyle the graph. */
+	private void applyPercentageByToGraph(PlanGraphPanel graphPanel, PercentageBy percentageBy) {
+		setSelectedPercentageBy(percentageBy);
+		graphPanel.setPercentageBy(percentageBy);
+		graphPanel.repaint();
+	}
+
 	public void setZoomToolbarListener(ZoomToolbarListener listener) {
 		this.zoomListener = listener;
 	}

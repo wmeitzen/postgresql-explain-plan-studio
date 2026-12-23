@@ -173,11 +173,9 @@ class BatchResultsSplitTest {
 	}
 
 	private static void collectDragBars(Component component, List<JComponent> bars) {
-		if (component instanceof JComponent) {
-			String tip = ((JComponent) component).getToolTipText();
-			if (tip != null && tip.startsWith("Drag to resize")) {
-				bars.add((JComponent) component);
-			}
+		if (component instanceof JComponent
+				&& "VerticalResizeBar".equals(component.getClass().getSimpleName())) {
+			bars.add((JComponent) component);
 		}
 		if (component instanceof Container) {
 			for (Component child : ((Container) component).getComponents()) {

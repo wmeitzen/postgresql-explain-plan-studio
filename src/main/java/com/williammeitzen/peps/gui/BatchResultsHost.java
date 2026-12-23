@@ -461,7 +461,7 @@ public class BatchResultsHost extends JPanel {
 	 */
 	private JComponent createGroupDragBar(GroupWidgets group) {
 		VerticalResizeBar bar = new VerticalResizeBar(
-				"Drag to resize this result. Other results keep their height.",
+				null,
 				() -> group.height,
 				height -> applyGroupHeight(group, height));
 		bar.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -532,6 +532,8 @@ public class BatchResultsHost extends JPanel {
 		}
 
 		JTabbedPane tabs = new JTabbedPane();
+		// Single line strip; scroll arrows appear only when tabs overflow.
+		UiTheme.useScrollableTabs(tabs);
 		JTextArea anonymizedArea = null;
 		if (model.showAnonymizedSql) {
 			anonymizedArea = readOnlyArea(model.anonymizedSql == null ? "" : model.anonymizedSql);

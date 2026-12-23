@@ -946,6 +946,7 @@ public class PlanSourcePanel extends JPanel {
 		table.setDefaultRenderer(String.class, renderer);
 		table.setDefaultRenderer(Integer.class, renderer);
 		sizeRowNumberColumn(table, model.getRowCount());
+		QueryResultGrid.install(table);
 		return new JScrollPane(table);
 	}
 
@@ -1244,6 +1245,8 @@ public class PlanSourcePanel extends JPanel {
 		postCommandFieldHost = planSourceFromQueryPostCommandField;
 
 		editorTabs = new JTabbedPane();
+		// Single line strip; scroll arrows appear only when tabs overflow.
+		UiTheme.useScrollableTabs(editorTabs);
 		editorTabs.addTab("SQL", planSourceFromQuerySQLTextAreaScrollPane);
 		editorTabs.addTab("Explain plan text/JSON", jsonPlanTextAreaScrollPane);
 		editorTabs.addChangeListener(new ChangeListener() {

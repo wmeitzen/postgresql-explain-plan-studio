@@ -116,6 +116,8 @@ public final class SsmsDockingGuides {
 				if (tabs.getTabPlacement() != JTabbedPane.TOP) {
 					tabs.setTabPlacement(JTabbedPane.TOP);
 				}
+				// Keep plan tabs on one line; arrows appear only when the row overflows.
+				UiTheme.useScrollableTabs(tabs);
 				if (isLonelyDocumentsStack(stack)) {
 					// Plan name belongs on the dock title bar, not a duplicate stack tab.
 					tabs.putClientProperty(FlatClientProperties.TABBED_PANE_HIDE_TAB_AREA_WITH_ONE_TAB,

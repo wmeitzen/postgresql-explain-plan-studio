@@ -249,13 +249,24 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private int WORKER_TEXT_FONT_SIZE = 10;
 	private Color WORKER_TEXT_FONT_COLOR = Color.black;
 	
-	private static Integer intOldIDExplainPlan;
+	private Integer intOldIDExplainPlan;
 	/** When true, next paint re-runs toolbar enable even if plan id is unchanged (e.g. after folder selection). */
-	private static boolean needsDiagramToolbarRefresh = false;
+	private boolean needsDiagramToolbarRefresh = false;
+
+	/** This diagram's own zoom / line-thickness toolbar, attached by DiagramDockingPanel. */
+	private PlanDiagramToolbar diagramToolbar;
 
 	/** Call after toolbar was blanked (folder-only) so the next diagram paint restores options. */
-	public static void requestDiagramToolbarRefresh() {
+	public void requestDiagramToolbarRefresh() {
 		needsDiagramToolbarRefresh = true;
+	}
+
+	public void setDiagramToolbar(PlanDiagramToolbar toolbar) {
+		this.diagramToolbar = toolbar;
+	}
+
+	public PlanDiagramToolbar getDiagramToolbar() {
+		return diagramToolbar;
 	}
 	
 	public PlanGraphPanel(JTabbedPane objCurrentPlanTabs) {
@@ -13335,9 +13346,14 @@ order by id_explain_plan_property;
 		boolean bolEnableExclusiveTimeButton = Utils.objectToBoolean(jsnRow.get("exclusive_time_enabled"));
 		boolean bolEnableTimeDifferenceButton = Utils.objectToBoolean(jsnRow.get("time_difference_enabled"));
 
-		Window window = SwingUtilities.getWindowAncestor(this);
-		Container searchRoot = window != null ? window : this;
-		PlanDiagramToolbar planDiagramToolbar = findComponentOfType(searchRoot, PlanDiagramToolbar.class);
+		// Prefer this diagram's own toolbar; fall back to a container search
+		// for panels constructed without an attached toolbar (e.g. tests).
+		PlanDiagramToolbar planDiagramToolbar = this.diagramToolbar;
+		if (planDiagramToolbar == null) {
+			Window window = SwingUtilities.getWindowAncestor(this);
+			Container searchRoot = window != null ? window : this;
+			planDiagramToolbar = findComponentOfType(searchRoot, PlanDiagramToolbar.class);
+		}
 		if (planDiagramToolbar != null) {
 			planDiagramToolbar.setCombosEnabled(true);
 			planDiagramToolbar.setLineThicknessOptionEnabled(LineThicknesses.ACTUAL_DATA_MASS, bolEnableActualMassButton);

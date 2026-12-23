@@ -160,11 +160,19 @@ public class DiagramDockingPanel extends JPanel {
 		northStack.setLayout(new BoxLayout(northStack, BoxLayout.Y_AXIS));
 		northStack.setOpaque(false);
 		if (toolbar != null) {
-			if (toolbar.getParent() != null) {
-				toolbar.getParent().remove(toolbar);
-			}
 			toolbar.setAlignmentX(LEFT_ALIGNMENT);
 			northStack.add(toolbar);
+			// Per-diagram strip: every control on this toolbar acts on this graph only.
+			if (graphPanel != null) {
+				graphPanel.setDiagramToolbar(toolbar);
+			}
+			toolbar.setFindVisibilityListener(show -> {
+				if (Boolean.TRUE.equals(show)) {
+					showFind();
+				} else {
+					hideFind();
+				}
+			});
 		}
 		findBar = new DiagramFindBar();
 		findBar.setGraphPanel(graphPanel);
@@ -174,8 +182,8 @@ public class DiagramDockingPanel extends JPanel {
 		findBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 48));
 		northStack.add(findBar);
 		add(northStack, BorderLayout.NORTH);
-		// Find checkbox lives on the shared toolbar; FormPanel routes toggles to the
-		// active diagram. Do not overwrite that listener here (last-created panel won).
+		// Find checkbox wiring is per-toolbar (see above): each diagram's strip
+		// toggles only its own Find bar.
 		installFindShortcuts();
 
 		// Detached control: dockables stay inside this tab and cannot join the main shell.
@@ -554,9 +562,11 @@ public class DiagramDockingPanel extends JPanel {
 		try {
 			ensureDockedInStation();
 			refreshOfficialDockTitles();
+			SsmsDockingGuides.enforceTopTabs(control);
 		} finally {
 			suppressVisibilityTracking = false;
 		}
+		syncThemeColors();
 		fireViewMenuSync();
 	}
 
@@ -1227,8 +1237,22 @@ public class DiagramDockingPanel extends JPanel {
 		}
 		if (node instanceof bibliothek.gui.dock.station.split.Leaf leaf) {
 			bibliothek.gui.Dockable dockable = leaf.getDockable();
-			if (dockable != null && dockable.getController() != controller) {
-				dockable.setController(controller);
+			if (dockable != null) {
+				if (dockable.getController() != controller) {
+					dockable.setController(controller);
+				}
+				if (dockable instanceof StackDockStation stack) {
+					bibliothek.gui.dock.control.DockRegister register = controller.getRegister();
+					if (!java.util.Arrays.asList(register.listDockStations()).contains(stack)) {
+						register.add(stack);
+					}
+					for (int i = 0; i < stack.getDockableCount(); i++) {
+						bibliothek.gui.Dockable child = stack.getDockable(i);
+						if (child != null && child.getController() != controller) {
+							child.setController(controller);
+						}
+					}
+				}
 			}
 			return;
 		}
@@ -1647,10 +1671,12 @@ public class DiagramDockingPanel extends JPanel {
 		}
 	}
 
-	/**
-	 * Match this tab's Find strip to the shared toolbar checkbox. Needed when
-	 * switching plans while Find is already checked — each diagram has its own bar.
-	 */
+	/** The per-diagram toolbar owned by this tab (may be null). */
+	public PlanDiagramToolbar getDiagramToolbar() {
+		return toolbar;
+	}
+
+	/** Match this tab's Find strip to its own toolbar checkbox (per-diagram state). */
 	public void syncFindBarFromToolbar() {
 		if (toolbar == null || findBar == null) {
 			return;
@@ -1782,7 +1808,14 @@ public class DiagramDockingPanel extends JPanel {
 
 	@Override
 	public void removeNotify() {
+		// Do NOT call control.destroy() here: BatchResultsHost reparents DiagramDockingPanel
+		// across diagramPark / tabs on every showGroups() refresh, which fires removeNotify().
+		// Destroying CControl kills DockRelocator (tab dragging), theme colors, and Maximize.
 		super.removeNotify();
+	}
+
+	/** Permanently tear down Docking Frames when a diagram tab is discarded for good. */
+	public void disposeDocking() {
 		try {
 			control.destroy();
 		} catch (RuntimeException ignored) {

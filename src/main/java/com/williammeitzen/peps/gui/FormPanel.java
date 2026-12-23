@@ -159,7 +159,6 @@ public class FormPanel extends JPanel {
 	private boolean suppressTreeSelectionEvents;
 	private static final String DEFAULT_FOLDER_NAME = "New Folder";
 	private JTabbedPane tabPaneToLink;
-	private PlanDiagramToolbar planDiagramToolbar;
 	private JScrollPane planListScrollPane;
 	/** Inline Plans Find/filter row (not a dialog). */
 	private JPanel plansFilterRow;
@@ -211,23 +210,12 @@ public class FormPanel extends JPanel {
 			JPanel documentsWorkspace) {
 
 		tabPaneToLink = tabPane != null ? tabPane : new DocumentTabTitleSink(this);
-		this.planDiagramToolbar = planDiagramToolbar;
 		this.documentsHost = documentsHost;
 		this.documentsWorkspace = documentsWorkspace;
-		// One shared Find checkbox → always the selected Plan Diagram tab's strip.
-		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setFindVisibilityListener(show -> {
-				DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
-				if (diagram == null) {
-					return;
-				}
-				if (Boolean.TRUE.equals(show)) {
-					diagram.showFind();
-				} else {
-					diagram.hideFind();
-				}
-			});
-		}
+		// Per-diagram toolbars: each Plan Diagram tab creates its own strip in
+		// createPlanDiagramTab; zoom / line thickness / percentage-by / Find state
+		// is independent per diagram. The planDiagramToolbar ctor parameter is kept
+		// for signature compatibility and intentionally unused.
 		// Rebuild the diagram only after Execute (or an explicit Show action) sets the button.
 		// Selecting the workspace must not run SQL or create a diagram.
 		tabPaneToLink.addChangeListener(new ChangeListener() {
@@ -622,9 +610,7 @@ public class FormPanel extends JPanel {
 				}
 				PlanStatisticsPanel.setPlanNamesDelimited(strPlanNamesDelimted);
 				refreshComparePlansTab(statisticsPanel);
-				if (planDiagramToolbar != null) {
-					planDiagramToolbar.setAllDiagramOptionsEnabled(false);
-				}
+				// Per-diagram toolbars: each diagram's strip owns its option state.
 			} else {
 				JPanel diagramTab = createPlanDiagramTab(pEvent.getPlanGraphPanel(), 1000, 500, sourcePanel);
 				sourcePanel.attachWorkspaceDiagram(diagramTab);
@@ -640,10 +626,11 @@ public class FormPanel extends JPanel {
 				updatePlanDiagramTabEnabled();
 			}
 
-			// Folder-only blanks the toolbar; force a refresh on next diagram paint even if
-			// this is the same plan id (enable previously ran only when the id changed).
-			PlanGraphPanel.requestDiagramToolbarRefresh();
 			if (!multiPlan && pEvent.getPlanGraphPanel() != null) {
+				// Per-diagram toolbar: request a state refresh on this graph's own
+				// strip even if the plan id did not change (enable previously ran
+				// only when the id changed).
+				pEvent.getPlanGraphPanel().requestDiagramToolbarRefresh();
 				applySharedZoomToGraph(pEvent.getPlanGraphPanel());
 				pEvent.getPlanGraphPanel().repaint();
 			}
@@ -690,10 +677,8 @@ public class FormPanel extends JPanel {
 			refreshComparePlansTab(statisticsPanel);
 		}
 
-		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setAllDiagramOptionsEnabled(false);
-		}
-		PlanGraphPanel.requestDiagramToolbarRefresh();
+		// Per-diagram toolbars: option enable/disable is driven per graph during
+		// paint (PlanGraphPanel.enableLineThicknessByAndPercentageByButtons).
 	}
 
 	/**
@@ -3902,8 +3887,11 @@ public class FormPanel extends JPanel {
 			DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
 			if (diagram != null) {
 				diagram.setZoomVisible(zoomViewMenuItem.isSelected());
-			} else if (planDiagramToolbar != null) {
-				planDiagramToolbar.setZoomSliderCheckboxSelected(zoomViewMenuItem.isSelected());
+			} else {
+				PlanGraphPanel graphPanel = activePlanGraphPanel();
+				if (graphPanel != null && graphPanel.getDiagramToolbar() != null) {
+					graphPanel.getDiagramToolbar().setZoomSliderCheckboxSelected(zoomViewMenuItem.isSelected());
+				}
 			}
 		});
 
@@ -4818,7 +4806,8 @@ public class FormPanel extends JPanel {
 	private static final int DIAGRAM_WHEEL_UNIT_INCREMENT = 48;
 
 	/**
-	 * Apply the shared diagram zoom preference to a plan graph and sync the toolbar slider.
+	 * Apply the shared diagram zoom preference to a plan graph and sync that
+	 * graph's own toolbar slider.
 	 */
 	private void applySharedZoomToGraph(PlanGraphPanel graphPanel) {
 		if (graphPanel == null) {
@@ -4826,8 +4815,9 @@ public class FormPanel extends JPanel {
 		}
 		graphPanel.applyPreferredZoom();
 		graphPanel.refreshScrollableSizeAfterZoom(false);
-		if (planDiagramToolbar != null) {
-			planDiagramToolbar.syncZoomPercentage(graphPanel.getZoomPercentage());
+		PlanDiagramToolbar diagramToolbar = graphPanel.getDiagramToolbar();
+		if (diagramToolbar != null) {
+			diagramToolbar.syncZoomPercentage(graphPanel.getZoomPercentage());
 		}
 	}
 
@@ -4842,15 +4832,17 @@ public class FormPanel extends JPanel {
 
 	private JPanel createPlanDiagramTab(PlanGraphPanel graphPanel,
 			int horizontalDivider, int verticalDivider, PlanSourcePanel sourcePanel) {
-		return createPlanDiagramTab(graphPanel, sourcePanel, planDiagramToolbar);
+		return createPlanDiagramTab(graphPanel, sourcePanel, null);
 	}
 
 	/**
-	 * Nested diagram dock for a plan. Pass {@code null} toolbar for satellite
-	 * multi-EXPLAIN diagrams so they do not steal the shared strip.
+	 * Nested diagram dock for a plan. Every diagram gets its own
+	 * {@link PlanDiagramToolbar} (independent zoom / line thickness / percentage-by
+	 * / Find state); a non-null {@code toolbar} is used as-is.
 	 */
 	JPanel createPlanDiagramTab(PlanGraphPanel graphPanel, PlanSourcePanel sourcePanel,
 			PlanDiagramToolbar toolbar) {
+		PlanDiagramToolbar diagramToolbar = toolbar != null ? toolbar : PlanDiagramToolbar.createFor(graphPanel);
 		Supplier<String> sqlSupplier = () -> {
 			if (graphPanel != null) {
 				String perDiagram = graphPanel.getDiagramDisplaySql();
@@ -4861,7 +4853,7 @@ public class FormPanel extends JPanel {
 			return sourcePanel == null ? "" : sourcePanel.getExplainSqlForDiagramDisplay();
 		};
 		DiagramDockingPanel diagram = new DiagramDockingPanel(
-				graphPanel, toolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
+				graphPanel, diagramToolbar, DIAGRAM_WHEEL_UNIT_INCREMENT, sqlSupplier);
 		// Close X on the Plan Diagram tab (see closePlanSelectionFromTab).
 		diagram.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, Boolean.TRUE);
 		diagram.setViewMenuSyncHook(this::syncDiagramViewMenuItems);
@@ -4869,8 +4861,8 @@ public class FormPanel extends JPanel {
 		SwingUtilities.invokeLater(this::syncDiagramViewMenuItems);
 
 		boolean anonymized = sourcePanel != null && sourcePanel.isAnonymizeEnabled();
-		if (toolbar != null) {
-			toolbar.setAnonymizeBadgeVisible(anonymized);
+		if (diagramToolbar != null) {
+			diagramToolbar.setAnonymizeBadgeVisible(anonymized);
 		}
 		if (diagram.getSqlPanel() != null) {
 			diagram.getSqlPanel().setAnonymizeBadgeVisible(anonymized);
@@ -4880,10 +4872,10 @@ public class FormPanel extends JPanel {
 
 	private void refreshDiagramAnonymizeBadge(PlanSourcePanel sourcePanel) {
 		boolean anonymized = sourcePanel != null && sourcePanel.isAnonymizeEnabled();
-		if (planDiagramToolbar != null) {
-			planDiagramToolbar.setAnonymizeBadgeVisible(anonymized);
-		}
 		DiagramDockingPanel diagram = findActiveDiagramDockingPanel();
+		if (diagram != null && diagram.getDiagramToolbar() != null) {
+			diagram.getDiagramToolbar().setAnonymizeBadgeVisible(anonymized);
+		}
 		if (diagram != null && diagram.getSqlPanel() != null) {
 			diagram.getSqlPanel().setAnonymizeBadgeVisible(anonymized);
 		}
@@ -4898,6 +4890,16 @@ public class FormPanel extends JPanel {
 	public Integer getSelectedPlanId() {
 		PlansTreeNode primary = getPrimarySelectedPlan();
 		return primary == null ? null : primary.getPlanId();
+	}
+
+	/** The PlanGraphPanel for the current (primary) plan selection, or null. */
+	private PlanGraphPanel activePlanGraphPanel() {
+		Integer planId = getSelectedPlanId();
+		if (planId == null) {
+			return null;
+		}
+		PlanEvent event = plansMapper.get(planId);
+		return event == null ? null : event.getPlanGraphPanel();
 	}
 
 	/** Plan id that owns {@code source}, or null (used by PlanSourcePanel rename). */
