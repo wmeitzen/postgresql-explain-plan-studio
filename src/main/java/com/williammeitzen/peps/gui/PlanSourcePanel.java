@@ -963,6 +963,8 @@ public class PlanSourcePanel extends JPanel {
 	private static final class QueryResultTableModel extends AbstractTableModel {
 		private final String[] columnNames;
 		private final String[][] data;
+		private com.williammeitzen.peps.model.ResultDataAnonymizer anonymizer;
+		private java.util.Map<String, String> sqlForwardMap;
 
 		QueryResultTableModel(List<String[]> rows) {
 			String[] header = rows.get(0);
@@ -973,6 +975,13 @@ public class PlanSourcePanel extends JPanel {
 			for (int r = 1; r < rows.size(); r++) {
 				data[r - 1] = rows.get(r);
 			}
+		}
+
+		void setAnonymizer(com.williammeitzen.peps.model.ResultDataAnonymizer anonymizer,
+				java.util.Map<String, String> sqlForwardMap) {
+			this.anonymizer = anonymizer;
+			this.sqlForwardMap = sqlForwardMap;
+			fireTableDataChanged();
 		}
 
 		@Override
@@ -987,7 +996,11 @@ public class PlanSourcePanel extends JPanel {
 
 		@Override
 		public String getColumnName(int column) {
-			return columnNames[column];
+			String raw = columnNames[column];
+			if (column == 0 || anonymizer == null) {
+				return raw;
+			}
+			return anonymizer.anonymizeHeader(raw, sqlForwardMap);
 		}
 
 		@Override
@@ -1008,10 +1021,35 @@ public class PlanSourcePanel extends JPanel {
 			String[] row = data[rowIndex];
 			int dataCol = columnIndex - 1;
 			if (row == null || dataCol < 0 || dataCol >= row.length) {
-				return null;
+				return anonymizer == null ? null : anonymizer.anonymizeValue(null);
 			}
-			return row[dataCol];
+			String raw = row[dataCol];
+			return anonymizer == null ? raw : anonymizer.anonymizeValue(raw);
 		}
+	}
+
+	private static void applyResultGridAnonymizer(Component resultsComponent,
+			com.williammeitzen.peps.model.ResultDataAnonymizer anonymizer,
+			java.util.Map<String, String> sqlForwardMap) {
+		if (!(resultsComponent instanceof JScrollPane sp)) {
+			return;
+		}
+		Component view = sp.getViewport() == null ? null : sp.getViewport().getView();
+		if (!(view instanceof JTable table)) {
+			return;
+		}
+		if (!(table.getModel() instanceof QueryResultTableModel model)) {
+			return;
+		}
+		model.setAnonymizer(anonymizer, sqlForwardMap);
+		javax.swing.table.TableColumnModel cols = table.getColumnModel();
+		for (int c = 1; c < cols.getColumnCount(); c++) {
+			cols.getColumn(c).setHeaderValue(model.getColumnName(c));
+		}
+		if (table.getTableHeader() != null) {
+			table.getTableHeader().repaint();
+		}
+		table.repaint();
 	}
 
 	/**
@@ -1674,6 +1712,9 @@ public class PlanSourcePanel extends JPanel {
 		java.util.ArrayList<BatchResultsHost.BatchGroupModel> models = new java.util.ArrayList<>();
 		boolean anonymize = isAnonymizeEnabled();
 		PlanAnonymizer.Result sharedAnonymizer = anonymizerForLastExecute(executed);
+		com.williammeitzen.peps.model.ResultDataAnonymizer resultAnonymizer = anonymize
+				? new com.williammeitzen.peps.model.ResultDataAnonymizer(Database.loadResultAnonymizeOptions())
+				: null;
 		for (int i = 0; i < batches.size(); i++) {
 			String batch = batches.get(i);
 			BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
@@ -1704,6 +1745,12 @@ public class PlanSourcePanel extends JPanel {
 				model.statusMessage = outcome.statusMessage;
 				model.resultsComponent = outcome.resultsComponent;
 				model.statusOnly = outcome.statusOnly;
+				if (outcome.resultsComponent != null) {
+					java.util.Map<String, String> fwd = (anonymize && sharedAnonymizer != null)
+							? sharedAnonymizer.forwardMap
+							: null;
+					applyResultGridAnonymizer(outcome.resultsComponent, resultAnonymizer, fwd);
+				}
 			}
 			if (model.planText != null) {
 				model.planTabTitle = BatchResultsHost.planTabTitleFor(model.planText);

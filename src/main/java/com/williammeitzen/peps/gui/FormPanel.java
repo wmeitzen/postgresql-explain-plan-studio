@@ -131,7 +131,6 @@ public class FormPanel extends JPanel {
 	private JButton addFolderBtn;
 	private JButton deletePlanBtn;
 	private JButton duplicatePlanBtn;
-	private JButton settingsBtn;
 	private JPanel planToolbar;
 	private JPanel documentsHost;
 	private JPanel documentsWorkspace;
@@ -353,7 +352,6 @@ public class FormPanel extends JPanel {
 		addFolderBtn = createPlanToolbarButton("addFolder", "Add Folder");
 		deletePlanBtn = createPlanToolbarButton("delete", "Delete Selected");
 		duplicatePlanBtn = createPlanToolbarButton("duplicate", "Duplicate Plan(s)");
-		settingsBtn = createPlanToolbarButton("settings", "Settings");
 		updateAddButtonsEnabled();
 
 		planToolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
@@ -362,7 +360,6 @@ public class FormPanel extends JPanel {
 		planToolbar.add(addFolderBtn);
 		planToolbar.add(deletePlanBtn);
 		planToolbar.add(duplicatePlanBtn);
-		planToolbar.add(settingsBtn);
 
 		planListScrollPane = new JScrollPane(planTree);
 		planListScrollPane.setMinimumSize(new Dimension(60, 60));
@@ -398,12 +395,6 @@ public class FormPanel extends JPanel {
 		duplicatePlanBtn.addActionListener(new ActionListener() {
 			public void actionPerformed(ActionEvent e) {
 				duplicateSelectedPlans();
-			}
-		});
-
-		settingsBtn.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent e) {
-				showPlansSettingsDialog();
 			}
 		});
 		
@@ -1539,9 +1530,33 @@ public class FormPanel extends JPanel {
 		persistChildrenSortOrders(folderNode);
 	}
 
+	public void openOptionsDialog() {
+		showPlansSettingsDialog();
+	}
+
+	public void addNewPlan() {
+		addPlan();
+	}
+
+	public void addNewFolder() {
+		addFolder();
+	}
+
+	public void duplicateSelectedPlansAction() {
+		duplicateSelectedPlans();
+	}
+
+	public void deleteSelectedItemsAction() {
+		deleteSelectedItems();
+	}
+
+	public void compareSelectedPlansAction() {
+		showComparePlansTab();
+	}
+
 	private void showPlansSettingsDialog() {
 		Window owner = SwingUtilities.getWindowAncestor(this);
-		JDialog dialog = new JDialog(owner, "Settings", Dialog.ModalityType.APPLICATION_MODAL);
+		JDialog dialog = new JDialog(owner, "Options", Dialog.ModalityType.APPLICATION_MODAL);
 		dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
 		JRadioButton modeByName = new JRadioButton("By name");
@@ -1586,9 +1601,11 @@ public class FormPanel extends JPanel {
 			break;
 		}
 
-		JPanel body = new JPanel();
-		body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-		body.setBorder(BorderFactory.createEmptyBorder(14, 16, 8, 16));
+		JTabbedPane optionsTabs = new JTabbedPane();
+		JPanel plansTab = new JPanel();
+		plansTab.setLayout(new BoxLayout(plansTab, BoxLayout.Y_AXIS));
+		plansTab.setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
+		JPanel body = plansTab;
 
 		JLabel modeLabel = new JLabel("Order");
 		modeLabel.setFont(modeLabel.getFont().deriveFont(Font.BOLD));
@@ -1630,7 +1647,11 @@ public class FormPanel extends JPanel {
 		hint.setAlignmentX(Component.LEFT_ALIGNMENT);
 		body.add(hint);
 
-		body.add(Box.createVerticalStrut(16));
+		JPanel sqlResultsTab = new JPanel();
+		sqlResultsTab.setLayout(new BoxLayout(sqlResultsTab, BoxLayout.Y_AXIS));
+		sqlResultsTab.setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
+		body = sqlResultsTab;
+
 		JLabel sqlResultsLabel = new JLabel("SQL results");
 		sqlResultsLabel.setFont(sqlResultsLabel.getFont().deriveFont(Font.BOLD));
 		sqlResultsLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1656,7 +1677,49 @@ public class FormPanel extends JPanel {
 		unlimitedRowsCheckbox.addActionListener(e -> syncMaxRowsEnabled.run());
 		syncMaxRowsEnabled.run();
 
-		body.add(Box.createVerticalStrut(16));
+		JPanel anonymizeTab = new JPanel();
+		anonymizeTab.setLayout(new BoxLayout(anonymizeTab, BoxLayout.Y_AXIS));
+		anonymizeTab.setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
+		body = anonymizeTab;
+
+		JLabel anonResultsLabel = new JLabel("Anonymize (SQL results)");
+		anonResultsLabel.setFont(anonResultsLabel.getFont().deriveFont(Font.BOLD));
+		anonResultsLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		body.add(anonResultsLabel);
+		body.add(Box.createVerticalStrut(6));
+
+		com.williammeitzen.peps.model.ResultDataAnonymizer.Options anonOpts =
+				Database.loadResultAnonymizeOptions();
+		JCheckBox anonKeepCaseCb = new JCheckBox("Keep case sensitivity", anonOpts.keepCaseSensitivity);
+		JCheckBox anonKeepPunctWsCb = new JCheckBox("Keep punctuation and whitespace", anonOpts.keepPunctuationAndWhitespace);
+		JCheckBox anonKeepStrLenCb = new JCheckBox("Keep string length", anonOpts.keepStringLength);
+		JCheckBox anonKeepNumLenCb = new JCheckBox("Keep numeric length", anonOpts.keepNumericLength);
+		JCheckBox anonPreserveNullsCb = new JCheckBox("Preserve NULLs", anonOpts.preserveNulls);
+		JCheckBox anonPreserveBooleansCb = new JCheckBox("Preserve booleans", anonOpts.preserveBooleans);
+		JCheckBox anonDatesCb = new JCheckBox("Anonymize dates (consistent day offset)", anonOpts.anonymizeDates);
+		for (JCheckBox cb : new JCheckBox[] {
+				anonKeepCaseCb, anonKeepPunctWsCb, anonKeepStrLenCb, anonKeepNumLenCb,
+				anonPreserveNullsCb, anonPreserveBooleansCb, anonDatesCb }) {
+			cb.setAlignmentX(Component.LEFT_ALIGNMENT);
+		}
+		body.add(warningIndicatorsRow(anonKeepCaseCb, anonKeepPunctWsCb));
+		body.add(warningIndicatorsRow(anonKeepStrLenCb, anonKeepNumLenCb));
+		body.add(warningIndicatorsRow(anonPreserveNullsCb, anonPreserveBooleansCb));
+		body.add(anonDatesCb);
+		JSpinner anonShortStrSpinner = new JSpinner(new SpinnerNumberModel(
+				Integer.valueOf(anonOpts.preserveShortStringMaxLen), Integer.valueOf(0),
+				Integer.valueOf(100), Integer.valueOf(1)));
+		sizeWarningSpinnerColumns(anonShortStrSpinner, 3);
+		body.add(warningIndicatorsRow(
+				new JLabel("Preserve strings up to:"),
+				anonShortStrSpinner,
+				new JLabel("characters (0 = anonymize all)")));
+
+		JPanel warningsTab = new JPanel();
+		warningsTab.setLayout(new BoxLayout(warningsTab, BoxLayout.Y_AXIS));
+		warningsTab.setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
+		body = warningsTab;
+
 		JLabel warnLabel = new JLabel("Warning Indicators");
 		warnLabel.setFont(warnLabel.getFont().deriveFont(Font.BOLD));
 		warnLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1828,6 +1891,22 @@ public class FormPanel extends JPanel {
 			Database.saveSqlQueryMaxRowsPreferences(
 					((Number) maxRowsSpinner.getValue()).intValue(),
 					unlimitedRowsCheckbox.isSelected());
+			Database.saveResultAnonymizeOptions(new com.williammeitzen.peps.model.ResultDataAnonymizer.Options(
+					anonKeepCaseCb.isSelected(),
+					anonKeepPunctWsCb.isSelected(),
+					anonKeepStrLenCb.isSelected(),
+					anonKeepNumLenCb.isSelected(),
+					((Number) anonShortStrSpinner.getValue()).intValue(),
+					anonPreserveNullsCb.isSelected(),
+					anonPreserveBooleansCb.isSelected(),
+					anonDatesCb.isSelected()));
+			if (plansMapper != null) {
+				for (PlanEvent pe : plansMapper.values()) {
+					if (pe != null && pe.getPlanSourcePanel() != null && pe.getPlanSourcePanel().isAnonymizeEnabled()) {
+						pe.getPlanSourcePanel().refreshBatchResultsFromEditor(false);
+					}
+				}
+			}
 			refreshOpenPlansAfterWarningSettingsChange();
 			if (plansSortManual) {
 				if (!wasManual) {
@@ -1852,8 +1931,13 @@ public class FormPanel extends JPanel {
 		buttons.add(saveCloseBtn);
 		buttons.add(cancelBtn);
 
+		optionsTabs.addTab("Plans", plansTab);
+		optionsTabs.addTab("SQL Results", sqlResultsTab);
+		optionsTabs.addTab("Anonymize", anonymizeTab);
+		optionsTabs.addTab("Warning Indicators", warningsTab);
+
 		dialog.getContentPane().setLayout(new BorderLayout());
-		dialog.getContentPane().add(body, BorderLayout.CENTER);
+		dialog.getContentPane().add(optionsTabs, BorderLayout.CENTER);
 		dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
 		dialog.pack();
 		dialog.setMinimumSize(dialog.getPreferredSize());
@@ -2377,7 +2461,6 @@ public class FormPanel extends JPanel {
 		refreshPlanToolbarButtonIcon(addFolderBtn);
 		refreshPlanToolbarButtonIcon(deletePlanBtn);
 		refreshPlanToolbarButtonIcon(duplicatePlanBtn);
-		refreshPlanToolbarButtonIcon(settingsBtn);
 	}
 
 	/** Keep Plans tree / scroll surfaces on the active scheme after View → theme changes. */

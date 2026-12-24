@@ -852,6 +852,7 @@ public static final int DEFAULT_SQL_QUERY_MAX_ROWS = 200;
 		ensureConfigColumn("sql_query_max_rows",
 				"int not null default " + DEFAULT_SQL_QUERY_MAX_ROWS);
 		ensureConfigColumn("sql_query_max_rows_unlimited", "int not null default 0");
+		ensureResultAnonymizeConfigColumns();
 
 		// 4.09: factory color scheme is Dark (was Default). Migrate only the old factory value.
 		if (dblDBConfigVersion > 0.0 && dblDBConfigVersion < 4.09) {
@@ -2341,6 +2342,60 @@ south_1_fontmetrics_width = null;
 			ps.executeUpdate();
 		} catch (SQLException ex) {
 			System.out.println("function Database.saveSqlQueryMaxRowsPreferences()");
+			ex.printStackTrace();
+		}
+	}
+
+	private static void ensureResultAnonymizeConfigColumns() {
+		ensureConfigColumn("anon_res_keep_case", "int not null default 1");
+		ensureConfigColumn("anon_res_keep_punct_ws", "int not null default 1");
+		ensureConfigColumn("anon_res_keep_str_len", "int not null default 1");
+		ensureConfigColumn("anon_res_keep_num_len", "int not null default 1");
+		ensureConfigColumn("anon_res_preserve_short_max", "int not null default 3");
+		ensureConfigColumn("anon_res_preserve_nulls", "int not null default 1");
+		ensureConfigColumn("anon_res_preserve_booleans", "int not null default 1");
+		ensureConfigColumn("anon_res_anonymize_dates", "int not null default 1");
+	}
+
+	public static ResultDataAnonymizer.Options loadResultAnonymizeOptions() {
+		ensureResultAnonymizeConfigColumns();
+		return new ResultDataAnonymizer.Options(
+				loadConfigDouble("anon_res_keep_case", 1.0) != 0.0,
+				loadConfigDouble("anon_res_keep_punct_ws", 1.0) != 0.0,
+				loadConfigDouble("anon_res_keep_str_len", 1.0) != 0.0,
+				loadConfigDouble("anon_res_keep_num_len", 1.0) != 0.0,
+				(int) Math.round(loadConfigDouble("anon_res_preserve_short_max", 3.0)),
+				loadConfigDouble("anon_res_preserve_nulls", 1.0) != 0.0,
+				loadConfigDouble("anon_res_preserve_booleans", 1.0) != 0.0,
+				loadConfigDouble("anon_res_anonymize_dates", 1.0) != 0.0);
+	}
+
+	public static void saveResultAnonymizeOptions(ResultDataAnonymizer.Options opts) {
+		if (objConnection == null || opts == null) {
+			return;
+		}
+		ensureResultAnonymizeConfigColumns();
+		String sql = "update config set "
+				+ "anon_res_keep_case = ?, "
+				+ "anon_res_keep_punct_ws = ?, "
+				+ "anon_res_keep_str_len = ?, "
+				+ "anon_res_keep_num_len = ?, "
+				+ "anon_res_preserve_short_max = ?, "
+				+ "anon_res_preserve_nulls = ?, "
+				+ "anon_res_preserve_booleans = ?, "
+				+ "anon_res_anonymize_dates = ?";
+		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
+			ps.setInt(1, opts.keepCaseSensitivity ? 1 : 0);
+			ps.setInt(2, opts.keepPunctuationAndWhitespace ? 1 : 0);
+			ps.setInt(3, opts.keepStringLength ? 1 : 0);
+			ps.setInt(4, opts.keepNumericLength ? 1 : 0);
+			ps.setInt(5, Math.max(0, opts.preserveShortStringMaxLen));
+			ps.setInt(6, opts.preserveNulls ? 1 : 0);
+			ps.setInt(7, opts.preserveBooleans ? 1 : 0);
+			ps.setInt(8, opts.anonymizeDates ? 1 : 0);
+			ps.executeUpdate();
+		} catch (SQLException ex) {
+			System.out.println("function Database.saveResultAnonymizeOptions()");
 			ex.printStackTrace();
 		}
 	}

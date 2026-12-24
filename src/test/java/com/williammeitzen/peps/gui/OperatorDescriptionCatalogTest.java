@@ -32,6 +32,7 @@ class OperatorDescriptionCatalogTest {
 		System.setProperty("peps.data.dir", dir.toString());
 		Database.init();
 		graph = new PlanGraphPanel(new JTabbedPane());
+		graph.setLineThicknessBy(Utils.LineThicknesses.ACTUAL_DATA_MASS);
 	}
 
 	@Test
@@ -189,7 +190,7 @@ class OperatorDescriptionCatalogTest {
 		String json = ExplainTextPlanConverter.resolveToJsonArrayString(text);
 		int planId = nextId++;
 		Database.dml("insert into explain_plans (id_explain_plan, plan_name) values ("
-				+ planId + ", 'Insert');");
+				+ planId + ", 'Insert_" + planId + "');");
 		graph.clearPlanData(planId);
 		assertTrue(graph.buildPlanData(planId, json));
 		graph.layoutIngestedPlan(planId, PlanLayoutOrientation.LEFT_TOP);

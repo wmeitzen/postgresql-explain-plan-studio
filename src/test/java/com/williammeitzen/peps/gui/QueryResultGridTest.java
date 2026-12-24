@@ -144,4 +144,63 @@ class QueryResultGridTest {
 		assertEquals("peps.selectAllData",
 				table.getInputMap().get(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_A, mask)));
 	}
+
+	@Test
+	void anonymizedGridMatchesUnmaskedStructureWithoutLeakingRawData() {
+		String[] cols = { "", "customer_name", "amount", "created_at", "state", "active", "notes" };
+		Object[][] rows = {
+				{ 1, "Alice Johnson", "48219.50", "2026-01-10", "TX", "true", null },
+				{ 2, "Robert Smith", "91024.75", "2026-01-15", "CA", "false", "VIP client" }
+		};
+		com.williammeitzen.peps.model.ResultDataAnonymizer anon =
+				new com.williammeitzen.peps.model.ResultDataAnonymizer(
+						com.williammeitzen.peps.model.ResultDataAnonymizer.Options.defaults(), 12345L, 20);
+		java.util.Map<String, String> sqlFwd = java.util.Map.of("customer_name", "col_1");
+
+		javax.swing.table.AbstractTableModel unmaskedModel = new javax.swing.table.AbstractTableModel() {
+			@Override public int getRowCount() { return rows.length; }
+			@Override public int getColumnCount() { return cols.length; }
+			@Override public String getColumnName(int c) { return cols[c]; }
+			@Override public Object getValueAt(int r, int c) { return rows[r][c]; }
+		};
+		javax.swing.table.AbstractTableModel anonModel = new javax.swing.table.AbstractTableModel() {
+			@Override public int getRowCount() { return rows.length; }
+			@Override public int getColumnCount() { return cols.length; }
+			@Override public String getColumnName(int c) { return c == 0 ? "" : anon.anonymizeHeader(cols[c], sqlFwd); }
+			@Override public Object getValueAt(int r, int c) {
+				if (c == 0) return rows[r][c];
+				Object raw = rows[r][c];
+				return anon.anonymizeValue(raw == null ? null : raw.toString());
+			}
+		};
+
+		JTable unmasked = new JTable(unmaskedModel);
+		JTable masked = new JTable(anonModel);
+		QueryResultGrid.install(unmasked);
+		QueryResultGrid.install(masked);
+		QueryResultGrid.selectAllData(unmasked);
+		QueryResultGrid.selectAllData(masked);
+
+		String rawTsv = QueryResultGrid.formatTsv(unmasked, true);
+		String maskedTsv = QueryResultGrid.formatTsv(masked, true);
+		String maskedCsv = QueryResultGrid.formatCsv(masked, true);
+		String maskedSql = QueryResultGrid.formatSqlInsert(masked);
+
+		// Same row/column counts, but no sensitive headers or values leak.
+		assertEquals(rawTsv.split("\n").length, maskedTsv.split("\n").length);
+		for (String leaked : new String[] {
+				"customer_name", "Alice Johnson", "Robert Smith", "48219.50", "91024.75",
+				"2026-01-10", "2026-01-15", "VIP client" }) {
+			assertTrue(!maskedTsv.contains(leaked), "TSV leaked: " + leaked);
+			assertTrue(!maskedCsv.contains(leaked), "CSV leaked: " + leaked);
+			assertTrue(!maskedSql.contains(leaked), "SQL INSERT leaked: " + leaked);
+		}
+		// Preserved items remain intact: SQL-mapped header, short strings, booleans, NULL, shifted dates.
+		assertTrue(maskedTsv.startsWith("col_1\t"));
+		assertTrue(maskedTsv.contains("\tTX\ttrue\t"));
+		assertTrue(maskedTsv.contains("\tCA\tfalse\t"));
+		assertTrue(maskedTsv.contains("\t2026-01-30\t"));
+		assertTrue(maskedTsv.contains("\t2026-02-04\t"));
+		assertTrue(maskedSql.contains("NULL"));
+	}
 }
