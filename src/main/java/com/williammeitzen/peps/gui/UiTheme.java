@@ -88,7 +88,7 @@ public final class UiTheme {
 	}
 
 	public enum Scheme {
-		DEFAULT("default", "Default"),
+		DEFAULT("default", "System"),
 		LIGHT("light", "Light"),
 		DARK("dark", "Dark");
 
