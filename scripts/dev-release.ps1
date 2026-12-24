@@ -6,9 +6,10 @@
 .DESCRIPTION
   Interactive menu (unless -Action is set):
     (1) Run Regression Tests — run full Maven test suite
-    (2) Publish Pre-release — GitHub --prerelease; README Download links unchanged
-    (3) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
-    (4) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
+    (2) Run Regression Tests & Publish Pre-release — run tests, and if successful, publish Pre-release
+    (3) Publish Pre-release — GitHub --prerelease; README Download links unchanged
+    (4) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
+    (5) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
 
   Then: bump version if needed, commit/tag/push (unless -SkipGit), build Windows + Ubuntu +
   macOS assets, upload the GitHub release.
@@ -24,7 +25,7 @@
   is normalized for Pre-release vs Stable. New releases still start title-only.
 
 .PARAMETER Action
-  RegressionTests, PreRelease, PromoteStable, or Stable. Prompted via menu if omitted.
+  RegressionTests, TestAndPreRelease, PreRelease, PromoteStable, or Stable. Prompted via menu if omitted.
 
 .PARAMETER Version
   Release version like 1.0.0 (without a leading v). Prompted if omitted; default is current pom.
@@ -69,7 +70,7 @@
   .\scripts\dev-release.ps1 -Action PreRelease -Version 1.0.1
 #>
 param(
-	[ValidateSet("", "RegressionTests", "PreRelease", "PromoteStable", "Stable")]
+	[ValidateSet("", "RegressionTests", "TestAndPreRelease", "PreRelease", "PromoteStable", "Stable")]
 	[string]$Action = "",
 	[string]$Version,
 	[string]$UbuntuSsh,
@@ -433,7 +434,7 @@ function Invoke-RegressionTests {
 	$prevEap = $ErrorActionPreference
 	$ErrorActionPreference = "Continue"
 	try {
-		& $mvnw test
+		& $mvnw test | Out-Host
 		$exitCode = $LASTEXITCODE
 	} finally {
 		$ErrorActionPreference = $prevEap
@@ -496,10 +497,11 @@ function Resolve-ReleaseAction {
 	if (-not [string]::IsNullOrWhiteSpace($Explicit)) {
 		$normalized = $Explicit.Trim()
 		if ($normalized -match '^(?i)regression(-?tests)?|tests?$') { return "RegressionTests" }
+		if ($normalized -match '^(?i)test-?and-?pre-?release$') { return "TestAndPreRelease" }
 		if ($normalized -match '^(?i)pre-?release$') { return "PreRelease" }
 		if ($normalized -match '^(?i)promote(-?stable)?$') { return "PromoteStable" }
 		if ($normalized -match '^(?i)stable$') { return "Stable" }
-		throw "Invalid -Action '$Explicit'. Use RegressionTests, PreRelease, PromoteStable, or Stable."
+		throw "Invalid -Action '$Explicit'. Use RegressionTests, TestAndPreRelease, PreRelease, PromoteStable, or Stable."
 	}
 	$verLabel = if (-not [string]::IsNullOrWhiteSpace($CurrentVersion)) {
 		$v = $CurrentVersion.Trim()
@@ -510,17 +512,19 @@ function Resolve-ReleaseAction {
 	Write-Host ""
 	Write-Host "Release action:"
 	Write-Host "  (1) Run Regression Tests  — run full Maven test suite"
-	Write-Host "  (2) Publish Pre-release   — build/upload as GitHub Pre-release (Latest unchanged)"
-	Write-Host "  (3) Promote Pre-release ($verLabel) to Stable — publish as official Latest; then bump to next patch"
-	Write-Host "  (4) Publish to Stable     — publish as official Latest; keep working version (no bump)"
-	$choice = Read-Host "Choose [1/2/3/4, or q to quit]"
+	Write-Host "  (2) Run Regression Tests & Publish Pre-release — run tests, and if successful, publish Pre-release"
+	Write-Host "  (3) Publish Pre-release   — build/upload as GitHub Pre-release (Latest unchanged)"
+	Write-Host "  (4) Promote Pre-release ($verLabel) to Stable — publish as official Latest; then bump to next patch"
+	Write-Host "  (5) Publish to Stable     — publish as official Latest; keep working version (no bump)"
+	$choice = Read-Host "Choose [1/2/3/4/5, or q to quit]"
 	switch -Regex ($choice.Trim()) {
 		'^(1|test|tests|regression)$' { return "RegressionTests" }
-		'^(2|pre)$' { return "PreRelease" }
-		'^(3|promote)$' { return "PromoteStable" }
-		'^(4|stable)$' { return "Stable" }
+		'^(2|test-?pre)$' { return "TestAndPreRelease" }
+		'^(3|pre)$' { return "PreRelease" }
+		'^(4|promote)$' { return "PromoteStable" }
+		'^(5|stable)$' { return "Stable" }
 		'^(q|quit|exit)$' { return "Quit" }
-		default { throw "Invalid choice '$choice'. Enter 1, 2, 3, 4, or q." }
+		default { throw "Invalid choice '$choice'. Enter 1, 2, 3, 4, 5, or q." }
 	}
 }
 
@@ -1138,6 +1142,7 @@ echo "Built `$ZIP_ABS"
 
 # --- action + version ---
 $current = Get-CurrentPomVersion
+$RunTestsBeforeRelease = $false
 while ($true) {
 	$ReleaseAction = Resolve-ReleaseAction -Explicit $Action -CurrentVersion $current
 	if ($ReleaseAction -eq "Quit") {
@@ -1150,6 +1155,11 @@ while ($true) {
 			exit $testExit
 		}
 		continue
+	}
+	if ($ReleaseAction -eq "TestAndPreRelease") {
+		$RunTestsBeforeRelease = $true
+		$ReleaseAction = "PreRelease"
+		break
 	}
 	break
 }
@@ -1222,6 +1232,9 @@ if (-not $SkipMacApp -and -not $SkipBuild) {
 
 Write-Host ""
 Write-Host "This will:"
+if ($RunTestsBeforeRelease) {
+	Write-Host "  - Run regression tests (.\mvnw.cmd test); abort publish if any fail"
+}
 Write-Host "  - Action: $ReleaseAction$(if ($IsPrerelease) { ' (GitHub Pre-release)' } elseif ($IsStableChannel) { ' (Stable / Latest)' } else { '' })"
 Write-Host "  - $(if ($SkipGit) { 'Skip git commit/tag/push' } else { "Commit/tag/push $Tag" })"
 if ($MacOnlyRelease) {
@@ -1252,6 +1265,14 @@ if (-not $Yes) {
 }
 
 Save-DevReleaseLocalConfig -UbuntuSshTarget $UbuntuSsh -MacSshTarget $MacSsh -LastVersion $Version
+
+if ($RunTestsBeforeRelease) {
+	$testExit = Invoke-RegressionTests
+	if ($testExit -ne 0) {
+		Write-Host "Aborting Publish Pre-release because regression tests failed." -ForegroundColor Red
+		exit $testExit
+	}
+}
 
 $progressSteps = @()
 if (-not $SkipGit) { $progressSteps += "Commit, tag, and push $Tag" }

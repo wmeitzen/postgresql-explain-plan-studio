@@ -79,6 +79,8 @@ public class MainFrame extends JFrame {
 	private DockingLayout dockingLayout;
 	private JMenu fileMenuForAlt;
 	private JMenu viewMenuForAlt;
+	private JMenu plansMenuForAlt;
+	private JMenu toolsMenuForAlt;
 	private JMenu helpMenuForAlt;
 	
 	public MainFrame() {
@@ -172,6 +174,8 @@ public class MainFrame extends JFrame {
 	private void installMenuAltShortcuts() {
 		bindAltMenuOpen(fileMenuForAlt, KeyEvent.VK_F);
 		bindAltMenuOpen(viewMenuForAlt, KeyEvent.VK_V);
+		bindAltMenuOpen(plansMenuForAlt, KeyEvent.VK_P);
+		bindAltMenuOpen(toolsMenuForAlt, KeyEvent.VK_T);
 		bindAltMenuOpen(helpMenuForAlt, KeyEvent.VK_H);
 	}
 
@@ -255,22 +259,79 @@ public class MainFrame extends JFrame {
 		lightSchemeItem.addActionListener(e -> applyColorScheme(UiTheme.Scheme.LIGHT));
 		darkSchemeItem.addActionListener(e -> applyColorScheme(UiTheme.Scheme.DARK));
 
+		JMenu plansMenu = new JMenu("Plans");
+		JMenuItem addPlanItem = new JMenuItem("Add Plan");
+		JMenuItem addFolderItem = new JMenuItem("Add Folder");
+		JMenuItem duplicatePlansItem = new JMenuItem("Duplicate Plan(s)");
+		JMenuItem deletePlansItem = new JMenuItem("Delete Selected");
+		JMenuItem comparePlansItem = new JMenuItem("Compare Plans");
+		addPlanItem.addActionListener(e -> {
+			if (formPanel != null) {
+				formPanel.addNewPlan();
+			}
+		});
+		addFolderItem.addActionListener(e -> {
+			if (formPanel != null) {
+				formPanel.addNewFolder();
+			}
+		});
+		duplicatePlansItem.addActionListener(e -> {
+			if (formPanel != null) {
+				formPanel.duplicateSelectedPlansAction();
+			}
+		});
+		deletePlansItem.addActionListener(e -> {
+			if (formPanel != null) {
+				formPanel.deleteSelectedItemsAction();
+			}
+		});
+		comparePlansItem.addActionListener(e -> {
+			if (formPanel != null) {
+				formPanel.compareSelectedPlansAction();
+			}
+		});
+		plansMenu.add(addPlanItem);
+		plansMenu.add(addFolderItem);
+		plansMenu.addSeparator();
+		plansMenu.add(duplicatePlansItem);
+		plansMenu.add(deletePlansItem);
+		plansMenu.addSeparator();
+		plansMenu.add(comparePlansItem);
+
+		JMenu toolsMenu = new JMenu("Tools");
+		JMenuItem optionsItem = new JMenuItem("Options...");
+		optionsItem.setMnemonic(KeyEvent.VK_O);
+		optionsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA,
+				Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()));
+		optionsItem.addActionListener(e -> {
+			if (formPanel != null) {
+				formPanel.openOptionsDialog();
+			}
+		});
+		toolsMenu.add(optionsItem);
+
 		JMenu helpMenu = new JMenu("Help");
 		JMenuItem helpMenuAboutItem = new JMenuItem("About ...");
 		helpMenu.add(helpMenuAboutItem);
 
 		menuBar.add(fileMenu);
 		menuBar.add(viewMenu);
+		menuBar.add(plansMenu);
+		menuBar.add(toolsMenu);
 		menuBar.add(helpMenu);
 
 		fileMenu.setMnemonic(KeyEvent.VK_F);
 		viewMenu.setMnemonic(KeyEvent.VK_V);
+		plansMenu.setMnemonic(KeyEvent.VK_P);
+		toolsMenu.setMnemonic(KeyEvent.VK_T);
 		helpMenu.setMnemonic(KeyEvent.VK_H);
 		exitItem.setMnemonic(KeyEvent.VK_X);
 
 		// Bound after setJMenuBar() so the root pane InputMap is ready (see installMenuAltShortcuts).
 		this.fileMenuForAlt = fileMenu;
 		this.viewMenuForAlt = viewMenu;
+		this.plansMenuForAlt = plansMenu;
+		this.toolsMenuForAlt = toolsMenu;
 		this.helpMenuForAlt = helpMenu;
 		
 		exitItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q,
