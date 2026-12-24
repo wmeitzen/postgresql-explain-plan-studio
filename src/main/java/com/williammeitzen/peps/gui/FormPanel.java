@@ -1697,15 +1697,16 @@ public class FormPanel extends JPanel {
 		JCheckBox anonPreserveNullsCb = new JCheckBox("Preserve NULLs", anonOpts.preserveNulls);
 		JCheckBox anonPreserveBooleansCb = new JCheckBox("Preserve booleans", anonOpts.preserveBooleans);
 		JCheckBox anonDatesCb = new JCheckBox("Anonymize dates (consistent day offset)", anonOpts.anonymizeDates);
+		JCheckBox anonHeadersCb = new JCheckBox("Anonymize column headers", anonOpts.anonymizeColumnHeaders);
 		for (JCheckBox cb : new JCheckBox[] {
 				anonKeepCaseCb, anonKeepPunctWsCb, anonKeepStrLenCb, anonKeepNumLenCb,
-				anonPreserveNullsCb, anonPreserveBooleansCb, anonDatesCb }) {
+				anonPreserveNullsCb, anonPreserveBooleansCb, anonDatesCb, anonHeadersCb }) {
 			cb.setAlignmentX(Component.LEFT_ALIGNMENT);
 		}
 		body.add(warningIndicatorsRow(anonKeepCaseCb, anonKeepPunctWsCb));
 		body.add(warningIndicatorsRow(anonKeepStrLenCb, anonKeepNumLenCb));
 		body.add(warningIndicatorsRow(anonPreserveNullsCb, anonPreserveBooleansCb));
-		body.add(anonDatesCb);
+		body.add(warningIndicatorsRow(anonDatesCb, anonHeadersCb));
 		JSpinner anonShortStrSpinner = new JSpinner(new SpinnerNumberModel(
 				Integer.valueOf(anonOpts.preserveShortStringMaxLen), Integer.valueOf(0),
 				Integer.valueOf(100), Integer.valueOf(1)));
@@ -1899,7 +1900,8 @@ public class FormPanel extends JPanel {
 					((Number) anonShortStrSpinner.getValue()).intValue(),
 					anonPreserveNullsCb.isSelected(),
 					anonPreserveBooleansCb.isSelected(),
-					anonDatesCb.isSelected()));
+					anonDatesCb.isSelected(),
+					anonHeadersCb.isSelected()));
 			if (plansMapper != null) {
 				for (PlanEvent pe : plansMapper.values()) {
 					if (pe != null && pe.getPlanSourcePanel() != null && pe.getPlanSourcePanel().isAnonymizeEnabled()) {

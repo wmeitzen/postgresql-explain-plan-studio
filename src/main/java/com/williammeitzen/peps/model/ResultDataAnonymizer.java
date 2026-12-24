@@ -27,6 +27,7 @@ public final class ResultDataAnonymizer {
 		public final boolean preserveNulls;
 		public final boolean preserveBooleans;
 		public final boolean anonymizeDates;
+		public final boolean anonymizeColumnHeaders;
 
 		public Options(
 				boolean keepCaseSensitivity,
@@ -36,7 +37,8 @@ public final class ResultDataAnonymizer {
 				int preserveShortStringMaxLen,
 				boolean preserveNulls,
 				boolean preserveBooleans,
-				boolean anonymizeDates) {
+				boolean anonymizeDates,
+				boolean anonymizeColumnHeaders) {
 			this.keepCaseSensitivity = keepCaseSensitivity;
 			this.keepPunctuationAndWhitespace = keepPunctuationAndWhitespace;
 			this.keepStringLength = keepStringLength;
@@ -45,10 +47,11 @@ public final class ResultDataAnonymizer {
 			this.preserveNulls = preserveNulls;
 			this.preserveBooleans = preserveBooleans;
 			this.anonymizeDates = anonymizeDates;
+			this.anonymizeColumnHeaders = anonymizeColumnHeaders;
 		}
 
 		public static Options defaults() {
-			return new Options(true, true, true, true, 3, true, true, true);
+			return new Options(true, true, true, true, 3, true, true, true, true);
 		}
 	}
 
@@ -103,7 +106,7 @@ public final class ResultDataAnonymizer {
 	 * established by {@link PlanAnonymizer} for the SQL query.
 	 */
 	public String anonymizeHeader(String rawHeader, Map<String, String> sqlForwardMap) {
-		if (rawHeader == null || rawHeader.isEmpty()) {
+		if (!options.anonymizeColumnHeaders || rawHeader == null || rawHeader.isEmpty()) {
 			return rawHeader;
 		}
 		String cached = headerCache.get(rawHeader);

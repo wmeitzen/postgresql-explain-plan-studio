@@ -2355,6 +2355,7 @@ south_1_fontmetrics_width = null;
 		ensureConfigColumn("anon_res_preserve_nulls", "int not null default 1");
 		ensureConfigColumn("anon_res_preserve_booleans", "int not null default 1");
 		ensureConfigColumn("anon_res_anonymize_dates", "int not null default 1");
+		ensureConfigColumn("anon_res_anonymize_headers", "int not null default 1");
 	}
 
 	public static ResultDataAnonymizer.Options loadResultAnonymizeOptions() {
@@ -2367,7 +2368,8 @@ south_1_fontmetrics_width = null;
 				(int) Math.round(loadConfigDouble("anon_res_preserve_short_max", 3.0)),
 				loadConfigDouble("anon_res_preserve_nulls", 1.0) != 0.0,
 				loadConfigDouble("anon_res_preserve_booleans", 1.0) != 0.0,
-				loadConfigDouble("anon_res_anonymize_dates", 1.0) != 0.0);
+				loadConfigDouble("anon_res_anonymize_dates", 1.0) != 0.0,
+				loadConfigDouble("anon_res_anonymize_headers", 1.0) != 0.0);
 	}
 
 	public static void saveResultAnonymizeOptions(ResultDataAnonymizer.Options opts) {
@@ -2383,7 +2385,8 @@ south_1_fontmetrics_width = null;
 				+ "anon_res_preserve_short_max = ?, "
 				+ "anon_res_preserve_nulls = ?, "
 				+ "anon_res_preserve_booleans = ?, "
-				+ "anon_res_anonymize_dates = ?";
+				+ "anon_res_anonymize_dates = ?, "
+				+ "anon_res_anonymize_headers = ?";
 		try (PreparedStatement ps = objConnection.prepareStatement(sql)) {
 			ps.setInt(1, opts.keepCaseSensitivity ? 1 : 0);
 			ps.setInt(2, opts.keepPunctuationAndWhitespace ? 1 : 0);
@@ -2393,6 +2396,7 @@ south_1_fontmetrics_width = null;
 			ps.setInt(6, opts.preserveNulls ? 1 : 0);
 			ps.setInt(7, opts.preserveBooleans ? 1 : 0);
 			ps.setInt(8, opts.anonymizeDates ? 1 : 0);
+			ps.setInt(9, opts.anonymizeColumnHeaders ? 1 : 0);
 			ps.executeUpdate();
 		} catch (SQLException ex) {
 			System.out.println("function Database.saveResultAnonymizeOptions()");

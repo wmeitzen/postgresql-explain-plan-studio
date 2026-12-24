@@ -516,7 +516,11 @@ public class BatchResultsHost extends JPanel {
 		root.setAlignmentX(Component.LEFT_ALIGNMENT);
 		root.setOpaque(false);
 
-		String label = model.label != null ? model.label : SqlBatchSplitter.labelFor(oneBased, model.batchSql);
+		String defaultLabelSql = (model.showAnonymizedSql
+				&& model.anonymizedSql != null && !model.anonymizedSql.isBlank())
+				? model.anonymizedSql
+				: model.batchSql;
+		String label = model.label != null ? model.label : SqlBatchSplitter.labelFor(oneBased, defaultLabelSql);
 		JComponent header = batchHeader(label, model.running);
 
 		// Status-only output (DROP 0, SET 0, INSERT n, …): boxed text, no single "Results" tab.

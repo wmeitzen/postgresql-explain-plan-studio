@@ -890,11 +890,21 @@ public class PlanSourcePanel extends JPanel {
 		if (batchResultsHost == null) {
 			return;
 		}
+		boolean anonymize = isAnonymizeEnabled();
+		PlanAnonymizer.Result scrub = null;
+		if (anonymize && !batches.isEmpty()) {
+			scrub = PlanAnonymizer.anonymize("", "", String.join(";\n", batches), "",
+					isAnonymizeAliasesEnabled());
+		}
 		java.util.ArrayList<BatchResultsHost.BatchGroupModel> models = new java.util.ArrayList<>();
 		for (int i = 0; i < batches.size(); i++) {
 			BatchResultsHost.BatchGroupModel model = new BatchResultsHost.BatchGroupModel();
-			model.batchSql = batches.get(i);
-			model.label = com.williammeitzen.peps.model.SqlBatchSplitter.labelFor(i + 1, batches.get(i));
+			String batch = batches.get(i);
+			model.batchSql = batch;
+			String labelSql = (scrub != null)
+					? PlanAnonymizer.applyForwardMap(batch, scrub.forwardMap)
+					: batch;
+			model.label = com.williammeitzen.peps.model.SqlBatchSplitter.labelFor(i + 1, labelSql);
 			model.running = i == runningIndex;
 			String status = done.get(Integer.valueOf(i));
 			if (!model.running && status != null) {
@@ -1729,8 +1739,9 @@ public class PlanSourcePanel extends JPanel {
 							outcome != null && outcome.planText != null ? outcome.planText : "",
 							isAnonymizeAliasesEnabled());
 				}
-				model.anonymizedSql = withStatementSemicolon(
-						PlanAnonymizer.applyForwardMap(batch, scrub.forwardMap));
+				String scrubbedBatch = PlanAnonymizer.applyForwardMap(batch, scrub.forwardMap);
+				model.anonymizedSql = withStatementSemicolon(scrubbedBatch);
+				model.label = com.williammeitzen.peps.model.SqlBatchSplitter.labelFor(i + 1, scrubbedBatch);
 				if (outcome != null && outcome.planText != null) {
 					String scrubbedPlan = PlanAnonymizer.applyForwardMap(outcome.planText, scrub.forwardMap);
 					if (scrubbedPlan != null && !scrubbedPlan.isBlank()) {

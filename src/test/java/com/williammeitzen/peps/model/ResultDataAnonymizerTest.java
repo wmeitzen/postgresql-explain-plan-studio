@@ -68,7 +68,7 @@ class ResultDataAnonymizerTest {
 		assertEquals("f", anon.anonymizeValue("f"));
 
 		ResultDataAnonymizer.Options maskAll = new ResultDataAnonymizer.Options(
-				true, true, true, true, 0, false, false, true);
+				true, true, true, true, 0, false, false, true, true);
 		ResultDataAnonymizer strict = new ResultDataAnonymizer(maskAll, 42L, 10);
 		assertEquals("null_val", strict.anonymizeValue(null));
 		assertNotEquals("true", strict.anonymizeValue("true"));
@@ -92,5 +92,11 @@ class ResultDataAnonymizerTest {
 		assertEquals("col_a", anon.anonymizeHeader("customer_name", fwd));
 		assertEquals("col_1", anon.anonymizeHeader("unmapped_col", fwd));
 		assertEquals("col_1", anon.anonymizeHeader("unmapped_col", fwd));
+
+		ResultDataAnonymizer.Options keepHeaders = new ResultDataAnonymizer.Options(
+				true, true, true, true, 3, true, true, true, false);
+		ResultDataAnonymizer unmaskedHeaders = new ResultDataAnonymizer(keepHeaders, 42L, 10);
+		assertEquals("customer_name", unmaskedHeaders.anonymizeHeader("customer_name", fwd));
+		assertEquals("unmapped_col", unmaskedHeaders.anonymizeHeader("unmapped_col", fwd));
 	}
 }
