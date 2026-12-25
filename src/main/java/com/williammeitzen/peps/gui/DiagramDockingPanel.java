@@ -3,6 +3,7 @@ package com.williammeitzen.peps.gui;
 import java.awt.BorderLayout;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -23,11 +24,14 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.DefaultHighlighter;
 import javax.swing.plaf.basic.BasicScrollBarUI;
 import javax.swing.plaf.basic.BasicScrollPaneUI;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.williammeitzen.peps.model.Database;
+import com.williammeitzen.peps.model.PlanOperatorSpan;
 
 import bibliothek.gui.Dockable;
 import bibliothek.gui.dock.StackDockStation;
@@ -326,6 +330,8 @@ public class DiagramDockingPanel extends JPanel {
 				timeSliderPanel.activateFixedModeOnGraph();
 			} else if (selected == costSliderDockable.intern()) {
 				costSliderPanel.activateFixedModeOnGraph();
+			} else if (selected == planTextDockable.intern()) {
+				highlightSelectedOperator(graphPanel == null ? null : graphPanel.getSelectedOperatorId());
 			}
 		});
 		control.addFocusListener(new CFocusListener() {
@@ -335,6 +341,8 @@ public class DiagramDockingPanel extends JPanel {
 					timeSliderPanel.activateFixedModeOnGraph();
 				} else if (dockable == costSliderDockable) {
 					costSliderPanel.activateFixedModeOnGraph();
+				} else if (dockable == planTextDockable) {
+					highlightSelectedOperator(graphPanel == null ? null : graphPanel.getSelectedOperatorId());
 				}
 			}
 
@@ -557,6 +565,7 @@ public class DiagramDockingPanel extends JPanel {
 		planTextArea.setText(text);
 		planTextArea.setCaretPosition(0);
 		planTextDockable.setTitleText(dockTitle);
+		highlightSelectedOperator(graphPanel == null ? null : graphPanel.getSelectedOperatorId());
 		wantPlanText = true;
 		suppressVisibilityTracking = true;
 		try {
@@ -570,8 +579,42 @@ public class DiagramDockingPanel extends JPanel {
 		fireViewMenuSync();
 	}
 
+	/**
+	 * Highlight the selected operator in the Text/JSON Explain Plan dock and put the
+	 * caret at the start of that highlight. Safe to call while the dock is not selected;
+	 * selecting the dock reapplies the same highlight.
+	 */
+	public void highlightSelectedOperator(Integer operatorId) {
+		if (planTextArea == null) {
+			return;
+		}
+		planTextArea.getHighlighter().removeAllHighlights();
+		String text = planTextArea.getText();
+		if (operatorId == null || text == null || text.isBlank()) {
+			planTextArea.setCaretPosition(0);
+			return;
+		}
+		PlanOperatorSpan span = PlanOperatorSpan.find(text, operatorId.intValue());
+		if (span == null || span.start < 0 || span.end <= span.start || span.end > text.length()) {
+			return;
+		}
+		try {
+			planTextArea.getHighlighter().addHighlight(span.start, span.end,
+					new DefaultHighlighter.DefaultHighlightPainter(UiTheme.sqlHighlightPrimary()));
+			planTextArea.setCaretPosition(span.start);
+			planTextArea.getCaret().setVisible(true);
+			Rectangle start = planTextArea.modelToView2D(span.start).getBounds();
+			Rectangle visible = planTextArea.getVisibleRect();
+			start.height = Math.max(start.height, visible.height);
+			planTextArea.scrollRectToVisible(start);
+		} catch (BadLocationException ignored) {
+			// Plan text changed under the selection; leave the dock unhighlighted.
+		}
+	}
+
 	/** Hide the explain-plan dock when no plan payload is available. */
 	public void clearExplainPlanText() {
+		planTextArea.getHighlighter().removeAllHighlights();
 		planTextArea.setText("");
 		planTextDockable.setTitleText(BatchResultsHost.TAB_JSON_EXPLAIN);
 		if (!wantPlanText && planTextDockable.intern().getDockParent() == null) {

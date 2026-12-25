@@ -174,6 +174,9 @@ public class PlanSourcePanel extends JPanel {
 	private JButton executeAnonymousButton;
 	private JButton showThenAnonymizeButton;
 	private JTabbedPane editorTabs;
+	private TranslateAnonymizedPanel translatePanel;
+	/** Shown after Execute then Anonymize or Show then Anonymize, including after Cancel Query. */
+	private boolean translateTabVisible;
 	/** True when the results area is showing a pasted plan rather than Execute batches. */
 	private boolean showingPastedPlan;
 	private JButton cancelQueryButton;
@@ -188,6 +191,7 @@ public class PlanSourcePanel extends JPanel {
 	private String diagramPlanTextOverride;
 	private static final String EDITOR_TAB_SQL = "SQL";
 	private static final String EDITOR_TAB_PLAN = "Explain plan text/JSON";
+	private static final String EDITOR_TAB_TRANSLATE = "Translate";
 	/** Script that produced {@link #lastBatchOutcomes} (selection or full editor). */
 	private String lastExecutedScript;
 	private SwingWorker<?, ?> activeExecuteWorker;
@@ -719,6 +723,10 @@ public class PlanSourcePanel extends JPanel {
 		}
 		final boolean previousAnonymize = anonymizeResults;
 		anonymizeResults = anonymize;
+		if (anonymize) {
+			// Reveal immediately so Cancel Query still leaves Translate available.
+			revealTranslateTab();
+		}
 		final java.util.Map<Integer, String> progressStatus = new java.util.LinkedHashMap<>();
 		final java.util.Set<Integer> progressErrors = new java.util.HashSet<>();
 		final int[] progressRunning = new int[] { 0 };
@@ -1297,6 +1305,8 @@ public class PlanSourcePanel extends JPanel {
 		UiTheme.useScrollableTabs(editorTabs);
 		editorTabs.addTab("SQL", planSourceFromQuerySQLTextAreaScrollPane);
 		editorTabs.addTab("Explain plan text/JSON", jsonPlanTextAreaScrollPane);
+		translatePanel = new TranslateAnonymizedPanel();
+		translatePanel.setPlanSourcePanel(this);
 		editorTabs.addChangeListener(new ChangeListener() {
 			public void stateChanged(ChangeEvent e) {
 				syncEditorActions();
@@ -1453,6 +1463,9 @@ public class PlanSourcePanel extends JPanel {
 			showJsonPlanExecutionError("Paste a text EXPLAIN plan or JSON plan, then click Show Plan Diagram.");
 			return;
 		}
+		if (anonymize) {
+			revealTranslateTab();
+		}
 		PlanGraphPanel graph = findPlanGraphPanel();
 		if (graph == null) {
 			showJsonPlanExecutionError("Could not find the plan diagram for this plan.");
@@ -1485,8 +1498,9 @@ public class PlanSourcePanel extends JPanel {
 			model.diagramTabTitle = "Anonymized Diagram";
 			model.selectTab = model.diagramTabTitle;
 		} else {
-			// Plan text is already in the editor tab — only show the diagram (no tab strip).
-			model.planText = null;
+			// Plan text lives in the diagram dock, not a second results tab.
+			model.planText = pasted;
+			model.planTabTitle = BatchResultsHost.planTabTitleFor(pasted);
 			model.selectTab = BatchResultsHost.TAB_DIAGRAM;
 		}
 		if (batchResultsHost != null) {
@@ -1904,9 +1918,42 @@ public class PlanSourcePanel extends JPanel {
 			return;
 		}
 		if (editorTabs.indexOfComponent(jsonPlanTextAreaScrollPane) < 0) {
-			editorTabs.addTab(EDITOR_TAB_PLAN, jsonPlanTextAreaScrollPane);
+			int translateIdx = translatePanel == null ? -1 : editorTabs.indexOfComponent(translatePanel);
+			if (translateIdx >= 0) {
+				editorTabs.insertTab(EDITOR_TAB_PLAN, null, jsonPlanTextAreaScrollPane, null, translateIdx);
+			} else {
+				editorTabs.addTab(EDITOR_TAB_PLAN, jsonPlanTextAreaScrollPane);
+			}
 		}
+		syncTranslateEditorTab();
 		syncEditorActions();
+	}
+
+	/** Show Translate on the Plan Source editor strip, after SQL and the plan text tab. */
+	void revealTranslateTab() {
+		translateTabVisible = true;
+		syncTranslateEditorTab();
+	}
+
+	private void syncTranslateEditorTab() {
+		if (editorTabs == null || translatePanel == null) {
+			return;
+		}
+		int idx = editorTabs.indexOfComponent(translatePanel);
+		if (translateTabVisible) {
+			translatePanel.setPlanSourcePanel(this);
+			if (idx < 0) {
+				editorTabs.addTab(EDITOR_TAB_TRANSLATE, translatePanel);
+			}
+			return;
+		}
+		if (idx >= 0) {
+			translatePanel.persistInputToDatabase();
+			if (editorTabs.getSelectedIndex() == idx) {
+				editorTabs.setSelectedIndex(0);
+			}
+			editorTabs.removeTabAt(idx);
+		}
 	}
 
 	/** Anonymized SQL is shown as a statement, including the semicolon the splitter removed. */
@@ -2314,14 +2361,17 @@ public class PlanSourcePanel extends JPanel {
 				jsonPlanLabel.setText("Text plan or JSON plan:");
 			}
 		}
-		if (editorTabs != null && editorTabs.getTabCount() > 1) {
-			String title = "Explain plan text/JSON";
-			if (format == PlanFormat.TEXT) {
-				title = "Text Explain Plan";
-			} else if (format == PlanFormat.JSON) {
-				title = "JSON Explain Plan";
+		if (editorTabs != null && jsonPlanTextAreaScrollPane != null) {
+			int planIdx = editorTabs.indexOfComponent(jsonPlanTextAreaScrollPane);
+			if (planIdx >= 0) {
+				String title = "Explain plan text/JSON";
+				if (format == PlanFormat.TEXT) {
+					title = "Text Explain Plan";
+				} else if (format == PlanFormat.JSON) {
+					title = "JSON Explain Plan";
+				}
+				editorTabs.setTitleAt(planIdx, title);
 			}
-			editorTabs.setTitleAt(1, title);
 		}
 		if (showPlanGraphButton != null) {
 			if (format == PlanFormat.TEXT) {

@@ -544,9 +544,12 @@ public class BatchResultsHost extends JPanel {
 			tabs.addTab(TAB_ANONYMIZED_SQL, new JScrollPane(anonymizedArea));
 		}
 		String planTabTitle = null;
-		// Always expose JSON/text as a peer tab when present (multi-EXPLAIN scripts).
-		// Diagram docks may also embed a copy beside Properties/SQL.
-		if (model.planText != null) {
+		// The diagram dock already shows this plan beside Properties/SQL. Keep the
+		// peer tab only when this batch has no diagram to host that copy.
+		boolean planShownInDiagram = model.showDiagramTab
+				&& (model.diagramComponent instanceof DiagramDockingPanel
+						|| (model.hostSharedDiagram && sharedDiagram instanceof DiagramDockingPanel));
+		if (model.planText != null && !planShownInDiagram) {
 			planTabTitle = model.planTabTitle != null && !model.planTabTitle.isBlank()
 					? model.planTabTitle
 					: planTabTitleFor(model.planText);

@@ -36,6 +36,7 @@ import java.util.function.IntUnaryOperator;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.border.EmptyBorder;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -114,6 +115,8 @@ public class SliderPanel extends JPanel implements Scrollable {
 
 	private static final String TIME_MODE_LABEL_FULL = "Time Difference Slider";
 	private static final String COST_MODE_LABEL_FULL = "Cost Slider";
+	/** Shown in a Time or Cost tab when the plan has no usable values for that metric. */
+	public static final String NO_METRIC_VALUES_MESSAGE = "No cost/time values were found in the plan";
 	/** Longest → shortest radio labels; pick the longest pair that fits the row. */
 	private static final String[][] MODE_LABEL_TIERS = {
 			{ "Time Difference Slider", "Cost Slider" },
@@ -539,6 +542,20 @@ public class SliderPanel extends JPanel implements Scrollable {
 		int sliderType = fixedSliderType != null
 				? fixedSliderType.intValue()
 				: (planGraphPanel != null ? planGraphPanel.getSliderType() : SliderPanel.SLIDER_TYPE_COST);
+		if (!metricHasValues(sliderType)) {
+			spanSlider = null;
+			JLabel missingValues = new JLabel(NO_METRIC_VALUES_MESSAGE);
+			missingValues.setBorder(new EmptyBorder(8, 10, 8, 10));
+			gc.gridy++;
+			gc.fill = GridBagConstraints.BOTH;
+			gc.weightx = 1;
+			gc.weighty = 1;
+			gc.insets = new Insets(0, 0, 0, 0);
+			gc.anchor = GridBagConstraints.WEST;
+			add(missingValues, gc);
+			updateSliderModeLabels();
+			return;
+		}
 		JSlider activeSlider = null;
 		if (sliderType == SliderPanel.SLIDER_TYPE_TIME) {
 			activeSlider = timeSlider;
@@ -1721,31 +1738,66 @@ public class SliderPanel extends JPanel implements Scrollable {
 	}
 	
 	// set / get TOTAL time query takes to run
+	/** True when this plan has a positive total for the given Time or Cost slider. */
+	private boolean metricHasValues(int sliderType) {
+		if (planGraphPanel == null || planGraphPanel.getIdExplainPlan() == null) {
+			return false;
+		}
+		int idExplainPlan = planGraphPanel.getIdExplainPlan().intValue();
+		Double total = sliderType == SLIDER_TYPE_TIME
+				? resolvedPlanTotalTimeMs(idExplainPlan)
+				: resolvedPlanTotalCost(idExplainPlan);
+		return total != null && total.doubleValue() > 0d;
+	}
+
+	private static Double resolvedPlanTotalTimeMs(int idExplainPlan) {
+		JsonObject timeRow = Database.row(
+				"select execution_time_ms from explain_plan_generated_values where id_explain_plan = " + idExplainPlan);
+		Double total = timeRow != null ? toDouble(timeRow.get("execution_time_ms")) : null;
+		if (total == null || total.doubleValue() <= 0d) {
+			JsonObject fallback = Database.row(
+					"select max(max_actual_total_time_ms) as execution_time_ms\n"
+							+ "from explain_plan_operator_annotations where id_explain_plan = " + idExplainPlan);
+			Double fromOperators = fallback != null ? toDouble(fallback.get("execution_time_ms")) : null;
+			if (fromOperators != null && fromOperators.doubleValue() > 0d) {
+				total = fromOperators;
+			}
+		}
+		return total;
+	}
+
+	private static Double resolvedPlanTotalCost(int idExplainPlan) {
+		JsonObject costRow = Database.row(
+				"select max_total_cost from explain_plan_generated_values where id_explain_plan = " + idExplainPlan);
+		Double total = costRow != null ? toDouble(costRow.get("max_total_cost")) : null;
+		if (total == null || total.doubleValue() <= 0d) {
+			JsonObject fallback = Database.row(
+					"select max(total_cost) as max_total_cost\n"
+							+ "from explain_plan_operator_annotations where id_explain_plan = " + idExplainPlan);
+			Double fromOperators = fallback != null ? toDouble(fallback.get("max_total_cost")) : null;
+			if (fromOperators != null && fromOperators.doubleValue() > 0d) {
+				total = fromOperators;
+			}
+		}
+		return total;
+	}
+
 	public void setPlanTotalTimeMs(int idExplainPlan) {
 		boolean bolShowFunctionName = false;
 		boolean bolShowSQL = false;
 		boolean bolShowProperties = false;
 		Double fltPlanTotalTimeMs;
 		double dblPercent;
-		String strSQL;
 		String strElapsedTime;
 		//int idExplainPlan = 4;
 		if (bolShowFunctionName == true) { System.out.println("SliderPanel.setPlanTotalTimeMs()"); }
-		strSQL = "select execution_time_ms from explain_plan_generated_values where id_explain_plan = " + idExplainPlan;
-		if (bolShowSQL == true) { System.out.println(strSQL); }
-		JsonObject timeRow = Database.row(strSQL);
-		fltPlanTotalTimeMs = timeRow != null ? toDouble(timeRow.get("execution_time_ms")) : null;
-		if (fltPlanTotalTimeMs == null || fltPlanTotalTimeMs <= 0) {
-			// Text plans sometimes omit "Execution Time". The latest operator end still
-			// defines a range, otherwise the thumb is stuck at a 0 maximum.
-			JsonObject fallback = Database.row(
-					"select max(max_actual_total_time_ms) as execution_time_ms\n"
-							+ "from explain_plan_operator_annotations where id_explain_plan = " + idExplainPlan);
-			Double fromOperators = fallback != null ? toDouble(fallback.get("execution_time_ms")) : null;
-			if (fromOperators != null && fromOperators > 0) {
-				fltPlanTotalTimeMs = fromOperators;
-			}
+		if (bolShowSQL == true) {
+			System.out.println("select execution_time_ms from explain_plan_generated_values where id_explain_plan = "
+					+ idExplainPlan);
 		}
+		// Text plans sometimes omit "Execution Time". The latest operator end still
+		// defines a range, otherwise the thumb is stuck at a 0 maximum.
+		fltPlanTotalTimeMs = resolvedPlanTotalTimeMs(idExplainPlan);
 		cachedPlanTotalTimeMs = fltPlanTotalTimeMs;
 
 		if (fltPlanTotalTimeMs != null && fltPlanTotalTimeMs > 0) {
@@ -1775,23 +1827,14 @@ public class SliderPanel extends JPanel implements Scrollable {
 		boolean bolShowProperties = false;
 		Double fltPlanTotalCost;
 		double dblPercent;
-		String strSQL;
 		String strElapsedCost;
 		//int idExplainPlan = 4;
 		if (bolShowFunctionName == true) { System.out.println("SliderPanel.setPlanTotalCost()"); }
-		strSQL = "select max_total_cost from explain_plan_generated_values where id_explain_plan = " + idExplainPlan;
-		if (bolShowSQL == true) { System.out.println(strSQL); }
-		JsonObject costRow = Database.row(strSQL);
-		fltPlanTotalCost = costRow != null ? toDouble(costRow.get("max_total_cost")) : null;
-		if (fltPlanTotalCost == null || fltPlanTotalCost <= 0) {
-			JsonObject fallback = Database.row(
-					"select max(total_cost) as max_total_cost\n"
-							+ "from explain_plan_operator_annotations where id_explain_plan = " + idExplainPlan);
-			Double fromOperators = fallback != null ? toDouble(fallback.get("max_total_cost")) : null;
-			if (fromOperators != null && fromOperators > 0) {
-				fltPlanTotalCost = fromOperators;
-			}
+		if (bolShowSQL == true) {
+			System.out.println("select max_total_cost from explain_plan_generated_values where id_explain_plan = "
+					+ idExplainPlan);
 		}
+		fltPlanTotalCost = resolvedPlanTotalCost(idExplainPlan);
 		cachedPlanTotalCost = fltPlanTotalCost;
 
 		if (fltPlanTotalCost != null && fltPlanTotalCost > 0) {

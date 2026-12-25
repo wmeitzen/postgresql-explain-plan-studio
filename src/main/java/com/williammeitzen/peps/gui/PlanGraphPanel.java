@@ -13806,6 +13806,10 @@ order by id_explain_plan_property;
 			}
 			sqlPanel.showOperator(selectedOperatorId);
 		}
+		DiagramDockingPanel diagram = findEnclosingDiagramDockingPanel();
+		if (diagram != null) {
+			diagram.highlightSelectedOperator(selectedOperatorId);
+		}
 	}
 
 	private DiagramSqlPanel findDiagramSqlPanel() {

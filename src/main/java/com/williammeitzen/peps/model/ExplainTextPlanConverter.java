@@ -575,7 +575,8 @@ public final class ExplainTextPlanConverter {
 		return false;
 	}
 
-	private static boolean isNodeHeader(String body) {
+	/** True when a text-plan line body is an operator header rather than a detail line. */
+	public static boolean isNodeHeader(String body) {
 		if (body == null || body.isBlank()) {
 			return false;
 		}
