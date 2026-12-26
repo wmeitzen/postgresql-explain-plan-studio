@@ -1,4 +1,6 @@
-# Using PostgreSQL Explain Plan Studio <sub>1.5.0</sub>
+# Using PostgreSQL Explain Plan Studio
+
+$\color{gray}\textsf{1.5.0}$
 
 ## Guides
 
