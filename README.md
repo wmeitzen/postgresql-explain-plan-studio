@@ -134,6 +134,8 @@ All [releases](https://github.com/wmeitzen/postgresql-explain-plan-studio/releas
 
 **[Documentation](docs/user/README.md)**.
 
+Documentation for the 1.5.0 pre-release is in [docs/1.5.0](docs/1.5.0/README.md).
+
 ## Build from source
 
 See **[BUILDING.md](BUILDING.md)** for requirements, running from source, packaging (Windows / Linux / macOS), and maintainer release notes.
