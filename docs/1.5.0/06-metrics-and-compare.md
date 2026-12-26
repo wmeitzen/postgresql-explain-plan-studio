@@ -13,37 +13,28 @@ On the diagram toolbar:
 - **Percentage By** chooses the value shown north of each operator: **Cost**, **Operator Time**, or **Time Difference**. The highest value is red on yellow and the second highest is yellow on dark red.
 - The **Time Difference Slider** and **Cost Slider** emphasize hotspots. If the plan has no values for that metric, the tab says **No cost/time values were found in the plan**.
 
-**Screenshot:** Line Thickness set to Actual Rows
+**Operator Time** is exclusive time: the operator's own work, after subtracting children. **Time Difference** is the gap between an operator and the child that accounts for most of its inclusive time. A large time difference on a Nested Loop often means the inner side ran many times.
 
-![Line Thickness](images/ss-metrics-sliders.png)
+![Line Thickness set to Actual Rows](images/ss-metrics-sliders.png)
 
-<!-- Drop file at docs/1.5.0/images/ss-metrics-sliders.png -->
+![Actual vs estimated rows ratio](images/ss-rows-ratio.png)
 
-If a number appears on the west side of each operator, it is either bold or plain. For **rows**, bold means an exact value (Actual Loops = 1) and plain means approximate (Actual Loops > 1). **Mass** is always plain, because it multiplies rows by Plan Width. Workers do not change this, because parallel plan values are already folded into Actual Loops.
+If a number appears on the west side of each operator, it is either bold or plain. For **rows**, bold means an exact value (Actual Loops = 1) and plain means approximate (Actual Loops > 1). When Actual Loops is greater than 1, PostgreSQL reports per-loop averages, so PEPS multiplies by loops and marks the result as approximate. **Mass** is always plain, because it multiplies rows by Plan Width. Workers do not change this, because parallel plan values are already folded into Actual Loops.
 
-**Screenshot:** Exact number of rows
+![Exact number of rows](images/ss-actual-rows-bold.png)
 
-![Bold Actual Rows and Properties](images/ss-actual-rows-bold.png)
-
-<!-- Drop file at docs/1.5.0/images/ss-actual-rows-bold.png -->
-
-**Screenshot:** Approximate number of rows
-
-![Plain Actual Rows and Properties](images/ss-actual-rows-plain.png)
-
-<!-- Drop file at docs/1.5.0/images/ss-actual-rows-plain.png -->
+![Approximate number of rows](images/ss-actual-rows-plain.png)
 
 ## Compare Plans
 
 1. Multi-select plans in the Plans tree, select a folder, or use **Compare Plans**.
-2. The compare view shows plan-level and operator-type metrics.
+2. The compare view shows plan-level metrics and a breakdown by operator type, including execution time, cost, and the share of time spent in each node type.
 
-**Screenshot:** Compare Plans table
+Use this after adding an index, changing `work_mem`, or rewriting a join: keep the earlier plan, capture the new one, and compare the two.
 
 ![Compare Plans](images/ss-compare-plans.png)
-
-<!-- Drop file at docs/1.5.0/images/ss-compare-plans.png -->
 
 ## Next
 
 - [Anonymize and translate](07-anonymize-and-translate.md)
+- [Reading EXPLAIN ANALYZE](08-reading-explain-analyze.md)

@@ -14,25 +14,17 @@ The SQL editor and the plan text editor keep the original text. Results show the
 - **Anonymized Diagram**
 - The anonymized plan text in the diagram's plan tab
 
-Schemas, tables, columns, indexes, other database objects, and strings are masked. Costs, timings, and row counts stay. A silhouette badge marks anonymized diagram and SQL views.
+Schemas, tables, columns, indexes, other database objects, and strings are masked. Costs, timings, row counts, buffers, and warnings stay. A silhouette badge marks anonymized diagram and SQL views.
 
 **Cancel Query** stops the run. The **Translate** tab still appears, so you can map anonymized text even if the query did not finish.
 
-**Screenshot:** Anonymized results
-
 ![Anonymized plan diagram](images/ss-anonymize-diagram.png)
-
-<!-- Drop file at docs/1.5.0/images/ss-anonymize-diagram.png -->
 
 ## SQL result values
 
 **Tools → Options... → Anonymize** controls how result-grid values are masked, including case, punctuation, length, NULLs, booleans, dates, and column headers.
 
-**Screenshot:** Anonymize options
-
 ![Anonymize options](images/ss-anonymize.png)
-
-<!-- Drop file at docs/1.5.0/images/ss-anonymize.png -->
 
 ## Translate
 
@@ -42,14 +34,11 @@ After **Execute then Anonymize** or **Show then Anonymize**, a **Translate** tab
 2. Paste the other person's anonymized analysis into **Anonymized text to translate**.
 3. Read the result under **Translated**. Unmatched anonymized names are listed.
 
-The draft is kept with the plan.
-
-**Screenshot:** Translate tab
+The draft is kept with the plan. This is useful when a colleague replies with advice that still uses names such as `table_a` or `column_a`.
 
 ![Translate tab](images/ss-translate-tab.png)
 
-<!-- Drop file at docs/1.5.0/images/ss-translate-tab.png -->
-
 ## Next
 
+- [Reading EXPLAIN ANALYZE](08-reading-explain-analyze.md)
 - [Getting started](01-getting-started.md)

@@ -12,25 +12,26 @@ Fill a plan by running SQL, or by pasting an `EXPLAIN` result.
 
 Select part of the SQL before **Execute** to run only the selection.
 
-**Screenshot:** SQL tab with Execute
+For a plan you intend to study, include the `EXPLAIN` options you care about. A useful starting point is:
 
-![SQL execute](images/ss-connection-info.png)
+```sql
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, TIMING, SETTINGS, WAL)
+SELECT ...
+```
 
-<!-- Drop file at docs/1.5.0/images/ss-connection-info.png -->
+Add `FORMAT JSON` if you prefer JSON. `MEMORY` adds hash and sort memory details on versions that support it. `ANALYZE` runs the statement, so use a transaction and roll back when the statement writes data.
+
+![SQL execute](images/ss-sql-tab.png)
 
 ## Paste a plan
 
 1. Open the **Explain plan text/JSON** tab. After PEPS recognizes the text, the tab is titled **Text Explain Plan** or **JSON Explain Plan**.
-2. Paste text or JSON `EXPLAIN` output.
+2. Paste text or JSON `EXPLAIN` output, including `psql` headers if they are present.
 3. Click **Show Plan Diagram**, **Show Text Plan Diagram**, or **Show JSON Plan Diagram**.
 
-Use this when you already have a plan and do not need to run SQL.
-
-**Screenshot:** Pasted JSON plan
+Use this when you already have a plan from `psql`, a log, or a colleague and do not need to run SQL.
 
 ![Pasted plan](images/ss-plan-text-only.png)
-
-<!-- Drop file at docs/1.5.0/images/ss-plan-text-only.png -->
 
 ## Results
 
@@ -41,4 +42,5 @@ Use this when you already have a plan and do not need to run SQL.
 ## Next
 
 - [Reading the diagram](04-reading-the-diagram.md)
+- [Reading EXPLAIN ANALYZE](08-reading-explain-analyze.md)
 - [Anonymize and translate](07-anonymize-and-translate.md)

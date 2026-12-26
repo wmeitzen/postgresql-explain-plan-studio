@@ -9,3 +9,4 @@
 5. [Search and warnings](05-search-and-warnings.md)
 6. [Metrics and compare](06-metrics-and-compare.md)
 7. [Anonymize and translate](07-anonymize-and-translate.md)
+8. [Reading EXPLAIN ANALYZE](08-reading-explain-analyze.md)
