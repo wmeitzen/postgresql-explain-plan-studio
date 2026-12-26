@@ -1,7 +1,5 @@
 # Using PostgreSQL Explain Plan Studio 1.5.0
 
-Short guides for the 1.5.0 pre-release. The stable 1.2 guides stay in [docs/user](../user/README.md).
-
 ## Guides
 
 1. [Getting started](01-getting-started.md)
