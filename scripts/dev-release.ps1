@@ -11,7 +11,8 @@
     (4) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
     (5) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
 
-  Stable actions also promote pending docs: docs/X.Y (or docs/X.Y.Z) replaces docs/user,
+  Pre-release notes link pending docs in docs/X.Y (or docs/X.Y.Z) at the release tag.
+  Stable actions promote them: that folder replaces docs/user, the notes link follows it,
   and README "Using PEPS" links the previous Stable docs at its tag.
 
   Then: bump version if needed, commit/tag/push (unless -SkipGit), build Windows + Ubuntu +
@@ -436,6 +437,25 @@ function Promote-Docs([string]$PendingFolder, [string]$PreviousVersion) {
 	$updated = [regex]::Replace($normalized, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $section }, 1)
 	$updated = $updated -replace "`n", "`r`n"
 	Set-Content -LiteralPath $readmePath -Value $updated -NoNewline
+}
+
+function Update-NotesDocsLink([string]$Body, [string]$NewVersion, [bool]$Prerelease) {
+	# Pre-release docs are linked from the release notes (not the README) at the release tag.
+	# Stable releases point that link at docs/user, where promotion moved the docs.
+	$Body = if ($Body) { $Body.TrimEnd() } else { "" }
+	$escapedTag = [regex]::Escape("v$NewVersion")
+	$repoBlob = "https://github.com/wmeitzen/postgresql-explain-plan-studio/blob"
+	if ($Prerelease) {
+		$folder = Find-PendingDocsFolder $NewVersion
+		if (-not $folder -or $Body -match "/blob/$escapedTag/docs/") {
+			return $Body
+		}
+		$link = "[Documentation for this pre-release]($repoBlob/v$NewVersion/$folder/README.md)"
+		if ([string]::IsNullOrWhiteSpace($Body)) { return $link }
+		return "$Body`n`n$link"
+	}
+	$Body = [regex]::Replace($Body, "(/blob/$escapedTag/docs/)\d+\.\d+(?:\.\d+)?/", '${1}user/')
+	return $Body -replace '\[Documentation for this pre-release\]', '[Documentation]'
 }
 
 function Test-GhAuth {
@@ -1540,7 +1560,7 @@ try {
 	$releaseExists = ($LASTEXITCODE -eq 0)
 	$ErrorActionPreference = $prevEa
 
-	$notes = "$notesHeading`n"
+	$rest = ""
 	if ($releaseExists) {
 		$prevBody = gh release view $Tag --json body -q .body 2>$null
 		if (-not [string]::IsNullOrWhiteSpace($prevBody)) {
@@ -1552,16 +1572,16 @@ try {
 					$restStart++
 				}
 			}
-			$rest = ""
 			if ($restStart -lt $prevLines.Count) {
 				$rest = (($prevLines[$restStart..($prevLines.Count - 1)]) -join "`n").TrimEnd()
 			}
 			if (-not [string]::IsNullOrWhiteSpace($rest)) {
-				$notes = "$notesHeading`n`n$rest`n"
 				Write-Status "Keeping existing release notes for $Tag (heading updated)"
 			}
 		}
 	}
+	$rest = Update-NotesDocsLink -Body $rest -NewVersion $Version -Prerelease $IsPrerelease
+	$notes = if ([string]::IsNullOrWhiteSpace($rest)) { "$notesHeading`n" } else { "$notesHeading`n`n$rest`n" }
 
 	# PowerShell passes each line of a multiline string as a separate native argv
 	# entry, so `gh ... --notes $notes` becomes "accepts 1 arg(s), received N".
