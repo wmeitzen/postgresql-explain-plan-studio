@@ -40,10 +40,6 @@ The root **User or Application** node shows plan-level totals: actual and estima
 
 ![Zoom toolbar](images/ss-zoom-toolbar.png)
 
-## Several EXPLAIN batches
-
-A script with more than one `EXPLAIN` gets a diagram for each plan batch. Each diagram keeps its own zoom, line thickness, percentage, and Find state.
-
 ## Next
 
 - [Search and warnings](05-search-and-warnings.md)
