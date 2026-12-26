@@ -162,6 +162,8 @@ Interactive menu:
 2. **Promote Pre-release (vX.Y.Z) to Stable** -- full Latest release; rewrites README Download links; then auto-bumps the working tree to the next patch version. The menu shows the current `pom.xml` version (for example `v1.1.1`).
 3. **Publish to Stable** -- full Latest release; rewrites README Download links; **keeps** the working version (default prompt `1.0.0`, no bump).
 
+User docs: `docs/user` always holds the docs for the Latest Stable release. Write docs for an upcoming release in `docs/X.Y` (or `docs/X.Y.Z`) and link them from the README as pre-release docs. Promote and Publish to Stable then move that folder into `docs/user` in the release commit, and rewrite the README **Using PEPS** section to link the previous version's docs at its tag (for example `blob/v1.2.1/docs/user/README.md`). If no such folder exists, docs are left alone.
+
 Re-publishing the same version replaces assets but **keeps existing GitHub release notes** (only the title heading is normalized for Pre-release vs Stable). New releases still start with a title-only body; add Improvements bullets afterward with `gh release edit`, or they will survive the next promote/re-upload.
 
 Non-interactive: `-Action PreRelease`, `-Action PromoteStable`, or `-Action Stable`, plus `-Version`, `-Yes`, and the usual `-Skip*` switches.

@@ -11,6 +11,9 @@
     (4) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
     (5) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
 
+  Stable actions also promote pending docs: docs/X.Y (or docs/X.Y.Z) replaces docs/user,
+  and README "Using PEPS" links the previous Stable docs at its tag.
+
   Then: bump version if needed, commit/tag/push (unless -SkipGit), build Windows + Ubuntu +
   macOS assets, upload the GitHub release.
 
@@ -365,6 +368,72 @@ All [releases](https://github.com/wmeitzen/postgresql-explain-plan-studio/releas
 		throw "Failed to locate README ## Download and Install section to update for version $NewVersion"
 	}
 	$updated = [regex]::Replace($normalized, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $replacement }, 1)
+	$updated = $updated -replace "`n", "`r`n"
+	Set-Content -LiteralPath $readmePath -Value $updated -NoNewline
+}
+
+function Get-ReadmeStableVersion {
+	# Version in the README Download links, i.e. the current Latest Stable before this release.
+	$readmePath = Join-Path $RepoRoot "README.md"
+	$raw = Get-Content -LiteralPath $readmePath -Raw
+	$m = [regex]::Match($raw, 'releases/latest/download/PostgreSQLExplainPlanStudio-(\d+\.\d+\.\d+)-')
+	if (-not $m.Success) {
+		return $null
+	}
+	return $m.Groups[1].Value
+}
+
+function Get-MinorVersion([string]$FullVersion) {
+	$m = [regex]::Match($FullVersion, '^(\d+\.\d+)')
+	if ($m.Success) { return $m.Groups[1].Value }
+	return $FullVersion
+}
+
+function Find-PendingDocsFolder([string]$NewVersion) {
+	# Pre-release docs live in docs/X.Y (or docs/X.Y.Z) until promoted into docs/user.
+	foreach ($name in @((Get-MinorVersion $NewVersion), $NewVersion)) {
+		$relative = "docs/$name"
+		if (Test-Path -LiteralPath (Join-Path $RepoRoot $relative) -PathType Container) {
+			return $relative
+		}
+	}
+	return $null
+}
+
+function Promote-Docs([string]$PendingFolder, [string]$PreviousVersion) {
+	# docs/user always holds the Latest Stable docs; each Stable tag keeps its own copy,
+	# so the previous version is linked at its tag instead of being archived on main.
+	$tracked = git ls-files -- docs/user
+	if ($tracked) {
+		$rm = Invoke-Native -Command { git rm -r -q -- docs/user }
+		if ($rm.ExitCode -ne 0) {
+			if ($rm.Output) { $rm.Output | ForEach-Object { Write-Host $_ } }
+			throw "git rm docs/user failed (exit $($rm.ExitCode))"
+		}
+	}
+	$userDir = Join-Path $RepoRoot "docs\user"
+	if (Test-Path -LiteralPath $userDir) {
+		Remove-Item -LiteralPath $userDir -Recurse -Force
+	}
+	$mv = Invoke-Native -Command { git mv -- $PendingFolder docs/user }
+	if ($mv.ExitCode -ne 0) {
+		if ($mv.Output) { $mv.Output | ForEach-Object { Write-Host $_ } }
+		throw "git mv $PendingFolder docs/user failed (exit $($mv.ExitCode))"
+	}
+
+	$readmePath = Join-Path $RepoRoot "README.md"
+	$normalized = (Get-Content -LiteralPath $readmePath -Raw) -replace "`r`n", "`n"
+	$section = "## Using PEPS`n`n**[Documentation](docs/user/README.md)**.`n"
+	if (-not [string]::IsNullOrWhiteSpace($PreviousVersion)) {
+		$previousMinor = Get-MinorVersion $PreviousVersion
+		$previousUrl = "https://github.com/wmeitzen/postgresql-explain-plan-studio/blob/v$PreviousVersion/docs/user/README.md"
+		$section += "`nPrevious version: [$previousMinor documentation]($previousUrl).`n"
+	}
+	$pattern = '(?s)## Using PEPS\n.*?(?=\n## )'
+	if ($normalized -notmatch $pattern) {
+		throw "Failed to locate README ## Using PEPS section to update docs links"
+	}
+	$updated = [regex]::Replace($normalized, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $section }, 1)
 	$updated = $updated -replace "`n", "`r`n"
 	Set-Content -LiteralPath $readmePath -Value $updated -NoNewline
 }
@@ -1205,6 +1274,14 @@ if ($current -ne $Version) {
 } else {
 	Write-Status "pom.xml already at $Version"
 }
+$PendingDocs = $null
+$PreviousStable = $null
+if ($IsStableChannel) {
+	$PreviousStable = Get-ReadmeStableVersion
+	if ($PreviousStable -ne $Version) {
+		$PendingDocs = Find-PendingDocsFolder $Version
+	}
+}
 if ($IsPrerelease) {
 	Write-Status "Pre-release: leaving README Download links on Latest Stable"
 } elseif ($IsStableChannel) {
@@ -1236,6 +1313,10 @@ if ($RunTestsBeforeRelease) {
 	Write-Host "  - Run regression tests (.\mvnw.cmd test); abort publish if any fail"
 }
 Write-Host "  - Action: $ReleaseAction$(if ($IsPrerelease) { ' (GitHub Pre-release)' } elseif ($IsStableChannel) { ' (Stable / Latest)' } else { '' })"
+if ($PendingDocs) {
+	$previousDocsNote = if ($PreviousStable) { "; link previous docs at v$PreviousStable" } else { "" }
+	Write-Host "  - Promote docs: replace docs/user with $PendingDocs$previousDocsNote"
+}
 Write-Host "  - $(if ($SkipGit) { 'Skip git commit/tag/push' } else { "Commit/tag/push $Tag" })"
 if ($MacOnlyRelease) {
 	Write-Host "  - $(if ($SkipBuild) { 'Skip portable JAR zip build' } else { 'Build portable JAR zip (pack-jar.ps1)' })  [TEMPORARY Mac-only]"
@@ -1274,6 +1355,11 @@ if ($RunTestsBeforeRelease) {
 	}
 }
 
+if ($PendingDocs) {
+	Write-Status "Promoting docs: $PendingDocs -> docs/user"
+	Promote-Docs -PendingFolder $PendingDocs -PreviousVersion $PreviousStable
+}
+
 $progressSteps = @()
 if (-not $SkipGit) { $progressSteps += "Commit, tag, and push $Tag" }
 if (-not $SkipBuild) {
@@ -1296,7 +1382,9 @@ try {
 	if (-not $SkipGit) {
 		Update-ReleaseProgress "Commit, tag, and push $Tag"
 		git add pom.xml README.md scripts/dev-release.ps1 "src/main/java/com/williammeitzen/peps/gui/MainFrame.java"
-		$status = git status --porcelain -- pom.xml README.md scripts/dev-release.ps1 "src/main/java/com/williammeitzen/peps/gui/MainFrame.java"
+		$releasePaths = @("pom.xml", "README.md", "scripts/dev-release.ps1", "src/main/java/com/williammeitzen/peps/gui/MainFrame.java")
+		if ($PendingDocs) { $releasePaths += @("docs/user", $PendingDocs) }
+		$status = git status --porcelain -- @releasePaths
 		if ($status) {
 			$commit = Invoke-Native -Command { git commit -m "Release $Version" }
 			if ($commit.Output) { $commit.Output | ForEach-Object { Write-Host $_ } }
