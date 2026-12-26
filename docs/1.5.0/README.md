@@ -10,3 +10,37 @@
 6. [Metrics and compare](06-metrics-and-compare.md)
 7. [Anonymize and translate](07-anonymize-and-translate.md)
 8. [Reading EXPLAIN ANALYZE](08-reading-explain-analyze.md)
+
+## In action
+
+### Drag the diagram
+
+![Drag the diagram](images/gif-drag.gif)
+
+### Click an operator
+
+![Click an operator](images/gif-click.gif)
+
+### Operator properties
+
+![Operator properties](images/gif-properties.gif)
+
+### JSON Explain Plan
+
+![JSON Explain Plan](images/gif-json.gif)
+
+### Find
+
+![Find](images/gif-find.gif)
+
+### Line Thickness
+
+![Line Thickness](images/gif-thickness.gif)
+
+### Time Difference Slider
+
+![Time Difference Slider](images/gif-slider.gif)
+
+### Expand workers
+
+![Expand workers](images/gif-workers.gif)
