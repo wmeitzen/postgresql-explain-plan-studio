@@ -15,6 +15,8 @@ $\color{gray}\textsf{1.5.0}$
 
 ## In action
 
+### Execute a script
+![Execute a script](images/gif-execute.gif)
 ### Drag the diagram
 
 ![Drag the diagram](images/gif-drag.gif)
