@@ -61,25 +61,25 @@ class SqlBatchSplitterTest {
 	}
 
 	@Test
-	void lastExplainBatchSkipsSetupStatements() {
+	void firstExplainBatchSkipsSetupStatements() {
 		String script = "set work_mem = '64MB';\n"
 				+ "explain (analyze, buffers) select 1;\n"
 				+ "select 'not explain';";
 		assertEquals("explain (analyze, buffers) select 1",
-				SqlBatchSplitter.lastExplainBatch(script));
+				SqlBatchSplitter.firstExplainBatch(script));
 	}
 
 	@Test
-	void lastExplainBatchPicksLastExplain() {
+	void firstExplainBatchPicksFirstExplain() {
 		String script = "explain select 1;\nexplain analyze select 2;";
-		assertEquals("explain analyze select 2",
-				SqlBatchSplitter.lastExplainBatch(script));
+		assertEquals("explain select 1",
+				SqlBatchSplitter.firstExplainBatch(script));
 	}
 
 	@Test
-	void lastExplainBatchEmptyWhenNone() {
-		assertEquals("", SqlBatchSplitter.lastExplainBatch("select 1;"));
-		assertEquals("", SqlBatchSplitter.lastExplainBatch(null));
+	void firstExplainBatchEmptyWhenNone() {
+		assertEquals("", SqlBatchSplitter.firstExplainBatch("select 1;"));
+		assertEquals("", SqlBatchSplitter.firstExplainBatch(null));
 	}
 
 	@Test
@@ -111,13 +111,13 @@ class SqlBatchSplitterTest {
 	}
 
 	@Test
-	void lastExplainBatchFindsExplainAfterBlockComment() {
+	void firstExplainBatchFindsExplainAfterBlockComment() {
 		String script = "set search_path = public;\n"
 				+ "/* SELECT * FROM t */\n"
 				+ "explain (format json) select 1;\n"
 				+ "select 2;";
 		assertEquals("/* SELECT * FROM t */\nexplain (format json) select 1",
-				SqlBatchSplitter.lastExplainBatch(script));
+				SqlBatchSplitter.firstExplainBatch(script));
 	}
 
 	@Test

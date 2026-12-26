@@ -79,7 +79,7 @@ class MultiDiagramTabDragTest {
 			PlanGraphPanel sharedGraph = new PlanGraphPanel(new JTabbedPane());
 			DiagramDockingPanel shared = new DiagramDockingPanel(
 					sharedGraph, PlanDiagramToolbar.createFor(sharedGraph), 48,
-					() -> "EXPLAIN SELECT 5;");
+					() -> "EXPLAIN SELECT 1;");
 			host.setSharedDiagram(shared);
 
 			javax.swing.JPanel viewportWrapper = new ViewportWidthPanel(host);
@@ -96,10 +96,10 @@ class MultiDiagramTabDragTest {
 			frame.validate();
 
 			// Simulate PlanSourcePanel.rebuildBatchDiagramsAfterExecute:
-			// 4 newly created satellite diagrams + 1 shared diagram at the end.
+			// 1 shared diagram first, then 4 newly created satellite diagrams.
 			List<BatchResultsHost.BatchGroupModel> models = new ArrayList<>();
 			for (int i = 0; i < DIAGRAM_COUNT; i++) {
-				boolean satellite = i < DIAGRAM_COUNT - 1;
+				boolean satellite = i > 0;
 				final int idx = i + 1;
 				DiagramDockingPanel dock;
 				if (satellite) {

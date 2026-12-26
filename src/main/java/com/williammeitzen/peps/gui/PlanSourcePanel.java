@@ -794,7 +794,7 @@ public class PlanSourcePanel extends JPanel {
 					lastBatchOutcomes.clear();
 					lastBatchOutcomes.putAll(result.outcomes);
 					boolean diagramsOk = rebuildBatchDiagramsAfterExecute();
-					if (!diagramsOk && result.lastPlanText != null && !isJsonPlanShowingError()) {
+					if (!diagramsOk && result.firstPlanText != null && !isJsonPlanShowingError()) {
 						showJsonPlanExecutionError(
 								"Could not build the plan diagram. Check connection settings and SQL.");
 					}
@@ -841,7 +841,7 @@ public class PlanSourcePanel extends JPanel {
 				}
 				return out;
 			}
-			String lastPlan = null;
+			String firstPlan = null;
 			for (int i = 0; i < batches.size(); i++) {
 				if (i > 0) {
 					tick.accept(BatchTick.started(i));
@@ -868,7 +868,9 @@ public class PlanSourcePanel extends JPanel {
 				String status;
 				if ("plan".equals(kind)) {
 					outcome.planText = payload == null ? null : String.valueOf(payload);
-					lastPlan = outcome.planText;
+					if (firstPlan == null) {
+						firstPlan = outcome.planText;
+					}
 					status = "Plan received";
 				} else if ("result".equals(kind) && payload instanceof List) {
 					@SuppressWarnings("unchecked")
@@ -886,7 +888,7 @@ public class PlanSourcePanel extends JPanel {
 				out.outcomes.put(i, outcome);
 				tick.accept(BatchTick.finished(i, status));
 			}
-			out.lastPlanText = lastPlan;
+			out.firstPlanText = firstPlan;
 			return out;
 		} finally {
 			Database.endCancellableWork();
@@ -1149,7 +1151,7 @@ public class PlanSourcePanel extends JPanel {
 		boolean exceptionOccurred;
 		boolean cancelled;
 		String error;
-		String lastPlanText;
+		String firstPlanText;
 		final java.util.Map<Integer, BatchExecuteOutcome> outcomes = new java.util.HashMap<>();
 	}
 
@@ -1811,8 +1813,9 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	/**
-	 * Build a diagram for every EXPLAIN outcome. The last plan uses the saved plan id;
-	 * earlier plans use satellite graphs with synthetic ids.
+	 * Build a diagram for every EXPLAIN outcome. The first plan uses the saved plan id
+	 * (and fills the top Explain plan text/JSON tab); later plans use satellite graphs
+	 * with synthetic ids.
 	 */
 	private boolean rebuildBatchDiagramsAfterExecute() {
 		clearBatchDiagrams();
@@ -1837,9 +1840,9 @@ public class PlanSourcePanel extends JPanel {
 			refreshBatchResultsFromEditor(false);
 			return true;
 		}
-		int lastIndex = planIndexes.get(planIndexes.size() - 1).intValue();
-		String lastPlan = lastBatchOutcomes.get(Integer.valueOf(lastIndex)).planText;
-		setJsonPlanText(lastPlan);
+		int primaryIndex = planIndexes.get(0).intValue();
+		String primaryPlan = lastBatchOutcomes.get(Integer.valueOf(primaryIndex)).planText;
+		setJsonPlanText(primaryPlan);
 		Database.updateExplainPlanText(mainGraph.getIdExplainPlan(), getJsonPlanText());
 		setShowPlanGraphButton(true);
 		mainGraph.setDiagramDisplaySql(null);
@@ -1859,7 +1862,7 @@ public class PlanSourcePanel extends JPanel {
 			String batchSql = i >= 0 && i < batches.size() ? batches.get(i) : "";
 			PlanGraphPanel graph;
 			Component diagram;
-			boolean satellite = i != lastIndex;
+			boolean satellite = i != primaryIndex;
 			if (satellite) {
 				graph = new PlanGraphPanel(objCurrentPlanTabs);
 				graph.setOwningPlanSource(this);
@@ -2725,11 +2728,12 @@ public class PlanSourcePanel extends JPanel {
 	}
 
 	/**
-	 * Fallback SQL for a diagram dock that has no per-batch statement: the last
-	 * EXPLAIN in the script (not {@code SET} / other setup statements).
+	 * Fallback SQL for a diagram dock that has no per-batch statement: the first
+	 * EXPLAIN in the script (not {@code SET} / other setup statements), matching the
+	 * saved plan.
 	 */
 	public String getExplainSqlForDiagramDisplay() {
-		return com.williammeitzen.peps.model.SqlBatchSplitter.lastExplainBatch(
+		return com.williammeitzen.peps.model.SqlBatchSplitter.firstExplainBatch(
 				getSQLQueryTextForDisplay());
 	}
 

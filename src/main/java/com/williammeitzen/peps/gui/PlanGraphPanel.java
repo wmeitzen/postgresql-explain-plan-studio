@@ -141,7 +141,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private String lastBuiltPlanFingerprint;
 	/**
 	 * SQL shown in this diagram's dock. Null falls back to the plan source
-	 * (last EXPLAIN in the script). Batch diagrams set the statement they explain.
+	 * (first EXPLAIN in the script). Batch diagrams set the statement they explain.
 	 */
 	private String diagramDisplaySql;
 	private boolean suppressDiagramBusyCursor = false;

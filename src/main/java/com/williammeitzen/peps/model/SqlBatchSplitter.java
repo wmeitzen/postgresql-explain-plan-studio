@@ -250,20 +250,19 @@ public final class SqlBatchSplitter {
 	}
 
 	/**
-	 * Last EXPLAIN batch in {@code script}, or empty when none. Used by the Plan Diagram
+	 * First EXPLAIN batch in {@code script}, or empty when none. Used by the Plan Diagram
 	 * SQL dock so it mirrors the explained statement, not session/setup batches.
 	 */
-	public static String lastExplainBatch(String script) {
+	public static String firstExplainBatch(String script) {
 		if (script == null || script.isBlank()) {
 			return "";
 		}
-		String found = "";
 		for (String batch : split(script)) {
 			if (looksLikeExplain(batch)) {
-				found = batch;
+				return batch;
 			}
 		}
-		return found;
+		return "";
 	}
 
 	/** True for typical session/setup commands that should show status, not a grid. */
