@@ -1,4 +1,4 @@
-# Using PostgreSQL Explain Plan Studio 1.5.0
+# Using PostgreSQL Explain Plan Studio <sub>1.5.0</sub>
 
 ## Guides
 
