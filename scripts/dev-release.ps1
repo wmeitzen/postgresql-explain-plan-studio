@@ -401,9 +401,9 @@ function Find-PendingDocsFolder([string]$NewVersion) {
 	return $null
 }
 
-function Promote-Docs([string]$PendingFolder, [string]$PreviousVersion) {
+function Promote-Docs([string]$PendingFolder) {
 	# docs/user always holds the Latest Stable docs; each Stable tag keeps its own copy,
-	# so the previous version is linked at its tag instead of being archived on main.
+	# so older docs are linked from their own release notes instead of archived on main.
 	$tracked = git ls-files -- docs/user
 	if ($tracked) {
 		$rm = Invoke-Native -Command { git rm -r -q -- docs/user }
@@ -425,11 +425,6 @@ function Promote-Docs([string]$PendingFolder, [string]$PreviousVersion) {
 	$readmePath = Join-Path $RepoRoot "README.md"
 	$normalized = (Get-Content -LiteralPath $readmePath -Raw) -replace "`r`n", "`n"
 	$section = "## Using PEPS`n`n**[Documentation](docs/user/README.md)**.`n"
-	if (-not [string]::IsNullOrWhiteSpace($PreviousVersion)) {
-		$previousMinor = Get-MinorVersion $PreviousVersion
-		$previousUrl = "https://github.com/wmeitzen/postgresql-explain-plan-studio/blob/v$PreviousVersion/docs/user/README.md"
-		$section += "`nPrevious version: [$previousMinor documentation]($previousUrl).`n"
-	}
 	$pattern = '(?s)## Using PEPS\n.*?(?=\n## )'
 	if ($normalized -notmatch $pattern) {
 		throw "Failed to locate README ## Using PEPS section to update docs links"
@@ -437,6 +432,34 @@ function Promote-Docs([string]$PendingFolder, [string]$PreviousVersion) {
 	$updated = [regex]::Replace($normalized, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $section }, 1)
 	$updated = $updated -replace "`n", "`r`n"
 	Set-Content -LiteralPath $readmePath -Value $updated -NoNewline
+}
+
+function Add-PreviousReleaseDocsLink([string]$PreviousVersion) {
+	# The previous Stable's docs stay reachable from its own release notes, at its tag.
+	$tag = "v$PreviousVersion"
+	$body = gh release view $tag --json body -q .body 2>$null
+	if ($LASTEXITCODE -ne 0) {
+		Write-Warning "Could not read release notes for $tag; skipping its docs link"
+		return
+	}
+	$body = (($body -join "`n") -replace "`r`n", "`n").TrimEnd()
+	if ($body -match "/blob/$([regex]::Escape($tag))/docs/") {
+		return
+	}
+	$link = "[Documentation](https://github.com/wmeitzen/postgresql-explain-plan-studio/blob/$tag/docs/user/README.md)"
+	$updated = if ([string]::IsNullOrWhiteSpace($body)) { "$link`n" } else { "$body`n`n$link`n" }
+	$notesFile = Join-Path ([System.IO.Path]::GetTempPath()) ("peps-prev-notes-{0}.md" -f [guid]::NewGuid().ToString("n"))
+	try {
+		[System.IO.File]::WriteAllText($notesFile, $updated, (New-Object System.Text.UTF8Encoding($false)))
+		gh release edit $tag --notes-file $notesFile | Out-Null
+		if ($LASTEXITCODE -ne 0) {
+			Write-Warning "gh release edit $tag failed; add its docs link by hand"
+			return
+		}
+		Write-Status "Linked $tag docs from its release notes"
+	} finally {
+		Remove-Item -LiteralPath $notesFile -Force -ErrorAction SilentlyContinue
+	}
 }
 
 function Update-NotesDocsLink([string]$Body, [string]$NewVersion, [bool]$Prerelease) {
@@ -1334,7 +1357,7 @@ if ($RunTestsBeforeRelease) {
 }
 Write-Host "  - Action: $ReleaseAction$(if ($IsPrerelease) { ' (GitHub Pre-release)' } elseif ($IsStableChannel) { ' (Stable / Latest)' } else { '' })"
 if ($PendingDocs) {
-	$previousDocsNote = if ($PreviousStable) { "; link previous docs at v$PreviousStable" } else { "" }
+	$previousDocsNote = if ($PreviousStable) { "; link v$PreviousStable docs from its release notes" } else { "" }
 	Write-Host "  - Promote docs: replace docs/user with $PendingDocs$previousDocsNote"
 }
 Write-Host "  - $(if ($SkipGit) { 'Skip git commit/tag/push' } else { "Commit/tag/push $Tag" })"
@@ -1377,7 +1400,7 @@ if ($RunTestsBeforeRelease) {
 
 if ($PendingDocs) {
 	Write-Status "Promoting docs: $PendingDocs -> docs/user"
-	Promote-Docs -PendingFolder $PendingDocs -PreviousVersion $PreviousStable
+	Promote-Docs -PendingFolder $PendingDocs
 }
 
 $progressSteps = @()
@@ -1635,6 +1658,9 @@ try {
 		}
 	} elseif ($isPreNow -eq "true") {
 		throw "Expected Stable $Tag (not Pre-release), got isPrerelease=$isPreNow"
+	}
+	if ($PendingDocs -and $PreviousStable) {
+		Add-PreviousReleaseDocsLink $PreviousStable
 	}
 
 	if ($BumpAfterStable) {

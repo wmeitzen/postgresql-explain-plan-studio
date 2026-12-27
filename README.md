@@ -134,8 +134,6 @@ All [releases](https://github.com/wmeitzen/postgresql-explain-plan-studio/releas
 
 **[Documentation](docs/user/README.md)**.
 
-Previous version: [1.2 documentation](https://github.com/wmeitzen/postgresql-explain-plan-studio/blob/v1.2.1/docs/user/README.md).
-
 ## Build from source
 
 See **[BUILDING.md](BUILDING.md)** for requirements, running from source, packaging (Windows / Linux / macOS), and maintainer release notes.
