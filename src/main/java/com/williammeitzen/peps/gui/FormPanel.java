@@ -3916,16 +3916,10 @@ public class FormPanel extends JPanel {
 			public void doClick(int pressTime) {
 				// F4 is also a window binding. The menu bar would toggle a second time
 				// on the same keypress, so one press appeared to do nothing.
-				javax.swing.MenuElement[] path =
-						javax.swing.MenuSelectionManager.defaultManager().getSelectedPath();
-				boolean posted = false;
-				for (javax.swing.MenuElement element : path) {
-					if (element == this) {
-						posted = true;
-						break;
-					}
-				}
-				if (!posted) {
+				// (Swing clears the menu path before calling doClick, so the path
+				// can't tell a menu click from the accelerator.)
+				java.awt.AWTEvent current = java.awt.EventQueue.getCurrentEvent();
+				if (current instanceof KeyEvent key && key.getKeyCode() == KeyEvent.VK_F4) {
 					return;
 				}
 				super.doClick(pressTime);
@@ -4040,7 +4034,6 @@ public class FormPanel extends JPanel {
 	/** View → Plan layout: root edge / cross-axis packing for the Plan Diagram. */
 	private void installPlanLayoutViewMenuItems(JMenu viewMenu) {
 		JMenu layoutMenu = new JMenu("Plan layout");
-		layoutMenu.setToolTipText("Where the root sits and how sibling operators pack");
 		ButtonGroup group = new ButtonGroup();
 		Utils.PlanLayoutOrientation current = PlanGraphPanel.getPreferredPlanLayout();
 		for (Utils.PlanLayoutOrientation orientation : Utils.PlanLayoutOrientation.values()) {
@@ -4067,6 +4060,19 @@ public class FormPanel extends JPanel {
 			PlanGraphPanel graph = event.getPlanGraphPanel();
 			if (graph != null) {
 				graph.repaint();
+			}
+		}
+		Window window = SwingUtilities.getWindowAncestor(this);
+		repaintPlanGraphs(window != null ? window : this);
+	}
+
+	private static void repaintPlanGraphs(Component root) {
+		if (root instanceof PlanGraphPanel) {
+			root.repaint();
+		}
+		if (root instanceof Container) {
+			for (Component child : ((Container) root).getComponents()) {
+				repaintPlanGraphs(child);
 			}
 		}
 	}

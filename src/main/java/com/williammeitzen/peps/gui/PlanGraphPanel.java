@@ -106,6 +106,11 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 	private PercentageBy percentageBy = preferredPercentageBy;
 	private LineThicknesses enmLineThicknessBy = preferredLineThicknessBy;
 	private PlanLayoutOrientation planLayoutOrientation = preferredPlanLayout;
+	/**
+	 * Orientation the current geometry was built for. Batch diagrams share one
+	 * PlanSourcePanel, so its layout-dirty flag is cleared by whichever paints first.
+	 */
+	private PlanLayoutOrientation geometryPlanLayout;
 	private Double dblPlanTimeSliderMs = 0d;
 	private Double dblPlanCostSlider = 0d;
 	private int sliderType = preferredSliderType; // SLIDER_TYPE_TIME -or- SLIDER_TYPE_COST
@@ -1018,7 +1023,9 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 			if (bolShowTiming == true) { System.out.println("after copyLineThicknessByForArrow: " + new SimpleDateFormat("kk:mm:ss.S").format(new Date())); }
 		}
 		
-		boolean layoutOnlyDirty = objComponent.getPlanLayoutIsDirty() == true
+		boolean layoutChanged = objComponent.getPlanLayoutIsDirty() == true
+				|| (geometryPlanLayout != null && geometryPlanLayout != preferredPlanLayout);
+		boolean layoutOnlyDirty = layoutChanged
 				&& objComponent.getPlanTextIsDirty() == false;
 		if (layoutOnlyDirty) {
 			relayoutPlanGeometry(idExplainPlan);
@@ -1027,7 +1034,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		if (objComponent.getLineThicknessByIsDirty() == true || objComponent.getPercentageByIsDirty() == true
 				|| objComponent.getPlanTextIsDirty() == true || objComponent.getWorkerIsDirty() == true
 				|| objComponent.getZoomPercentageIsDirty() == true
-				|| objComponent.getPlanLayoutIsDirty() == true) {
+				|| layoutChanged) {
 
 			// Zoom-only rebuilds skip plan-text paths that normally refresh warning chips.
 			// Stale chip width/height (e.g. left over from 400%) leave a huge top gap when
@@ -1081,6 +1088,7 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		objComponent.setWorkerIsDirty(false);
 		objComponent.setPercentageByIsDirty(false);
 		objComponent.setPlanLayoutIsDirty(false);
+		geometryPlanLayout = preferredPlanLayout;
 
 		repairMissingNorthLabelsIfNeeded(idExplainPlan);
 
@@ -1097,6 +1105,9 @@ public class PlanGraphPanel extends JPanel implements MouseListener, MouseMotion
 		if (scrollSelectedIntoViewAfterPaint) {
 			scrollSelectedIntoViewAfterPaint = false;
 			SwingUtilities.invokeLater(this::ensureSelectedOperatorVisible);
+		} else if (layoutChanged || rebuiltPlanData) {
+			// Second hop runs after the revalidate queued above has resized the view.
+			SwingUtilities.invokeLater(() -> SwingUtilities.invokeLater(this::revealRootIfHidden));
 		}
 		// Properties / Sliders / SQL can go stale after rebuild or Percentage By change.
 		if (rebuiltPlanData || percentageByWasDirty) {
@@ -3569,6 +3580,7 @@ select id_explain_plan_property, parent_id_explain_plan_property, x_cart, y_cart
 		preferredPlanLayout = orientation;
 		this.planLayoutOrientation = preferredPlanLayout;
 		relayoutPlanGeometry(planId);
+		geometryPlanLayout = orientation;
 		updateButtonsToEnable(planId);
 		generateParallelLeadersAnnotationsData(planId);
 		updateLineThicknessTextData(planId);
@@ -9992,6 +10004,30 @@ order by id_explain_plan_property;
 		if (bounds != null) {
 			scrollRectToVisible(bounds);
 		}
+	}
+
+	/** Center layouts can put the root far from the origin; scroll to it when none of it is in view. */
+	private void revealRootIfHidden() {
+		JViewport viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
+		if (viewport == null || idExplainPlan == null) {
+			return;
+		}
+		Rectangle root = computeOperatorContentBounds(Database.row(operatorContentBoundsSql(-1)),
+				getFontMetrics(operatorLabelFont()), arrowTextFontMetrics());
+		if (root == null) {
+			return;
+		}
+		Rectangle view = viewport.getViewRect();
+		if (view.intersects(root)) {
+			return;
+		}
+		boolean topRoot = planLayoutOrientation != null && planLayoutOrientation.isTopRoot();
+		int x = topRoot ? root.x + root.width / 2 - view.width / 2 : 0;
+		int y = topRoot ? 0 : root.y + root.height / 2 - view.height / 2;
+		Dimension size = getPreferredSize();
+		x = Math.max(0, Math.min(x, Math.max(getWidth(), size.width) - view.width));
+		y = Math.max(0, Math.min(y, Math.max(getHeight(), size.height) - view.height));
+		viewport.setViewPosition(new Point(x, y));
 	}
 
 	private Rectangle computeSelectedOperatorVisibleBounds() {

@@ -1676,6 +1676,8 @@ public class DiagramDockingPanel extends JPanel {
 		putText(texts, "maximize.in.tooltip", "Maximize");
 		putText(texts, "maximize.out", "Restore");
 		putText(texts, "maximize.out.tooltip", "Restore");
+		putText(texts, "normalize.in", "Restore");
+		putText(texts, "normalize.in.tooltip", "Restore");
 		putText(texts, "normalize.out", "Restore");
 		putText(texts, "normalize.out.tooltip", "Restore");
 		putText(texts, "split.maximize", "Maximize");

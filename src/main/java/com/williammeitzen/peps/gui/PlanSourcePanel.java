@@ -380,6 +380,7 @@ public class PlanSourcePanel extends JPanel {
 		
 		planSourceFromQuerySQLLabel = new JLabel("SQL");
 		planSourceFromQuerySQLTextArea = new JTextArea(8, 40);
+		planSourceFromQuerySQLTextArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
 		planSourceFromQuerySQLTextArea.setLineWrap(true);
 		planSourceFromQuerySQLTextArea.setWrapStyleWord(true);
 		planSourceFromQuerySQLTextArea.setText("\nexplain (analyze, buffers, format json, verbose)\n\nselect \n");
@@ -390,6 +391,7 @@ public class PlanSourcePanel extends JPanel {
 
 		jsonPlanLabel = new JLabel("Text plan or JSON plan:");
 		jsonPlanTextArea = new JTextArea(8, 40);
+		jsonPlanTextArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
 		jsonPlanTextArea.setLineWrap(true);
 		jsonPlanTextArea.setWrapStyleWord(true);
 		Utils.installCrossPlatformEditBindings(jsonPlanTextArea);
@@ -2437,6 +2439,7 @@ public class PlanSourcePanel extends JPanel {
 			if (!diagramCuePending || showDiagramCue == null) {
 				return;
 			}
+			selectEditorTabContaining(jsonPlanTextArea);
 			showDiagramCue.startPulse();
 			if (showPlanGraphButtonRow != null) {
 				showPlanGraphButtonRow.revalidate();
@@ -2455,6 +2458,21 @@ public class PlanSourcePanel extends JPanel {
 		});
 		showCueTimer.setRepeats(false);
 		showCueTimer.start();
+	}
+
+	private void selectEditorTabContaining(Component target) {
+		if (editorTabs == null || target == null) {
+			return;
+		}
+		for (int i = 0; i < editorTabs.getTabCount(); i++) {
+			Component tab = editorTabs.getComponentAt(i);
+			if (tab != null && SwingUtilities.isDescendingFrom(target, tab)) {
+				if (editorTabs.getSelectedIndex() != i) {
+					editorTabs.setSelectedIndex(i);
+				}
+				return;
+			}
+		}
 	}
 
 	public void clearShowDiagramCue() {
