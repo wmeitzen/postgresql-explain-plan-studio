@@ -1,39 +1,44 @@
 # Anonymize and translate
 
-Share plans without exposing real table or column names, then map anonymized SQL back to originals.
+Share plans without exposing real names, then map anonymized text back to the originals.
 
-## Anonymize
+## Anonymize a run
 
-**Anonymize** masks schemas, tables, columns, indexes, other database objects, and strings so you can share your SQL and plan outside your organization. Mass, row counts, timings, and costs are kept.
+1. Open a plan and enter SQL, or paste a plan.
+2. Leave **Anonymize aliases** on to mask aliases as well, or turn it off when aliases are useful to the other person.
+3. Click **Execute then Anonymize**, or **Show then Anonymize** on the plan text tab.
 
-1. Open a plan that has source text or a diagram.
-2. Use **Anonymize** (optionally **Anonymize aliases**).
-3. Confirm badges / “Showing anonymized text” so you know the anonymized view is active.
+The SQL editor and the plan text editor keep the original text. Results show the anonymized form:
 
-While Anonymize is on:
+- **Anonymized SQL**
+- **Anonymized Diagram**
+- The anonymized plan text in the diagram's plan tab
 
-- The original SQL is kept in the database.
-- The SQL, the JSON/text plan, and the plan diagram are anonymized.
-- The SQL and plan text fields are read-only, so you can safely copy all or part of them (and the diagram) to others for analysis.
+Schemas, tables, columns, indexes, other database objects, and strings are masked. Costs, timings, row counts, buffers, and warnings stay. A silhouette badge marks anonymized diagram and SQL views.
 
-**Anonymize aliases** controls whether aliases for tables, views, columns, subqueries, and so on are masked too. Leave it off when aliases are not sensitive and keeping them will help the other person analyze the plan.
-
-**Screenshot:** Anonymize off vs on
-
-![Anonymize](images/ss-anonymize.png)
-
-**Screenshot:** Plan Diagram with Anonymize on
+**Cancel Query** stops the run. The **Translate** tab still appears, so you can map anonymized text even if the query did not finish.
 
 ![Anonymized plan diagram](images/ss-anonymize-diagram.png)
 
+## SQL result values
+
+**Tools → Options... → Anonymize** controls how result-grid values are masked, including case, punctuation, length, NULLs, booleans, dates, and column headers.
+
+![Anonymize options](images/ss-anonymize.png)
+
 ## Translate
 
-When the other party sends back their analysis, translate it to your real names:
+After **Execute then Anonymize** or **Show then Anonymize**, a **Translate** tab appears after **SQL** and the plan text tab.
 
-1. Open the **Translate** tab.
-2. Paste the analysis (anonymized SQL or related text) into the **Anonymized text** field at the top.
-3. Read the translated result in the field below; the live mapping back to original identifiers saves you from translating by hand.
+1. Open **Translate**.
+2. Paste the other person's anonymized analysis into **Anonymized text to translate**.
+3. Read the result under **Translated**. Unmatched anonymized names are listed.
 
-**Screenshot:** Translate tab
+The draft is kept with the plan. This is useful when a colleague replies with advice that still uses names such as `table_a` or `column_a`.
 
 ![Translate tab](images/ss-translate-tab.png)
+
+## Next
+
+- [Reading EXPLAIN ANALYZE](08-reading-explain-analyze.md)
+- [Getting started](01-getting-started.md)

@@ -1,44 +1,53 @@
 # Managing plans
 
-Organize plans in the **Plans** tree: folders, drag-and-drop, sort, and document settings.
+Organize plans in the **Plans** tree: folders, filter, drag-and-drop, sort, and connection settings.
 
 ## Toolbar
 
-- **Add Plan** -- new plan document.
+- **Add Plan** -- opens the **Add Plan** dialog. The plan is created when you confirm.
 - **Add Folder** -- group plans.
-- **Delete** -- remove the selection (confirm when prompted).
-- **Duplicate** -- copy a plan.
-- **Settings** -- tree order and grouping.
-
-**Screenshot:** Plans toolbar
+- **Delete Selected** -- remove the selection (confirm when prompted).
+- **Duplicate Plan(s)** -- copy the selected plans.
 
 ![Plans toolbar](images/ss-plans-toolbar.png)
 
-<!-- Drop file at docs/user/images/ss-plans-toolbar.png -->
+![Add Plan](images/ss-add-plan.png)
+
+## Filter
+
+Type in **Filter** to narrow the tree by plan or folder name. **Ctrl+F** (Windows/Linux) or **Cmd+F** (macOS) focuses the filter when the Plans pane is active. **Esc** or **×** clears it.
 
 ## Context menu and drag-and-drop
 
-Right-click in the Plans pane (or on a plan or folder) to create a new plan or folder, duplicate plans, and use **Compare Plans** to compare plan values operator by operator. The menu also has **Sort Now A→Z / Z→A**. Drag plans into folders (or reorder when Manual order is enabled).
+Right-click in the Plans pane to add a plan or folder, duplicate or delete the selection, and open **Edit Connection**, **Compare Plans**, or **Settings**. The menu also has **Sort Now: A → Z** and **Sort Now: Z → A**. Drag plans into folders, or reorder them when Manual order is on.
 
-**Screenshot:** Plans tree with folders
+Selecting a folder shows **Compare Plans** for the plans in that folder.
 
 ![Plans tree folders](images/ss-plans-tree-folders.png)
 
-<!-- Drop file at docs/user/images/ss-plans-tree-folders.png -->
+## Edit Connection
 
-## Settings
+Right-click a plan and choose **Edit Connection** to set:
 
-Open **Settings** on the Plans toolbar to choose:
+- Folder and plan name
+- Host, port, and database, or a JDBC URL
+- Username/password or trust authentication
+- **Save password**
 
-- **Order** -- by name or manual.
-- **Name order** -- A→Z or Z→A when ordering by name.
-- **Grouping** -- how plans are grouped in the tree.
+**Test Connection ...** checks the settings before you save. Connection details stay in this dialog, so the plan workspace can stay focused on SQL and the diagram.
 
-**Screenshot:** Plans Settings dialog
+![Edit Connection](images/ss-edit-connection.png)
 
-![Plans Settings](images/ss-plans-settings.png)
+## Options
 
-<!-- Drop file at docs/user/images/ss-plans-settings.png -->
+**Tools → Options...** (or **Ctrl+,** / **Cmd+,**) opens tabbed options:
+
+- **Plans** -- order by name or manual, name order, and grouping.
+- **SQL Results** -- maximum rows returned from a SQL query, or **Unlimited**.
+- **Anonymize** -- how SQL result values are masked. See [Anonymize and translate](07-anonymize-and-translate.md).
+- **Warning Indicators** -- thresholds for diagram warnings. See [Search and warnings](05-search-and-warnings.md).
+
+![Plans options](images/ss-plans-settings.png)
 
 ## Next
 

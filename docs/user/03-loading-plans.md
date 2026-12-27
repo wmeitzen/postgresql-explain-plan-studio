@@ -1,35 +1,46 @@
 # Loading plans
 
-Fill **Plan Source** by pasting an `EXPLAIN` result, or by running `EXPLAIN` against a database.
+Fill a plan by running SQL, or by pasting an `EXPLAIN` result.
 
-## Plan text only
+## Run SQL
 
-1. Open a plan and select the **Plan Source** tab.
-2. Choose **Plan text only**.
-3. Paste JSON or text `EXPLAIN` output into the editor (format is detected automatically).
-4. Optionally set a **Folder** and save.
-5. Click **Show Plan Diagram** (button label may vary with format).
+1. Select a plan in the Plans tree.
+2. Open the **SQL** tab. Put setup statements, `EXPLAIN`, and cleanup statements in this editor. Separate statements with semicolons. A line that is exactly `go` or `-- peps:batch` also starts a new batch.
+3. If the connection is incomplete, right-click the plan and choose **Edit Connection**.
+4. Click **Execute**. **Cancel Query** stops a running script.
+5. Each batch appears below the editor. An `EXPLAIN` batch includes a **Diagram** tab. Other batches show **Results**.
 
-This mode hides the server, authentication, and SQL command fields. Use it when you only work with a JSON or text plan, or when you want to keep connection details out of view during a presentation.
+Select part of the SQL before **Execute** to run only the selection.
 
-**Screenshot:** Plan text only with pasted JSON
+For a plan you intend to study, include the `EXPLAIN` options you care about. A useful starting point is:
 
-![Plan text only](images/ss-plan-text-only.png)
+```sql
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE, TIMING, SETTINGS, WAL)
+SELECT ...
+```
 
-## Connection info and plan
+Add `FORMAT JSON` if you prefer JSON. `MEMORY` adds hash and sort memory details on versions that support it. `ANALYZE` runs the statement, so use a transaction and roll back when the statement writes data.
 
-1. Choose **Connection info and plan**.
-2. Enter host (or URL), port, database, and authentication (username/password or trust).
-3. Optionally **Save password**.
-4. Adjust **Before / After EXPLAIN** and the SQL (default is JSON `EXPLAIN`).
-5. Click **Execute and Show Plan Diagram**.
+![SQL execute](images/ss-sql-tab.png)
 
-Switch back to **Plan text only** at any time to hide the connection and SQL fields.
+## Paste a plan
 
-**Screenshot:** Connection info form
+1. Open the **Explain plan text/JSON** tab. After PEPS recognizes the text, the tab is titled **Text Explain Plan** or **JSON Explain Plan**.
+2. Paste text or JSON `EXPLAIN` output, including `psql` headers if they are present.
+3. Click **Show Plan Diagram**, **Show Text Plan Diagram**, or **Show JSON Plan Diagram**.
 
-![Connection info](images/ss-connection-info.png)
+Use this when you already have a plan from `psql`, a log, or a colleague and do not need to run SQL.
+
+![Pasted plan](images/ss-plan-text-only.png)
+
+## Results
+
+- Drag the bar under the editor to change the editor height. Results keep their size, and the workspace scrollbar reaches whatever was pushed down.
+- A SQL result grid can be copied from its context menu, including CSV, Markdown, and SQL `INSERT`.
+- **Tools → Options... → SQL Results** sets how many rows a query returns.
 
 ## Next
 
 - [Reading the diagram](04-reading-the-diagram.md)
+- [Reading EXPLAIN ANALYZE](08-reading-explain-analyze.md)
+- [Anonymize and translate](07-anonymize-and-translate.md)
