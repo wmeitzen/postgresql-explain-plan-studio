@@ -71,7 +71,7 @@ public class MainFrame extends JFrame {
 	
 	private static final long serialVersionUID = 1L;
 	
-	private static final String APPLICATION_VERSION = "1.5.1";
+	private static final String APPLICATION_VERSION = "1.5.0";
 	private FormPanel formPanel;
 	//private JFileChooser fileChooser;
 	//private PrefsDialog prefsDialog;
