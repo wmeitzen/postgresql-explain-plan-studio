@@ -162,6 +162,10 @@ Interactive menu:
 2. **Promote Pre-release (vX.Y.Z) to Stable** -- full Latest release; rewrites README Download links; then auto-bumps the working tree to the next patch version. The menu shows the current `pom.xml` version (for example `v1.1.1`).
 3. **Publish to Stable** -- full Latest release; rewrites README Download links; **keeps** the working version (default prompt `1.0.0`, no bump).
 
+**Write Reddit draft** (`-Action RedditDraft`) fills `scripts/reddit-post-template.md` with the Latest release's bullets, docs link, and macOS note, prints it, and saves it to `target/reddit/reddit-post-vX.Y.Z.md`. It never posts anything.
+
+**Run Regression Tests & Publish Current Release** (`-Action TestAndPublishCurrent`) runs the test suite, then rebuilds and republishes the Latest Stable version named in the README download links. If the working tree is already on a later version, that working version is restored after the republish.
+
 User docs: `docs/user` always holds the docs for the Latest Stable release. Write docs for an upcoming release in `docs/X.Y` (or `docs/X.Y.Z`). Publish Pre-release adds a "Documentation for this pre-release" link to the release notes at the release tag (README stays on the Stable docs). Promote and Publish to Stable then move that folder into `docs/user` in the release commit, repoint the release-notes link at `docs/user`, and add a Documentation link at its tag (for example `blob/v1.2.1/docs/user/README.md`) to the previous Stable release's notes. The README links only the current docs. If no such folder exists, docs are left alone.
 
 Re-publishing the same version replaces assets but **keeps existing GitHub release notes** (only the title heading is normalized for Pre-release vs Stable). New releases still start with a title-only body; add Improvements bullets afterward with `gh release edit`, or they will survive the next promote/re-upload.

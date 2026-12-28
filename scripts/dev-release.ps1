@@ -10,6 +10,10 @@
     (3) Publish Pre-release — GitHub --prerelease; README Download links unchanged
     (4) Promote Pre-release (current pom, e.g. v1.1.1) to Stable — Latest full release; rewrite README; bump to next patch
     (5) Publish to Stable — Latest full release; rewrite README; keep working version (no bump)
+    (6) Write Reddit draft — fill scripts/reddit-post-template.md from the Latest release notes
+        into target/reddit/reddit-post-vX.Y.Z.md; nothing is posted
+    (7) Run Regression Tests & Publish Current Release — run tests, and if successful,
+        rebuild and republish the Latest Stable version (README download version)
 
   Pre-release notes link pending docs in docs/X.Y (or docs/X.Y.Z) at the release tag.
   Stable actions promote them: that folder replaces docs/user, the notes link follows it,
@@ -29,7 +33,7 @@
   is normalized for Pre-release vs Stable. New releases still start title-only.
 
 .PARAMETER Action
-  RegressionTests, TestAndPreRelease, PreRelease, PromoteStable, or Stable. Prompted via menu if omitted.
+  RegressionTests, TestAndPreRelease, PreRelease, PromoteStable, Stable, RedditDraft, or TestAndPublishCurrent. Prompted via menu if omitted.
 
 .PARAMETER Version
   Release version like 1.0.0 (without a leading v). Prompted if omitted; default is current pom.
@@ -74,7 +78,7 @@
   .\scripts\dev-release.ps1 -Action PreRelease -Version 1.0.1
 #>
 param(
-	[ValidateSet("", "RegressionTests", "TestAndPreRelease", "PreRelease", "PromoteStable", "Stable")]
+	[ValidateSet("", "RegressionTests", "TestAndPreRelease", "PreRelease", "PromoteStable", "Stable", "RedditDraft", "TestAndPublishCurrent")]
 	[string]$Action = "",
 	[string]$Version,
 	[string]$UbuntuSsh,
@@ -481,6 +485,46 @@ function Update-NotesDocsLink([string]$Body, [string]$NewVersion, [bool]$Prerele
 	return $Body -replace '\[Documentation for this pre-release\]', '[Documentation]'
 }
 
+function Write-RedditDraft {
+	# Fills scripts/reddit-post-template.md from the Latest release notes. Nothing is posted.
+	Test-GhAuth
+	$json = gh release view --json tagName,body 2>$null
+	if ($LASTEXITCODE -ne 0 -or -not $json) {
+		throw "Could not read the Latest GitHub release (gh release view)"
+	}
+	$release = ($json -join "`n") | ConvertFrom-Json
+	$tag = $release.tagName
+	$releaseVersion = $tag.TrimStart('v', 'V')
+	$issues = "https://github.com/wmeitzen/postgresql-explain-plan-studio/issues/"
+	$bullets = New-Object System.Collections.Generic.List[string]
+	$macNote = ""
+	foreach ($line in (($release.body -replace "`r`n", "`n") -split "`n")) {
+		$text = $line.Trim()
+		if ($text -match '^[-*]\s+(.+)$') {
+			$bullets.Add("- " + ($Matches[1] -replace '^(?i)(major|minor):\s*', ''))
+		} elseif ($text -match '^(?i)macOS builds') {
+			# Reddit does not link GitHub's #N shorthand.
+			$macNote = [regex]::Replace($text, '(?<![\w/])#(\d+)', ($issues + '$1'))
+		}
+	}
+	if ($bullets.Count -eq 0) {
+		Write-Warning "$tag release notes have no bullet lines; the 'New in' section is empty"
+	}
+
+	$template = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "reddit-post-template.md") -Raw -Encoding UTF8) -replace "`r`n", "`n"
+	$draft = $template.Replace("{{MINOR}}", (Get-MinorVersion $releaseVersion)).Replace("{{TAG}}", $tag)
+	$draft = $draft.Replace("{{NEW_BULLETS}}", ($bullets -join "`n"))
+	$draft = if ($macNote) { $draft.Replace("{{MAC_NOTE}}", $macNote) } else { $draft.Replace("{{MAC_NOTE}}`n`n", "") }
+
+	$outDir = Join-Path $RepoRoot "target\reddit"
+	New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+	$outFile = Join-Path $outDir "reddit-post-$tag.md"
+	[System.IO.File]::WriteAllText($outFile, ($draft -replace "`n", "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+	Write-Host ""
+	Write-Host $draft
+	Write-Status "Reddit draft for $tag written to $outFile (nothing was posted)"
+}
+
 function Test-GhAuth {
 	$gh = Get-Command gh -ErrorAction SilentlyContinue
 	if ($null -eq $gh) {
@@ -613,7 +657,9 @@ function Resolve-ReleaseAction {
 		if ($normalized -match '^(?i)pre-?release$') { return "PreRelease" }
 		if ($normalized -match '^(?i)promote(-?stable)?$') { return "PromoteStable" }
 		if ($normalized -match '^(?i)stable$') { return "Stable" }
-		throw "Invalid -Action '$Explicit'. Use RegressionTests, TestAndPreRelease, PreRelease, PromoteStable, or Stable."
+		if ($normalized -match '^(?i)reddit(-?draft)?$') { return "RedditDraft" }
+		if ($normalized -match '^(?i)test-?and-?publish-?current$') { return "TestAndPublishCurrent" }
+		throw "Invalid -Action '$Explicit'. Use RegressionTests, TestAndPreRelease, PreRelease, PromoteStable, Stable, RedditDraft, or TestAndPublishCurrent."
 	}
 	$verLabel = if (-not [string]::IsNullOrWhiteSpace($CurrentVersion)) {
 		$v = $CurrentVersion.Trim()
@@ -628,15 +674,21 @@ function Resolve-ReleaseAction {
 	Write-Host "  (3) Publish Pre-release   — build/upload as GitHub Pre-release (Latest unchanged)"
 	Write-Host "  (4) Promote Pre-release ($verLabel) to Stable — publish as official Latest; then bump to next patch"
 	Write-Host "  (5) Publish to Stable     — publish as official Latest; keep working version (no bump)"
-	$choice = Read-Host "Choose [1/2/3/4/5, or q to quit]"
+	Write-Host "  (6) Write Reddit draft    — fill the Reddit post template from the Latest release notes; nothing is posted"
+	$currentRelease = Get-ReadmeStableVersion
+	$currentReleaseLabel = if ([string]::IsNullOrWhiteSpace($currentRelease)) { "?" } else { $currentRelease }
+	Write-Host "  (7) Run Regression Tests & Publish Current Release ($currentReleaseLabel)"
+	$choice = Read-Host "Choose [1/2/3/4/5/6/7, or q to quit]"
 	switch -Regex ($choice.Trim()) {
 		'^(1|test|tests|regression)$' { return "RegressionTests" }
 		'^(2|test-?pre)$' { return "TestAndPreRelease" }
 		'^(3|pre)$' { return "PreRelease" }
 		'^(4|promote)$' { return "PromoteStable" }
 		'^(5|stable)$' { return "Stable" }
+		'^(6|reddit)$' { return "RedditDraft" }
+		'^(7|publish-?current)$' { return "TestAndPublishCurrent" }
 		'^(q|quit|exit)$' { return "Quit" }
-		default { throw "Invalid choice '$choice'. Enter 1, 2, 3, 4, 5, or q." }
+		default { throw "Invalid choice '$choice'. Enter 1, 2, 3, 4, 5, 6, 7, or q." }
 	}
 }
 
@@ -1254,7 +1306,9 @@ echo "Built `$ZIP_ABS"
 
 # --- action + version ---
 $current = Get-CurrentPomVersion
+$WorkingVersion = $current
 $RunTestsBeforeRelease = $false
+$PublishCurrentRelease = $false
 while ($true) {
 	$ReleaseAction = Resolve-ReleaseAction -Explicit $Action -CurrentVersion $current
 	if ($ReleaseAction -eq "Quit") {
@@ -1268,9 +1322,22 @@ while ($true) {
 		}
 		continue
 	}
+	if ($ReleaseAction -eq "RedditDraft") {
+		Write-RedditDraft
+		if (-not [string]::IsNullOrWhiteSpace($Action)) {
+			exit 0
+		}
+		continue
+	}
 	if ($ReleaseAction -eq "TestAndPreRelease") {
 		$RunTestsBeforeRelease = $true
 		$ReleaseAction = "PreRelease"
+		break
+	}
+	if ($ReleaseAction -eq "TestAndPublishCurrent") {
+		$RunTestsBeforeRelease = $true
+		$PublishCurrentRelease = $true
+		$ReleaseAction = "Stable"
 		break
 	}
 	break
@@ -1280,8 +1347,19 @@ $IsStableChannel = ($ReleaseAction -eq "Stable" -or $ReleaseAction -eq "PromoteS
 $BumpAfterStable = ($ReleaseAction -eq "PromoteStable")
 Write-Status "Release action: $ReleaseAction"
 
-# (3) Publish to Stable: prefer staying on 1.0.0 for the public-launch cut.
-$versionPromptDefault = if ($ReleaseAction -eq "Stable") { "1.0.0" } else { $current }
+# Publish Current Release uses the Latest Stable version from the README.
+# Publish to Stable otherwise prefers staying on 1.0.0 for the public-launch cut.
+$currentReleaseVersion = Get-ReadmeStableVersion
+if ($PublishCurrentRelease -and [string]::IsNullOrWhiteSpace($currentReleaseVersion)) {
+	throw "Could not read the current Stable version from README download links"
+}
+$versionPromptDefault = if ($PublishCurrentRelease) {
+	$currentReleaseVersion
+} elseif ($ReleaseAction -eq "Stable") {
+	"1.0.0"
+} else {
+	$current
+}
 $Version = Resolve-ReleaseVersion -Explicit $Version -PomVersion $versionPromptDefault
 $Version = $Version.Trim()
 if ($Version.StartsWith("v") -or $Version.StartsWith("V")) {
@@ -1375,6 +1453,8 @@ if ($MacOnlyRelease) {
 Write-Host "  - Upload available release assets to GitHub release $Tag"
 if ($BumpAfterStable) {
 	Write-Host "  - After Promote to Stable succeeds: bump working tree to next patch"
+} elseif ($PublishCurrentRelease -and $WorkingVersion -ne $Version) {
+	Write-Host "  - After republishing $Version succeeds: restore working version to $WorkingVersion"
 } elseif ($ReleaseAction -eq "Stable") {
 	Write-Host "  - After Publish to Stable succeeds: keep working version at $Version (no bump)"
 }
@@ -1393,7 +1473,7 @@ Save-DevReleaseLocalConfig -UbuntuSshTarget $UbuntuSsh -MacSshTarget $MacSsh -La
 if ($RunTestsBeforeRelease) {
 	$testExit = Invoke-RegressionTests
 	if ($testExit -ne 0) {
-		Write-Host "Aborting Publish Pre-release because regression tests failed." -ForegroundColor Red
+		Write-Host "Aborting publish because regression tests failed." -ForegroundColor Red
 		exit $testExit
 	}
 }
@@ -1680,6 +1760,22 @@ try {
 					if ($pushBump.Output) { $pushBump.Output | ForEach-Object { Write-Host $_ } }
 					if ($pushBump.ExitCode -ne 0) { throw "git push (post-Stable bump) failed (exit $($pushBump.ExitCode))" }
 				}
+			}
+		}
+	} elseif ($PublishCurrentRelease -and $WorkingVersion -ne $Version) {
+		Write-Status "Current release $Version published — restoring working version $WorkingVersion"
+		Set-ProjectVersion $WorkingVersion
+		Save-DevReleaseLocalConfig -UbuntuSshTarget $UbuntuSsh -MacSshTarget $MacSsh -LastVersion $WorkingVersion
+		if (-not $SkipGit) {
+			git add pom.xml "src/main/java/com/williammeitzen/peps/gui/MainFrame.java"
+			$statusRestore = git status --porcelain -- pom.xml "src/main/java/com/williammeitzen/peps/gui/MainFrame.java"
+			if ($statusRestore) {
+				$restoreCommit = Invoke-Native -Command { git commit -m "Restore working version to $WorkingVersion" }
+				if ($restoreCommit.Output) { $restoreCommit.Output | ForEach-Object { Write-Host $_ } }
+				if ($restoreCommit.ExitCode -ne 0) { throw "git commit (restore working version) failed (exit $($restoreCommit.ExitCode))" }
+				$pushRestore = Invoke-Native -Command { git push origin HEAD }
+				if ($pushRestore.Output) { $pushRestore.Output | ForEach-Object { Write-Host $_ } }
+				if ($pushRestore.ExitCode -ne 0) { throw "git push (restore working version) failed (exit $($pushRestore.ExitCode))" }
 			}
 		}
 	} elseif ($ReleaseAction -eq "Stable") {
