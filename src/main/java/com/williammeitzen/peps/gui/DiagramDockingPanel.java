@@ -115,6 +115,7 @@ public class DiagramDockingPanel extends JPanel {
 	private JScrollPane graphScroll;
 	private final DiagramFindBar findBar;
 	private final DiagramSqlPanel sqlPanel;
+	private final OperatorDetailsPanel propertiesPanel;
 	private final JTextArea planTextArea;
 	private final DefaultSingleCDockable graphDockable;
 	private final DefaultSingleCDockable propertiesDockable;
@@ -234,7 +235,8 @@ public class DiagramDockingPanel extends JPanel {
 		graphScroll.addMouseWheelListener(ctrlZoom);
 		graphPanel.addMouseWheelListener(ctrlZoom);
 
-		OperatorDetailsPanel properties = new OperatorDetailsPanel(graphPanel);
+		propertiesPanel = new OperatorDetailsPanel(graphPanel);
+		OperatorDetailsPanel properties = propertiesPanel;
 		properties.setPreferredSize(new Dimension(420, 480));
 
 		timeSliderPanel = new SliderPanel(graphPanel, SliderPanel.SLIDER_TYPE_TIME);
@@ -400,6 +402,10 @@ public class DiagramDockingPanel extends JPanel {
 
 	public DiagramSqlPanel getSqlPanel() {
 		return sqlPanel;
+	}
+
+	public OperatorDetailsPanel getOperatorDetailsPanel() {
+		return propertiesPanel;
 	}
 
 	/**

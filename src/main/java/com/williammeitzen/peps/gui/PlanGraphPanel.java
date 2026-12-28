@@ -13849,17 +13849,14 @@ order by id_explain_plan_property;
 	}
 
 	private DiagramSqlPanel findDiagramSqlPanel() {
-		Component selected = objCurrentPlanTabs == null ? null : objCurrentPlanTabs.getSelectedComponent();
-		if (selected instanceof Container) {
-			DiagramSqlPanel found = findComponentOfType((Container) selected, DiagramSqlPanel.class);
-			if (found != null) {
-				return found;
-			}
+		// A multi-EXPLAIN script puts several diagrams under one plan tab. Searching
+		// that tab returns the first SQL pane, so a click on diagram 2 would highlight
+		// diagram 1. The enclosing dock owns this graph's SQL pane.
+		DiagramDockingPanel diagram = findEnclosingDiagramDockingPanel();
+		if (diagram != null) {
+			return diagram.getSqlPanel();
 		}
-		Container root = getParent();
-		while (root != null && !(root instanceof JTabbedPane) && root.getParent() != null) {
-			root = root.getParent();
-		}
+		Container root = selectionSearchRoot();
 		return root == null ? null : findComponentOfType(root, DiagramSqlPanel.class);
 	}
 
@@ -13888,25 +13885,44 @@ order by id_explain_plan_property;
 	}
 
 	private OperatorDetailsPanel findOperatorDetailsPanel(Component start) {
-		Container root = start.getParent();
-		while (root != null && !(root instanceof JTabbedPane) && root.getParent() != null) {
-			root = root.getParent();
+		DiagramDockingPanel diagram = findEnclosingDiagramDockingPanel();
+		if (diagram != null) {
+			return diagram.getOperatorDetailsPanel();
 		}
-		if (root == null) {
-			return null;
-		}
-		return findComponentOfType(root, OperatorDetailsPanel.class);
+		Container root = selectionSearchRoot();
+		return root == null ? null : findComponentOfType(root, OperatorDetailsPanel.class);
 	}
 
 	private OperationPropertiesPanel findOperationPropertiesPanel(Component start) {
-		Container root = start.getParent();
-		while (root != null && !(root instanceof JTabbedPane) && root.getParent() != null) {
-			root = root.getParent();
-		}
+		Container root = selectionSearchRoot();
 		if (root == null) {
 			return null;
 		}
 		return findComponentOfType(root, OperationPropertiesPanel.class);
+	}
+
+	/**
+	 * Scope for Properties/SQL lookup when this graph is not inside a
+	 * {@link DiagramDockingPanel}. A batch group with only a diagram drops its
+	 * {@link JTabbedPane}, so walking up to the first tab pane reaches the plan
+	 * tab, which contains every diagram. Stop at this graph's results host first.
+	 */
+	private Container selectionSearchRoot() {
+		Container parent = getParent();
+		Container tabPane = null;
+		while (parent != null) {
+			if (parent instanceof DiagramDockingPanel || parent instanceof BatchResultsHost) {
+				return parent;
+			}
+			if (tabPane == null && parent instanceof JTabbedPane) {
+				tabPane = parent;
+			}
+			if (parent.getParent() == null) {
+				break;
+			}
+			parent = parent.getParent();
+		}
+		return tabPane != null ? tabPane : parent;
 	}
 
 	private static <T> T findComponentOfType(Container root, Class<T> type) {
