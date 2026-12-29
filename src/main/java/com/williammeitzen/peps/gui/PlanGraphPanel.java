@@ -6367,8 +6367,9 @@ from explain_plan_operator_workers order by id_explain_plan_property, worker_num
 		returnLabelStringColumnAssignment
 	description:
 	formats a worker or parallel-leader label. A missing percentage shows the value
-	alone. A stored '<0.1' shows (<0.1%). Zero and larger shares show the percentage
-	and the value, including 0%.
+	alone. A stored '<0.1' shows <0.1%. Zero and larger shares show the percentage
+	and the value, including 0%. The percentage stays outside parentheses and the
+	value stays inside them.
 	*/
 	private String returnLabelStringColumnAssignment(String percentString, String belowTenthPercentString, String missingPercentString, String percentageColumn, String unitsColumn) {
 		String strCase;
@@ -6411,10 +6412,10 @@ from explain_plan_operator_workers
 
 		// assign values
 		strSQL = "update explain_plan_operator_workers as EPOW set\n"
-			+ "actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: (<0.1%) ({units})", "Mass: {units}", "actual_data_size_percentage_string", "actual_data_size_units_string") + "\n"
-			+ ", actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: (<0.1%) ({units})", "Actual Rows: {units}", "actual_rows_percentage_string", "actual_rows_units_string") + "\n"
-			+ ", difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: (<0.1%) ({units})", "Time Diff: {units}", "difference_time_percentage_string", "difference_time_units_string") + "\n" 
-			+ ", exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: (<0.1%) ({units})", "Opr Time: {units}", "exclusive_time_percentage_string", "exclusive_time_units_string") + "\n" 
+			+ "actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: <0.1% ({units})", "Mass: {units}", "actual_data_size_percentage_string", "actual_data_size_units_string") + "\n"
+			+ ", actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: <0.1% ({units})", "Actual Rows: {units}", "actual_rows_percentage_string", "actual_rows_units_string") + "\n"
+			+ ", difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: <0.1% ({units})", "Time Diff: {units}", "difference_time_percentage_string", "difference_time_units_string") + "\n" 
+			+ ", exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: <0.1% ({units})", "Opr Time: {units}", "exclusive_time_percentage_string", "exclusive_time_units_string") + "\n" 
 			+ "where EPOW.id_explain_plan = " + intIDExplainPlan + " -- id_explain_plan\n"
 			+ ";\n";
 
@@ -6457,10 +6458,10 @@ from explain_plan_operator_annotations
 */
 		// assign values
 		strSQL = "update explain_plan_operator_annotations as EPOA set\n"
-			+ "parallel_leader_actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: (<0.1%) ({units})", "Mass: {units}", "parallel_leader_actual_data_size_percentage_string", "parallel_leader_actual_data_size_units_string") + "\n"
-			+ ", parallel_leader_actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: (<0.1%) ({units})", "Actual Rows: {units}", "parallel_leader_actual_rows_percentage_string", "parallel_leader_actual_rows_units_string") + "\n"
-			+ ", parallel_leader_difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: (<0.1%) ({units})", "Time Diff: {units}", "parallel_leader_difference_time_percentage_string", "parallel_leader_difference_time_units_string") + "\n" // already set, I think
-			+ ", parallel_leader_exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: (<0.1%) ({units})", "Opr Time: {units}", "parallel_leader_exclusive_time_percentage_string", "parallel_leader_exclusive_time_units_string") + "\n" 
+			+ "parallel_leader_actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: <0.1% ({units})", "Mass: {units}", "parallel_leader_actual_data_size_percentage_string", "parallel_leader_actual_data_size_units_string") + "\n"
+			+ ", parallel_leader_actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: <0.1% ({units})", "Actual Rows: {units}", "parallel_leader_actual_rows_percentage_string", "parallel_leader_actual_rows_units_string") + "\n"
+			+ ", parallel_leader_difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: <0.1% ({units})", "Time Diff: {units}", "parallel_leader_difference_time_percentage_string", "parallel_leader_difference_time_units_string") + "\n" // already set, I think
+			+ ", parallel_leader_exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: <0.1% ({units})", "Opr Time: {units}", "parallel_leader_exclusive_time_percentage_string", "parallel_leader_exclusive_time_units_string") + "\n" 
 			+ "where EPOA.id_explain_plan = " + intIDExplainPlan + " -- id_explain_plan\n"
 			+ ";\n";
 

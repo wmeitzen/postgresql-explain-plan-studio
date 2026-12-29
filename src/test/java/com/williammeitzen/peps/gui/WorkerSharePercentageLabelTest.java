@@ -18,7 +18,8 @@ import com.williammeitzen.peps.model.Database;
 
 /**
  * Worker and parallel-leader lines show a percentage with the value.
- * A zero share is 0%. A positive share under 0.1% is (&lt;0.1%).
+ * A zero share is 0%. A positive share under 0.1% is &lt;0.1%.
+ * The percentage is outside parentheses and the value is inside them.
  */
 class WorkerSharePercentageLabelTest {
 
@@ -118,7 +119,7 @@ class WorkerSharePercentageLabelTest {
 			expected = label + ": 0% (" + units + ")";
 			zero = true;
 		} else if (numerator / denominator < 0.001) {
-			expected = label + ": (<0.1%) (" + units + ")";
+			expected = label + ": <0.1% (" + units + ")";
 		} else {
 			expected = label + ": " + roundedPercent(numerator / denominator) + "% (" + units + ")";
 		}
@@ -127,11 +128,11 @@ class WorkerSharePercentageLabelTest {
 	}
 
 	private static boolean labelUsesBelowTenth(String label) {
-		return label != null && label.contains("(<0.1%)");
+		return label != null && label.contains("<0.1% (");
 	}
 
 	private static boolean labelUsesOrdinaryPercent(String label) {
-		return label != null && label.contains("% (") && !label.contains("(<0.1%)") && !label.contains(": 0% (");
+		return label != null && label.contains("% (") && !label.contains("<0.1% (") && !label.contains(": 0% (");
 	}
 
 	private static String roundedPercent(double ratio) {
