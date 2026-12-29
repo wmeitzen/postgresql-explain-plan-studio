@@ -134,6 +134,42 @@ All [releases](https://github.com/wmeitzen/postgresql-explain-plan-studio/releas
 
 **[Documentation](docs/user/README.md)**.
 
+## In action
+
+### Execute a script
+![Execute a script](docs/user/images/gif-execute.gif)
+### Drag the diagram
+
+![Drag the diagram](docs/user/images/gif-drag.gif)
+
+### Click an operator
+
+![Click an operator](docs/user/images/gif-click.gif)
+
+### Operator properties
+
+![Operator properties](docs/user/images/gif-properties.gif)
+
+### JSON Explain Plan
+
+![JSON Explain Plan](docs/user/images/gif-json.gif)
+
+### Find
+
+![Find](docs/user/images/gif-find.gif)
+
+### Line Thickness
+
+![Line Thickness](docs/user/images/gif-thickness.gif)
+
+### Time Difference Slider
+
+![Time Difference Slider](docs/user/images/gif-slider.gif)
+
+### Expand workers
+
+![Expand workers](docs/user/images/gif-workers.gif)
+
 ## Build from source
 
 See **[BUILDING.md](BUILDING.md)** for requirements, running from source, packaging (Windows / Linux / macOS), and maintainer release notes.
