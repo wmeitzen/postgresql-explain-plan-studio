@@ -134,21 +134,21 @@ All [releases](https://github.com/wmeitzen/postgresql-explain-plan-studio/releas
 
 **[Documentation](docs/user/README.md)**.
 
-## In action
+## Screenshots
 
-### Execute a script
-![Execute a script](docs/user/images/gif-execute.gif)
-### Drag the diagram
+### Execute a Script
+![Execute a Script](docs/user/images/gif-execute.gif)
+### Drag the Diagram
 
-![Drag the diagram](docs/user/images/gif-drag.gif)
+![Drag the Diagram](docs/user/images/gif-drag.gif)
 
-### Click an operator
+### Click an Operator
 
-![Click an operator](docs/user/images/gif-click.gif)
+![Click an Operator](docs/user/images/gif-click.gif)
 
-### Operator properties
+### Operator Properties
 
-![Operator properties](docs/user/images/gif-properties.gif)
+![Operator Properties](docs/user/images/gif-properties.gif)
 
 ### JSON Explain Plan
 
@@ -166,9 +166,9 @@ All [releases](https://github.com/wmeitzen/postgresql-explain-plan-studio/releas
 
 ![Time Difference Slider](docs/user/images/gif-slider.gif)
 
-### Expand workers
+### Expand Workers
 
-![Expand workers](docs/user/images/gif-workers.gif)
+![Expand Workers](docs/user/images/gif-workers.gif)
 
 ## Build from source
 
