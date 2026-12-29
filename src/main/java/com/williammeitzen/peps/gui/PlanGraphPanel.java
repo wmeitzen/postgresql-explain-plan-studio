@@ -6196,34 +6196,10 @@ update in explain_plan_operator_workers:
 				", parallel_leader_difference_time_percentage_string\n" +
 				", parallel_leader_exclusive_time_percentage_string\n" +
 				") = (select \n" +
-				"case\n" + 
-				"  when parallel_leader_actual_data_size_bytes is null or actual_data_size_bytes = 0 then null\n" + 
-				//"  when parallel_leader_actual_data_size_bytes is null or actual_data_size_bytes = 0 then 0\n" +
-				"  when parallel_leader_actual_data_size_bytes*1.0 / actual_data_size_bytes < 0.01 then 0\n" + 
-				"  when parallel_leader_actual_data_size_bytes*1.0 / actual_data_size_bytes < 0.1 then round(parallel_leader_actual_data_size_bytes*1.0 / actual_data_size_bytes, 3) * 100\n" + 
-				"  else cast((parallel_leader_actual_data_size_bytes*1.0 / actual_data_size_bytes) * 100 + 0.5 as integer)\n" + 
-				"end\n" +
-				", case\n" + 
-				"  when parallel_leader_actual_rows is null or total_actual_rows = 0 then null\n" + 
-				//"  when parallel_leader_actual_rows is null or total_actual_rows = 0 then 0\n" +
-				"  when parallel_leader_actual_rows*1.0 / total_actual_rows < 0.01 then 0\n" + 
-				"  when parallel_leader_actual_rows*1.0 / total_actual_rows < 0.1 then round(parallel_leader_actual_rows*1.0 / total_actual_rows, 3) * 100\n" + 
-				"  else cast((parallel_leader_actual_rows*1.0 / total_actual_rows) * 100 + 0.5 as integer)\n" + 
-				"end\n" +
-				", case\n" + 
-				"  when parallel_leader_difference_time_ms is null or difference_time_ms = 0 then null\n" + 
-				//"  when parallel_leader_difference_time_ms is null or difference_time_ms = 0 then 0\n" +
-				"  when parallel_leader_difference_time_ms*1.0 / difference_time_ms < 0.01 then 0\n" + 
-				"  when parallel_leader_difference_time_ms*1.0 / difference_time_ms < 0.1 then round(parallel_leader_difference_time_ms*1.0 / difference_time_ms, 3) * 100\n" + 
-				"  else cast((parallel_leader_difference_time_ms*1.0 / difference_time_ms) * 100 + 0.5 as integer)\n" + 
-				"end\n" +
-				", case\n" + 
-				"  when parallel_leader_exclusive_time_ms is null or exclusive_time_ms = 0 then null\n" +
-				//"  when parallel_leader_exclusive_time_ms is null or exclusive_time_ms = 0 then 0\n" +
-				"  when parallel_leader_exclusive_time_ms*1.0 / exclusive_time_ms < 0.01 then 0\n" + 
-				"  when parallel_leader_exclusive_time_ms*1.0 / exclusive_time_ms < 0.1 then round(parallel_leader_exclusive_time_ms*1.0 / exclusive_time_ms, 3) * 100\n" + 
-				"  else cast((parallel_leader_exclusive_time_ms*1.0 / exclusive_time_ms) * 100 + 0.5 as integer)\n" + 
-				"end\n" +
+				workerSharePercentageSql("parallel_leader_actual_data_size_bytes", "actual_data_size_bytes") + "\n" +
+				", " + workerSharePercentageSql("parallel_leader_actual_rows", "total_actual_rows") + "\n" +
+				", " + workerSharePercentageSql("parallel_leader_difference_time_ms", "difference_time_ms") + "\n" +
+				", " + workerSharePercentageSql("parallel_leader_exclusive_time_ms", "exclusive_time_ms") + "\n" +
 				"where id_explain_plan = " + intIDExplainPlan + " -- id_explain_plan\n" +
 				");\n";
 				
@@ -6236,32 +6212,11 @@ update in explain_plan_operator_workers:
 				"(actual_data_size_percentage_string, actual_rows_percentage_string, difference_time_percentage_string, exclusive_time_percentage_string\n" +
 				//", ram_percentage_string\n" +
 				") = (select\n" +
-				"case\n" + 
-				"  when EPOW.actual_data_size_bytes is null or EPOA.actual_data_size_bytes = 0 then null\n" + 
-				"  when EPOW.actual_data_size_bytes*1.0 / EPOA.actual_data_size_bytes < 0.01 then 0\n" + 
-				"  when EPOW.actual_data_size_bytes*1.0 / EPOA.actual_data_size_bytes < 0.1 then round(EPOW.actual_data_size_bytes*1.0 / EPOA.actual_data_size_bytes, 3) * 100\n" + 
-				"  else cast((EPOW.actual_data_size_bytes*1.0 / EPOA.actual_data_size_bytes) * 100 + 0.5 as integer)\n" + 
-				"end\n" + 
-				", case\n" + 
-				"  when EPOW.actual_rows is null or EPOA.total_actual_rows = 0 or EPOA.total_actual_rows is null then null\n" + 
-				"  when (EPOW.actual_rows * 1.0 * coalesce(EPOW.actual_loops, 1)) / EPOA.total_actual_rows < 0.01 then 0\n" + 
-				"  when (EPOW.actual_rows * 1.0 * coalesce(EPOW.actual_loops, 1)) / EPOA.total_actual_rows < 0.1 then round((EPOW.actual_rows * 1.0 * coalesce(EPOW.actual_loops, 1)) / EPOA.total_actual_rows, 3) * 100\n" + 
-				"  else cast(((EPOW.actual_rows * 1.0 * coalesce(EPOW.actual_loops, 1)) / EPOA.total_actual_rows) * 100 + 0.5 as integer)\n" + 
-				"end\n" +
+				workerSharePercentageSql("EPOW.actual_data_size_bytes", "EPOA.actual_data_size_bytes") + "\n" + 
+				", " + workerSharePercentageSql("(EPOW.actual_rows * 1.0 * coalesce(EPOW.actual_loops, 1))", "EPOA.total_actual_rows") + "\n" +
 				// worker time difference % = worker time difference / operator time difference
-				", case\n" + 
-				"  when EPOW.difference_time_ms is null or EPOA.difference_time_ms = 0 then null\n" + 
-				"  when EPOW.difference_time_ms*1.0 / EPOA.difference_time_ms < 0.01 then 0\n" + 
-				"  when EPOW.difference_time_ms*1.0 / EPOA.difference_time_ms < 0.1 then round(EPOW.difference_time_ms*1.0 / EPOA.difference_time_ms, 3) * 100\n" + 
-				"  else cast((EPOW.difference_time_ms*1.0 / EPOA.difference_time_ms) * 100 + 0.5 as integer)\n" + 
-				"end\n" +
-				
-				", case\n" + 
-				"  when EPOW.exclusive_time_ms is null or EPOA.exclusive_time_ms = 0 then null\n" + 
-				"  when EPOW.exclusive_time_ms*1.0 / EPOA.exclusive_time_ms < 0.01 then 0\n" + 
-				"  when EPOW.exclusive_time_ms*1.0 / EPOA.exclusive_time_ms < 0.1 then round(EPOW.exclusive_time_ms*1.0 / EPOA.exclusive_time_ms, 3) * 100\n" + 
-				"  else cast((EPOW.exclusive_time_ms*1.0 / EPOA.exclusive_time_ms) * 100 + 0.5 as integer)\n" + 
-				"end\n" +
+				", " + workerSharePercentageSql("EPOW.difference_time_ms", "EPOA.difference_time_ms") + "\n" +
+				", " + workerSharePercentageSql("EPOW.exclusive_time_ms", "EPOA.exclusive_time_ms") + "\n" +
 				"from explain_plan_operator_annotations as EPOA\n" +
 				"where EPOW.id_explain_plan = EPOA.id_explain_plan and EPOW.id_explain_plan_property = EPOA.id_explain_plan_property\n" + 
 				"and EPOW.id_explain_plan = " + intIDExplainPlan + " -- id_explain_plan\n" +
@@ -6390,18 +6345,40 @@ from explain_plan_operator_workers order by id_explain_plan_property, worker_num
 
 	/*
 	method name:
+		workerSharePercentageSql
+	description:
+	percentage text for one worker or parallel-leader share.
+	null when the share cannot be calculated, 0 when the share is exactly zero,
+	'<0.1' when the share is above zero and below 0.1%, otherwise the usual
+	one-decimal rounding under 10% and whole-number rounding from 10% up.
+	*/
+	private String workerSharePercentageSql(String numeratorSql, String denominatorSql) {
+		return "case\n"
+			+ "  when " + numeratorSql + " is null or " + denominatorSql + " is null or " + denominatorSql + " = 0 then null\n"
+			+ "  when " + numeratorSql + " = 0 then 0\n"
+			+ "  when (" + numeratorSql + ")*1.0 / (" + denominatorSql + ") < 0.001 then '<0.1'\n"
+			+ "  when (" + numeratorSql + ")*1.0 / (" + denominatorSql + ") < 0.1 then round((" + numeratorSql + ")*1.0 / (" + denominatorSql + "), 3) * 100\n"
+			+ "  else cast(((" + numeratorSql + ")*1.0 / (" + denominatorSql + ")) * 100 + 0.5 as integer)\n"
+			+ "end";
+	}
+
+	/*
+	method name:
 		returnLabelStringColumnAssignment
 	description:
-	accepts different strings if % >0 or % <=0, and column names
-	returns a formatted sql string for updating a label_string (like actual_rows_label_string, parallel_leader_exclusive_time_label_string, et al).
-	returned strings can get pretty long, reduces potential for errors (esp. column names) and simplifies formatting changes
+	formats a worker or parallel-leader label. A missing percentage shows the value
+	alone. A stored '<0.1' shows (<0.1%). Zero and larger shares show the percentage
+	and the value, including 0%.
 	*/
-	private String returnLabelStringColumnAssignment(String aboveZeroPercentString, String nonAboveZeroPercentString, String percentageColumn, String unitsColumn) {
+	private String returnLabelStringColumnAssignment(String percentString, String belowTenthPercentString, String missingPercentString, String percentageColumn, String unitsColumn) {
 		String strCase;
 		strCase = "replace("
-			+ "case when coalesce(" + percentageColumn + ", 0)*1.0 > 0 then replace('" + aboveZeroPercentString + "', '{units}', coalesce(" + unitsColumn + ", 0)) "
-			+ "else replace('" + nonAboveZeroPercentString + "', '{units}', coalesce(" + unitsColumn + ", 0)) end"
-			+ ", '{percentage}', case when coalesce(" + percentageColumn + ", 0)*1.0 > 1000 then '> 1000' else coalesce(" + percentageColumn + ", 0) end)";
+			+ "case"
+			+ " when " + percentageColumn + " is null then replace('" + missingPercentString + "', '{units}', coalesce(" + unitsColumn + ", 0))"
+			+ " when " + percentageColumn + " = '<0.1' then replace('" + belowTenthPercentString + "', '{units}', coalesce(" + unitsColumn + ", 0))"
+			+ " else replace('" + percentString + "', '{units}', coalesce(" + unitsColumn + ", 0)) end"
+			+ ", '{percentage}', case when " + percentageColumn + " = '<0.1' then " + percentageColumn
+			+ " when coalesce(" + percentageColumn + ", 0)*1.0 > 1000 then '> 1000' else coalesce(" + percentageColumn + ", 0) end)";
 		return strCase;
 	}
 	
@@ -6434,10 +6411,10 @@ from explain_plan_operator_workers
 
 		// assign values
 		strSQL = "update explain_plan_operator_workers as EPOW set\n"
-			+ "actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: {units}", "actual_data_size_percentage_string", "actual_data_size_units_string") + "\n"
-			+ ", actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: {units}", "actual_rows_percentage_string", "actual_rows_units_string") + "\n"
-			+ ", difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: {units}", "difference_time_percentage_string", "difference_time_units_string") + "\n" 
-			+ ", exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: {units}", "exclusive_time_percentage_string", "exclusive_time_units_string") + "\n" 
+			+ "actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: (<0.1%) ({units})", "Mass: {units}", "actual_data_size_percentage_string", "actual_data_size_units_string") + "\n"
+			+ ", actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: (<0.1%) ({units})", "Actual Rows: {units}", "actual_rows_percentage_string", "actual_rows_units_string") + "\n"
+			+ ", difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: (<0.1%) ({units})", "Time Diff: {units}", "difference_time_percentage_string", "difference_time_units_string") + "\n" 
+			+ ", exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: (<0.1%) ({units})", "Opr Time: {units}", "exclusive_time_percentage_string", "exclusive_time_units_string") + "\n" 
 			+ "where EPOW.id_explain_plan = " + intIDExplainPlan + " -- id_explain_plan\n"
 			+ ";\n";
 
@@ -6480,10 +6457,10 @@ from explain_plan_operator_annotations
 */
 		// assign values
 		strSQL = "update explain_plan_operator_annotations as EPOA set\n"
-			+ "parallel_leader_actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: {units}", "parallel_leader_actual_data_size_percentage_string", "parallel_leader_actual_data_size_units_string") + "\n"
-			+ ", parallel_leader_actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: {units}", "parallel_leader_actual_rows_percentage_string", "parallel_leader_actual_rows_units_string") + "\n"
-			+ ", parallel_leader_difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: {units}", "parallel_leader_difference_time_percentage_string", "parallel_leader_difference_time_units_string") + "\n" // already set, I think
-			+ ", parallel_leader_exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: {units}", "parallel_leader_exclusive_time_percentage_string", "parallel_leader_exclusive_time_units_string") + "\n" 
+			+ "parallel_leader_actual_data_size_label_string = " + returnLabelStringColumnAssignment("Mass: {percentage}% ({units})", "Mass: (<0.1%) ({units})", "Mass: {units}", "parallel_leader_actual_data_size_percentage_string", "parallel_leader_actual_data_size_units_string") + "\n"
+			+ ", parallel_leader_actual_rows_label_string = " + returnLabelStringColumnAssignment("Actual Rows: {percentage}% ({units})", "Actual Rows: (<0.1%) ({units})", "Actual Rows: {units}", "parallel_leader_actual_rows_percentage_string", "parallel_leader_actual_rows_units_string") + "\n"
+			+ ", parallel_leader_difference_time_label_string = " + returnLabelStringColumnAssignment("Time Diff: {percentage}% ({units})", "Time Diff: (<0.1%) ({units})", "Time Diff: {units}", "parallel_leader_difference_time_percentage_string", "parallel_leader_difference_time_units_string") + "\n" // already set, I think
+			+ ", parallel_leader_exclusive_time_label_string = " + returnLabelStringColumnAssignment("Opr Time: {percentage}% ({units})", "Opr Time: (<0.1%) ({units})", "Opr Time: {units}", "parallel_leader_exclusive_time_percentage_string", "parallel_leader_exclusive_time_units_string") + "\n" 
 			+ "where EPOA.id_explain_plan = " + intIDExplainPlan + " -- id_explain_plan\n"
 			+ ";\n";
 
