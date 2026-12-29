@@ -142,10 +142,6 @@ All [releases](https://github.com/wmeitzen/postgresql-explain-plan-studio/releas
 
 ![Drag the Diagram](docs/user/images/gif-drag.gif)
 
-### Click an Operator
-
-![Click an Operator](docs/user/images/gif-click.gif)
-
 ### Operator Properties
 
 ![Operator Properties](docs/user/images/gif-properties.gif)
